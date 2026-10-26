@@ -4,6 +4,13 @@ Dịch vụ giúp developer hiểu nhanh một codebase Python cũ: cây thư m�
 
 Tài liệu thiết kế gốc: "Bản Phân Tích Hệ Thống" (Google Docs). Xem `docs/design/`.
 
+## Tài liệu
+
+- [Backend](backend/README.md): cài đặt, cấu hình, cấu trúc mã, đường ống phân tích, mô hình dữ liệu, API, kiểm thử.
+- [Thiết kế](docs/design/README.md) và [câu hỏi mở](docs/design/open-questions.md).
+- [Tham khảo codebase-memory-mcp](docs/reference-codebase-memory-mcp.md): điều học được và khác biệt.
+- [Spike tuần 1](spike/week1-treesitter/README.md) và [spike tuần 2](spike/week2-github-kms/README.md).
+
 ## Cấu trúc
 
 ```

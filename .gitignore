@@ -13,3 +13,7 @@ spike/**/repos/*
 !spike/**/repos/.gitkeep
 *.log
 .DS_Store
+
+# CI/CD (tạm thời bỏ qua, xóa các dòng này khi bắt đầu dùng CI/CD)
+.github/workflows/
+scripts/ci/
