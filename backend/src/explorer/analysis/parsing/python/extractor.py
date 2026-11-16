@@ -1,0 +1,171 @@
+"""Duyệt cây cú pháp của một file và điền `FileResult`."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from tree_sitter import Node, Tree
+
+from .calls_imports import (
+    CALL_ATTR,
+    CALL_NAME,
+    Assigned,
+    Call,
+    CallShape,
+    decorator_name,
+    describe_callee,
+    dotted_chain,
+    literal_type,
+    read_import,
+)
+from .mcp import CLIENT_METHODS as MCP_CLIENT_METHODS
+from .mcp import first_string_arg, mcp_handler
+from .nodes import CLASS, FUNCTION, METHOD, Definition, FileResult, count_lines, module_id_for
+from .ts import new_parser, node_text
+from .variables import parameter_names, target_names
+
+
+@dataclass(slots=True)
+class _Scope:
+    id: str
+    kind: str  # "module" | "class" | "function"
+    params: set[str] = field(default_factory=set)
+    locals: set[str] = field(default_factory=set)
+    declared_global: set[str] = field(default_factory=set)
+
+
+class _Extractor:
+    def __init__(self, result: FileResult) -> None:
+        self.r = result
+
+    def run(self, root: Node) -> None:
+        module_scope = _Scope(self.r.module_id, "module")
+        stack: list[tuple[Node, _Scope]] = [(root, module_scope)]
+        function_scopes: list[_Scope] = []
+        while stack:
+            node, scope = stack.pop()
+            t = node.type
+            if t in ("function_definition", "class_definition"):
+                inner = self._definition(node, scope, stack)
+                if inner.kind == "function":
+                    function_scopes.append(inner)
+                continue
+            if t == "call":
+                self._call(node, scope)
+            elif t in ("import_statement", "import_from_statement"):
+                self._import(node)
+            elif t == "assignment":
+                self._assign(node.child_by_field_name("left"), scope)
+                self._record_assignment(node, scope)
+            elif t in ("augmented_assignment", "for_statement"):
+                self._assign(node.child_by_field_name("left"), scope)
+            elif t == "as_pattern_target":
+                self._assign(node, scope)
+            elif t == "named_expression":
+                self._assign(node.child_by_field_name("name"), scope)
+            elif t in ("global_statement", "nonlocal_statement"):
+                scope.declared_global.update(node_text(c) for c in node.named_children)
+            # Đẩy con theo thứ tự ngược để duyệt đúng thứ tự xuất hiện.
+            for child in reversed(node.children):
+                stack.append((child, scope))
+
+        for fs in function_scopes:
+            local_vars = fs.locals - fs.params - fs.declared_global
+            self.r.function_locals[fs.id] = frozenset(fs.params | local_vars)
+
+    def _definition(self, node: Node, scope: _Scope,
+                    stack: list[tuple[Node, _Scope]]) -> _Scope:
+        name = node_text(node.child_by_field_name("name"))
+        def_id = f"{scope.id}.{name}"
+        # Có decorator: node bắt đầu từ decorator đầu tiên, để đoạn code hiển thị gồm cả
+        # `@mcp.tool()` (thường là lý do hàm được dùng dù không ai gọi trực tiếp).
+        start = node
+        decorator_nodes: list[Node] = []
+        if node.parent is not None and node.parent.type == "decorated_definition":
+            start = node.parent
+            decorator_nodes = [d for d in start.named_children if d.type == "decorator"]
+        decorators = [decorator_name(d) for d in decorator_nodes]
+        line = start.start_point[0] + 1
+        end_line = node.end_point[0] + 1
+        if node.type == "class_definition":
+            bases: list[tuple[str, ...]] = []
+            supers = node.child_by_field_name("superclasses")
+            if supers is not None:
+                for arg in supers.named_children:
+                    chain = dotted_chain(arg)
+                    if chain is not None:
+                        bases.append(chain)
+                # Biểu thức trong danh sách lớp cha được tính ở phạm vi ngoài.
+                stack.append((supers, scope))
+            definition = Definition(def_id, name, CLASS, scope.id, self.r.module_id, line,
+                                    end_line, bases=bases, decorators=decorators)
+            inner = _Scope(def_id, "class")
+        else:
+            kind = METHOD if scope.kind == "class" else FUNCTION
+            params = parameter_names(node.child_by_field_name("parameters"))
+            handlers = [h for d in decorator_nodes if (h := mcp_handler(d, name)) is not None]
+            definition = Definition(def_id, name, kind, scope.id, self.r.module_id, line,
+                                    end_line, first_param=params[0] if params else None,
+                                    decorators=decorators,
+                                    mcp_handler=handlers[0] if handlers else None)
+            inner = _Scope(def_id, "function", params=set(params))
+            # Giá trị mặc định và annotation được tính ở phạm vi ngoài.
+            for field_name in ("parameters", "return_type"):
+                child = node.child_by_field_name(field_name)
+                if child is not None:
+                    stack.append((child, scope))
+        if scope.kind == "function":
+            scope.locals.add(name)
+        self.r.definitions.append(definition)
+        body = node.child_by_field_name("body")
+        if body is not None:
+            stack.append((body, inner))
+        return inner
+
+    def _call(self, node: Node, scope: _Scope) -> None:
+        shape = describe_callee(node.child_by_field_name("function"))
+        first = None
+        if len(shape.chain) >= 2 and shape.chain[-1] in MCP_CLIENT_METHODS:
+            first = first_string_arg(node)
+        self.r.calls.append(Call(scope.id, node.start_point[0] + 1, shape.kind, shape.chain,
+                                 shape.receiver, first))
+
+    def _record_assignment(self, node: Node, scope: _Scope) -> None:
+        left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier":
+            return
+        literal = literal_type(right)
+        if right.type == "call":
+            value = Assigned(True, describe_callee(right.child_by_field_name("function")))
+        elif literal is not None:
+            value = Assigned(False, CallShape(CALL_NAME, ()), literal)
+        else:
+            chain = dotted_chain(right)
+            if chain is None:
+                return
+            value = Assigned(False, CallShape(CALL_ATTR if len(chain) > 1 else CALL_NAME, chain))
+        self.r.assignments.setdefault(scope.id, {})[node_text(left)] = value
+
+    def _assign(self, left: Node | None, scope: _Scope) -> None:
+        if scope.kind == "function":
+            scope.locals.update(target_names(left))
+
+    def _import(self, node: Node) -> None:
+        bindings = read_import(node, self.r.module_id, self.r.is_package)
+        self.r.imports.update(bindings.names)
+        if bindings.star is not None:
+            self.r.star_imports.append(bindings.star)
+
+
+def extract(tree: Tree, rel_path: str, data: bytes) -> FileResult:
+    module_id, is_package = module_id_for(rel_path)
+    result = FileResult(rel_path=rel_path, module_id=module_id, is_package=is_package,
+                        has_error=tree.root_node.has_error, lines=count_lines(data))
+    _Extractor(result).run(tree.root_node)
+    return result
+
+
+def extract_source(source: str | bytes, rel_path: str = "mod.py") -> FileResult:
+    """Tiện cho test: parse và trích xuất trực tiếp từ một chuỗi code."""
+    data = source.encode("utf-8") if isinstance(source, str) else source
+    return extract(new_parser().parse(data), rel_path, data)
