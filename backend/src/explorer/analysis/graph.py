@@ -221,8 +221,14 @@ def build_graph(repo: str, files: list[FileResult], index: RepoIndex,
     for fr in files:
         b.add_file(fr)
     kinds: Counter[str] = Counter()
+    calls_by_via: Counter[str] = Counter()
+    calls_by_reason: Counter[str] = Counter()
     for fr, call, res in resolutions:
         kinds[res.kind] += 1
+        if res.via:
+            calls_by_via[res.via] += 1
+        if res.reason:
+            calls_by_reason[res.reason] += 1
         b.add_call(fr, call, res)
         b.add_mcp_call(fr, call)
     for fr in files:
@@ -238,6 +244,8 @@ def build_graph(repo: str, files: list[FileResult], index: RepoIndex,
         "parse_error_files": [f.rel_path for f in files if f.has_error],
         "nodes": dict(Counter(n.kind for n in nodes)),
         "calls": {k: kinds.get(k, 0) for k in KINDS},
+        "calls_by_via": dict(sorted(calls_by_via.items())),
+        "calls_by_reason": dict(sorted(calls_by_reason.items())),
         "refs": len(b.refs),
         "max_ambiguous_candidates": MAX_AMBIGUOUS_CANDIDATES,
         "edges": {CALLS: 0, IMPORTS: 0} | dict(Counter(e.kind for e in edges)),

@@ -23,3 +23,5 @@ spike/**/results/*
 !spike/**/results/.gitkeep
 !spike/**/results/summary-public.md
 CLAUDE.md
+*.tsbuildinfo
+CLAUDE_MEMORY_AND_ARCHITECTURE.md

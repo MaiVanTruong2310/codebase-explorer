@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  node: {s['nodes']}")
     print(f"  lời gọi: {s['calls']} (ambiguous > {s['max_ambiguous_candidates']} "
           f"ứng viên thành ref, không vẽ cạnh: {s['refs']})")
+    print(f"    theo via: {s['calls_by_via']}")
+    print(f"    theo reason: {s['calls_by_reason']}")
     print(f"  cạnh: {s['edges']}, CALLS theo độ tin cậy: {s['call_edges_by_confidence']}")
     print(f"  file lỗi parse: {len(s['parse_error_files'])}, bỏ qua vì lớn: "
           f"{len(s['skipped_large_files'])}, symlink: {len(s['skipped_symlinks'])}, "
