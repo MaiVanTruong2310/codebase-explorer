@@ -1,0 +1,184 @@
+"""Quét một repo tự tạo vào Postgres rồi truy vấn cây, đồ thị lân cận và impact."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from explorer.analysis.graph import MAX_AMBIGUOUS_CANDIDATES
+from explorer.store.models import Base, Edge, Node, Ref, Tenant, User
+from explorer.store.queries import children, impact, neighborhood
+from explorer.store.seed import ensure_dev_account
+from explorer.tenancy import RepoScope, create_repo, dev_context, open_repo
+from explorer.worker.scan_orchestrator import FAILED, READY, scan_repo
+
+N_GET = MAX_AMBIGUOUS_CANDIDATES + 1
+
+FILES = {
+    "app/__init__.py": "",
+    "app/util.py": '''
+def helper():
+    return 1
+
+class A:
+    def save(self):
+        helper()
+
+class B:
+    def save(self):
+        pass
+''',
+    "app/service.py": '''
+from .util import helper
+
+def handle():
+    return helper()
+
+def api(obj):
+    obj.save()
+    return handle()
+''',
+    "app/many.py": "".join(f"class G{i}:\n    def get(self):\n        pass\n"
+                           for i in range(N_GET)),
+    "main.py": '''
+from app.service import api
+
+def run(o):
+    o.get()
+    return api(None)
+''',
+}
+
+
+RepoWriter = Callable[[Path, dict[str, str]], Path]
+
+
+def _scan(session: Session, root: Path, name: str = "demo") -> RepoScope:
+    ensure_dev_account(session)
+    ctx = dev_context(session)
+    repo = create_repo(session, ctx, name, str(root))
+    scope = open_repo(session, ctx, repo.id)
+    scan_repo(session, scope)
+    return scope
+
+
+def _count(session: Session, model: type[Base]) -> int:
+    return session.scalar(select(func.count()).select_from(model)) or 0
+
+
+def test_seed_is_idempotent(session: Session) -> None:
+    first = ensure_dev_account(session)
+    second = ensure_dev_account(session)
+    session.commit()
+    assert first.id == second.id
+    assert _count(session, Tenant) == 1 and _count(session, User) == 1
+    assert first.password_hash is None
+
+
+def test_scan_writes_graph_and_rescan_replaces(session: Session, tmp_path: Path,
+                                               write_repo: RepoWriter) -> None:
+    root = write_repo(tmp_path / "demo", FILES)
+    scope = _scan(session, root)
+    assert scope.repo.status == READY and scope.repo.stats is not None
+    stats = scope.repo.stats
+    assert _count(session, Node) == sum(stats["nodes"].values())
+    assert _count(session, Edge) == sum(stats["edges"].values())
+    assert _count(session, Ref) == stats["refs"] == 1
+
+    (root / "app" / "service.py").write_text("def handle():\n    return 1\n", encoding="utf-8")
+    scan_repo(session, scope)
+    ids = set(session.scalars(select(Node.id)))
+    assert "app/service.py::handle" in ids and "app/service.py::api" not in ids
+
+
+def test_scan_missing_directory_marks_failed(session: Session, tmp_path: Path,
+                                             write_repo: RepoWriter) -> None:
+    ensure_dev_account(session)
+    ctx = dev_context(session)
+    repo = create_repo(session, ctx, "gone", str(tmp_path / "missing"))
+    with pytest.raises(NotADirectoryError):
+        scan_repo(session, open_repo(session, ctx, repo.id))
+    assert repo.status == FAILED and repo.error
+
+
+def test_tree_children_order(session: Session, tmp_path: Path,
+                             write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    top = children(scope)
+    assert [(n.id, n.kind, n.has_children) for n in top] == [
+        ("app", "directory", True), ("main.py", "file", True)]
+    util = children(scope, "app/util.py")
+    assert [n.id for n in util] == ["app/util.py::helper", "app/util.py::A", "app/util.py::B"]
+    assert util[0].has_children is False and util[1].has_children is True
+
+
+def test_neighborhood(session: Session, tmp_path: Path,
+                      write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    hood = neighborhood(scope, "app/service.py::api")
+    ids = {n.id for n in hood.nodes}
+    # gọi tới: handle (high), A.save/B.save (low, obj.save có 2 ứng viên); bị gọi bởi: run
+    assert ids == {"app/service.py::api", "app/service.py::handle", "app/util.py::A.save",
+                   "app/util.py::B.save", "main.py::run"}
+    conf = {(e.source, e.target): e.confidence for e in hood.edges}
+    assert conf[("app/service.py::api", "app/util.py::A.save")] == "low"
+    assert conf[("main.py::run", "app/service.py::api")] == "high"
+    high_only = neighborhood(scope, "app/service.py::api", min_confidence="high")
+    assert "app/util.py::A.save" not in {n.id for n in high_only.nodes}
+
+    run = neighborhood(scope, "main.py::run")
+    assert [(r.name, len(r.candidates)) for r in run.refs] == [("get", N_GET)]
+
+
+def test_neighborhood_of_class_includes_members(session: Session, tmp_path: Path,
+                                                write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    # Class A không bị gọi trực tiếp; method A.save gọi helper.
+    hood = neighborhood(scope, "app/util.py::A")
+    assert hood.members == ["app/util.py::A", "app/util.py::A.save"]
+    ids = {n.id for n in hood.nodes}
+    assert {"app/util.py::A.save", "app/util.py::helper", "app/service.py::api"} <= ids
+    only_class = neighborhood(scope, "app/util.py::A", members=False)
+    assert [n.id for n in only_class.nodes] == ["app/util.py::A"]
+    # Hàm thường không đổi hành vi.
+    assert neighborhood(scope, "app/util.py::helper").members == ["app/util.py::helper"]
+
+
+def test_impact(session: Session, tmp_path: Path,
+                write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    result = impact(scope, "app/util.py::helper")
+    got = {(i.node.id, i.distance) for i in result.affected}
+    # helper <- handle <- api <- run; helper <- A.save (cùng file, high)
+    assert got == {("app/util.py::A.save", 1), ("app/service.py::handle", 1),
+                   ("app/service.py::api", 2), ("main.py::run", 3)}
+    assert {i.node.id for i in impact(scope, "app/util.py::helper", depth=1).affected} == {
+        "app/util.py::A.save", "app/service.py::handle"}
+
+    # Sửa cả file many.py: không có cạnh tới, nhưng có một ref "o.get()" có thể gọi vào.
+    many = impact(scope, "app/many.py")
+    assert many.affected == []
+    assert [(r.source, r.name) for r in many.possible_refs] == [("main.py::run", "get")]
+    assert "app/many.py::G0.get" in many.changed
+
+
+def test_impact_min_confidence(session: Session, tmp_path: Path,
+                               write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    # B.save chỉ được gọi qua cạnh low (obj.save ambiguous).
+    assert impact(scope, "app/util.py::B.save").affected == []
+    low = impact(scope, "app/util.py::B.save", min_confidence="low")
+    assert {i.node.id for i in low.affected} == {"app/service.py::api", "main.py::run"}
+
+
+def test_bad_query_arguments(session: Session, tmp_path: Path,
+                             write_repo: RepoWriter) -> None:
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    with pytest.raises(ValueError):
+        impact(scope, "app/util.py::helper", depth=0)
+    with pytest.raises(ValueError):
+        neighborhood(scope, "app/util.py::helper", min_confidence="sure")

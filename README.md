@@ -11,6 +11,25 @@ Tài liệu thiết kế gốc: "Bản Phân Tích Hệ Thống" (Google Docs). 
 - [Tham khảo codebase-memory-mcp](docs/reference-codebase-memory-mcp.md): điều học được và khác biệt.
 - [Spike tuần 1](spike/week1-treesitter/README.md) và [spike tuần 2](spike/week2-github-kms/README.md).
 
+## Chạy thử core (cục bộ)
+
+Core hiện có: quét một thư mục Python trên máy, xem cây, đồ thị gọi hàm, impact và code. Chưa có đăng nhập (dùng một tài khoản test), chưa có GitHub App. Cần Docker, Python 3.12 (`backend/.venv`) và Node.
+
+```
+docker compose up -d db                                   # Postgres ở cổng 5433
+cd backend
+.venv\Scripts\python -m alembic upgrade head
+.venv\Scripts\python -m explorer.cli seed
+.venv\Scripts\python -m uvicorn explorer.api.main:app --reload --port 8000
+# terminal khác
+cd frontend
+npm run dev                                               # http://localhost:5173
+```
+
+Khởi động nhanh (làm hết các bước trên, kể cả mở Docker Desktop nếu chưa chạy): bấm đúp `start-dev.bat` (Windows) hoặc `python scripts/dev/start.py`. Ctrl+C để tắt.
+
+`.env` ở thư mục gốc cần `DATABASE_URL=postgresql://explorer:explorer@localhost:5433/explorer`. Trên giao diện, nhập đường dẫn một thư mục repo để quét. Chi tiết xem [backend/README.md](backend/README.md).
+
 ## Cấu trúc
 
 ```

@@ -1,0 +1,61 @@
+"""Impact: sửa một node thì những node nào có thể bị ảnh hưởng.
+
+Đi ngược cạnh gọi (CALLS, và với MCP: DISPATCHES rồi MCP_CALLS) từ node và mọi node
+nằm trong nó (sửa một file hay class ảnh hưởng tới ai gọi các hàm bên trong). Chỉ là ước lượng tĩnh: thiếu lời gọi động và lời gọi
+ambiguous không vẽ thành cạnh. Các lời gọi ambiguous có thể gọi tới vùng bị sửa được trả
+về riêng trong `possible_refs`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import select
+
+from ...analysis.graph import CALL_KINDS
+from ...analysis.resolve.confidence import MEDIUM
+from ...tenancy import RepoScope
+from ..models import Node, Ref
+from ._walk import CALLERS, descendants, walk
+from .rows import NodeInfo, RefInfo, allowed_confidence, check_depth
+from .tree import get_node
+
+DEFAULT_DEPTH = 5
+
+
+@dataclass(frozen=True, slots=True)
+class ImpactItem:
+    node: NodeInfo
+    distance: int  # số bước gọi tới vùng bị sửa
+
+
+@dataclass(frozen=True, slots=True)
+class Impact:
+    root: NodeInfo
+    changed: list[str]  # root và các node nằm trong nó
+    affected: list[ImpactItem]  # sắp theo khoảng cách rồi id, không gồm `changed`
+    possible_refs: list[RefInfo]  # lời gọi ambiguous có một ứng viên nằm trong `changed`
+    depth: int
+    min_confidence: str
+
+
+def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
+           min_confidence: str = MEDIUM) -> Impact:
+    root = get_node(scope, node_id)
+    check_depth(depth)
+    confidence = allowed_confidence(min_confidence)
+    changed = descendants(scope, node_id)
+    distances = walk(scope, changed, CALLERS, list(CALL_KINDS), confidence, depth)
+    changed_set = set(changed)
+    affected_ids = [i for i in distances if i not in changed_set]
+
+    s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    nodes = {n.id: n for n in s.scalars(select(Node).where(
+        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}
+    affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids),
+                      key=lambda item: (item.distance, item.node.id))
+    refs = s.scalars(select(Ref).where(Ref.tenant_id == t, Ref.repo_id == r,
+                                       Ref.candidates.overlap(changed))
+                     .order_by(Ref.source_id, Ref.line, Ref.id))
+    return Impact(root, sorted(changed), affected, [RefInfo.of(f) for f in refs], depth,
+                  min_confidence)

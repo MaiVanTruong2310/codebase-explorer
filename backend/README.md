@@ -2,7 +2,7 @@
 
 Backend của Codebase Explorer gồm hai tiến trình dùng chung một package Python `explorer`: **API** (FastAPI) và **worker** (quét repo, phân tích, ghi đồ thị). Tài liệu này mô tả cách cài đặt, cấu trúc mã và các quy ước. Thiết kế tổng thể nằm trong tài liệu "Bản Phân Tích Hệ Thống" (xem `../docs/design/`).
 
-> **Trạng thái hiện tại:** mới có khung thư mục và cấu hình. Các module bên dưới chưa có mã. Các lệnh chạy API và worker ở mục "Chạy" áp dụng khi các file tương ứng đã được viết.
+> **Trạng thái hiện tại (core):** đã có đường ống phân tích (quét toàn bộ một thư mục cục bộ), lưu đồ thị vào PostgreSQL và API đọc cây, đồ thị, impact, code. **Chưa có auth**: mọi request chạy dưới một tài khoản test. Chưa có GitHub App, hàng đợi, worker riêng, cập nhật gia tăng, mã hóa KMS, SSE. Các mục bên dưới ghi rõ phần nào đã có và phần nào là thiết kế.
 
 ## Mục lục
 
@@ -48,7 +48,10 @@ Cấu hình đọc từ biến môi trường. Với máy cục bộ, dùng file
 
 | Biến | Ý nghĩa |
 |---|---|
-| `DATABASE_URL` | Chuỗi kết nối PostgreSQL |
+| `DATABASE_URL` | Chuỗi kết nối PostgreSQL. Cục bộ với Docker: `postgresql://explorer:explorer@localhost:5433/explorer` |
+| `TEST_DATABASE_URL` | DB riêng cho test integration (tên DB phải chứa `test`, vì test xóa sạch bảng). Không đặt thì các test cần DB bị bỏ qua |
+| `LOCAL_SCAN_ENABLED` | Mặc định `true`: cho phép `POST /api/repos` quét một thư mục trên máy chạy backend. Đặt `false` khi triển khai |
+| `DEV_USER_EMAIL`, `DEV_TENANT_SLUG` | Tài khoản test dùng khi chưa có auth (mặc định `test@codebase-explorer.local`, `dev`) |
 | `AWS_REGION` | Vùng AWS cho SQS và KMS |
 | `SQS_QUEUE_URL`, `SQS_DLQ_URL` | Hàng đợi job và hàng đợi dead-letter |
 | `GITHUB_APP_ID` | ID của GitHub App |
@@ -60,31 +63,30 @@ Trên môi trường thật, các bí mật nằm trong AWS Secrets Manager. Bi�
 
 ## Chạy
 
-Khởi động cơ sở dữ liệu cục bộ:
+Khởi động PostgreSQL cục bộ (từ thư mục gốc dự án). Container mở cổng **5433** trên máy, vì 5432 có thể đã bị một Postgres khác dùng:
 
 ```
 docker compose up -d db
+docker compose exec db psql -U explorer -d explorer -c "CREATE DATABASE explorer_test"   # một lần, cho test
 ```
 
-Áp dụng migration (khi đã có):
+Các lệnh sau chạy trong thư mục `backend` (Linux: thay `.venv\Scripts\python` bằng `.venv/bin/python`):
 
 ```
-alembic upgrade head
+.venv\Scripts\python -m alembic upgrade head                 # tạo bảng
+.venv\Scripts\python -m explorer.cli seed                    # tạo tenant và tài khoản test
+.venv\Scripts\python -m explorer.cli scan D:\code\my-repo    # quét một thư mục (tùy chọn --name)
+.venv\Scripts\python -m explorer.cli repos                   # liệt kê repo đã quét
+.venv\Scripts\python -m uvicorn explorer.api.main:app --reload --port 8000
 ```
 
-Chạy API (khi `explorer/api/main.py` đã định nghĩa `app`):
+Mở `http://localhost:8000/docs` để thử API. Frontend gọi `/api` và Vite chuyển tiếp tới `localhost:8000`.
 
-```
-uvicorn explorer.api.main:app --reload --port 8000
-```
+Chạy thử đường ống phân tích mà không cần DB: `.venv\Scripts\python -m explorer.analysis THƯ_MỤC [--json out.json]`.
 
-Chạy worker (khi `explorer/worker/main.py` đã có điểm vào):
+Worker riêng (`explorer/worker/main.py`) chưa có: hiện quét chạy đồng bộ trong CLI hoặc trong request `POST /api/repos`.
 
-```
-python -m explorer.worker.main
-```
-
-Frontend gọi `/api` và Vite chuyển tiếp tới `localhost:8000`.
+Nếu uvicorn báo `WinError 10013`, cổng 8000 đang bị tiến trình khác giữ (`netstat -ano | findstr :8000`).
 
 ## Cấu trúc thư mục
 
@@ -138,6 +140,19 @@ Nằm trong `src/explorer/analysis/`, chạy theo thứ tự:
 
 Luồng cập nhật: webhook push, API kiểm tra chữ ký và nhánh, đẩy job vào SQS, worker tải code, phân tích, ghi generation mới, phát NOTIFY, API đẩy SSE.
 
+**Core hiện có** (`analyze(thư_mục) -> Graph` trong `analysis/pipeline.py`):
+
+- `discover/`: lọc file `.py`, bỏ `.venv`, `node_modules`..., không đi theo symlink, giới hạn 5 MB mỗi file và 20.000 file. `code_reader.py` đọc đoạn code theo dòng cho API (chặn `..` và symlink).
+- `parsing/python/`: node và lời gọi, import. Biến chỉ dùng nội bộ khi resolve, chưa lưu.
+- `resolve/`: heuristic theo tên (port từ spike tuần 1, xem `spike/week1-treesitter/README.md`). Mức tin cậy cạnh CALLS:
+  - `high`: tìm qua phạm vi, import, self/super.
+  - `medium`: suy kiểu nhẹ, hoặc đoán theo tên có một ứng viên.
+  - `low`: ambiguous (2 đến 5 ứng viên, mỗi ứng viên một cạnh), hoặc đoán theo tên method trùng method builtin (`items.append()` khớp method `append` duy nhất của repo).
+  - Lời gọi ambiguous hơn 5 ứng viên không vẽ thành cạnh mà lưu vào `refs`.
+  - **Mức tin cậy chưa được kiểm chứng bằng nhãn** (xem `spike/week1-treesitter/ACCURACY.md`).
+- `graph.py`: ID node là đường dẫn tương đối (thư mục, file) hoặc `<file>::<tên trong file>` (`app/core.py::Engine.run`). Quan hệ chứa nằm ở `parent_id`, không thành cạnh.
+- `graph_buffer/writer.py`: xóa đồ thị cũ của repo rồi ghi lại trong một giao dịch. Chưa có generation và `incremental/`.
+
 ## Mô hình dữ liệu
 
 PostgreSQL, mọi bảng có `tenant_id`. Các bảng chính:
@@ -152,6 +167,8 @@ PostgreSQL, mọi bảng có `tenant_id`. Các bảng chính:
 | `sessions`, `webhook_deliveries` | Phiên đăng nhập và mã giao hàng webhook |
 | `audit_log` | Nhật ký truy cập code và thao tác quản trị |
 
+**Core hiện có** (migration `0001_core_graph`): `tenants`, `users` (chưa có mật khẩu), `repos` (thêm `source_path`, `status`, `stats`), `nodes`, `edges` (CALLS, IMPORTS, kèm `confidence` và `lines`), `refs` (lời gọi ambiguous quá nhiều ứng viên, kèm danh sách ứng viên). Bảng đồ thị dùng khóa ghép `(tenant_id, repo_id, ...)`, nên một cạnh không thể trỏ sang node của tenant khác.
+
 Quy tắc dữ liệu:
 
 - Không lưu nội dung code, chỉ lưu con trỏ gồm file, dòng và SHA.
@@ -160,6 +177,25 @@ Quy tắc dữ liệu:
 - ID node ổn định, dựa trên đường dẫn và tên đầy đủ theo phạm vi, không chứa số dòng.
 
 ## API
+
+**Core hiện có**, mọi route dưới `/api`, chạy dưới tài khoản test. ID node có `/` và `::` và chỉ duy nhất trong một repo, nên được truyền qua query `node`:
+
+| Endpoint | Việc |
+|---|---|
+| `GET /health`, `GET /me` | Kiểm tra server; tài khoản hiện tại (`"auth": "test-account"`) |
+| `GET /repos`, `GET /repos/{id}` | Danh sách, thông tin repo (kèm `stats`) |
+| `POST /repos` `{path, name?}` | Thêm thư mục trên máy chạy backend và quét đồng bộ (cần `LOCAL_SCAN_ENABLED`) |
+| `POST /repos/{id}/scan` | Quét lại |
+| `GET /repos/{id}/tree?parent=` | Con trực tiếp của `parent` (mặc định gốc `.`), kèm `has_children` |
+| `GET /repos/{id}/search?q=&limit=20` | Tìm file, class, hàm theo tên (không phân biệt hoa thường; tên trùng hoặc bắt đầu bằng chuỗi tìm xếp trước) |
+| `GET /repos/{id}/node?node=` | Thông tin một node |
+| `GET /repos/{id}/graph?node=&depth=1&min_confidence=low&imports=false&members=true` | Ai gọi node và node gọi ai trong `depth` bước (1..10), kèm `refs`. Với class và file, `members=true` xuất phát từ cả method/hàm bên trong (lời gọi gắn vào hàm chứa nó, không gắn vào class); danh sách đó trả về ở `members`. Thư mục trả 400 |
+| `GET /repos/{id}/impact?node=&depth=5&min_confidence=medium&limit=200` | Node bị ảnh hưởng khi sửa node (và mọi node bên trong), kèm `possible_refs`; cắt theo `limit` |
+| `GET /repos/{id}/code?node=` | Code của node, đọc từ thư mục nguồn (tối đa 2.000 dòng). Thư mục trả 400 |
+
+Lỗi: 404 cho repo hoặc node không có (hay thuộc tenant khác, không phân biệt), 422 cho tham số sai.
+
+Thiết kế đầy đủ (khi có auth):
 
 | Endpoint | Vai trò |
 |---|---|
@@ -176,15 +212,18 @@ Mọi request kiểm tra phiên đăng nhập, tài khoản còn hoạt động,
 ## Kiểm thử
 
 ```
-pytest
+$env:TEST_DATABASE_URL = "postgresql://explorer:explorer@localhost:5433/explorer_test"   # PowerShell
+.venv\Scripts\python -m pytest
 ```
+
+Không đặt `TEST_DATABASE_URL` thì chỉ chạy `tests/unit/`, các test cần DB bị bỏ qua. Fixture chạy `alembic upgrade head` trên DB test và xóa sạch bảng trước mỗi test.
 
 Hai nhóm kiểm thử quan trọng nhất:
 
-- **`tests/tenant_isolation/`**: đảm bảo người dùng của công ty này không đọc được dữ liệu của công ty khác.
-- **`tests/incremental_vs_full/`**: so kết quả cập nhật gia tăng với quét đầy đủ để phát hiện đồ thị bị lệch.
+- **`tests/tenant_isolation/`**: đảm bảo người dùng của công ty này không đọc được dữ liệu của công ty khác (đã có cho core).
+- **`tests/incremental_vs_full/`**: so kết quả cập nhật gia tăng với quét đầy đủ để phát hiện đồ thị bị lệch (chưa có, vì chưa có cập nhật gia tăng).
 
-Kiểm tra mã: `ruff check .` và `mypy src`.
+Kiểm tra mã: `ruff check src tests migrations` và `mypy src tests migrations`.
 
 ## Quy ước và bảo mật
 

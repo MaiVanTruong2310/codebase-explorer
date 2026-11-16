@@ -1,0 +1,26 @@
+"""Tạo tenant và tài khoản test dùng khi chưa có auth. Chạy nhiều lần không tạo trùng."""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..core.config import get_settings
+from .models import Tenant, User
+
+
+def ensure_dev_account(session: Session) -> User:
+    settings = get_settings()
+    tenant = session.scalar(select(Tenant).where(Tenant.slug == settings.dev_tenant_slug))
+    if tenant is None:
+        tenant = Tenant(slug=settings.dev_tenant_slug, name="Tenant test (chưa có auth)")
+        session.add(tenant)
+        session.flush()
+    user = session.scalar(select(User).where(User.email == settings.dev_user_email))
+    if user is None:
+        # Không có mật khẩu: tài khoản chỉ dùng làm ngữ cảnh tenant cho tới khi làm auth.
+        user = User(tenant_id=tenant.id, email=settings.dev_user_email, role="admin",
+                    password_hash=None)
+        session.add(user)
+        session.flush()
+    return user
