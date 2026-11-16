@@ -31,6 +31,7 @@ class Definition:
     decorators: list[str] = field(default_factory=list)
     # Hàm đăng ký với server MCP (`@mcp.tool()`, `@mcp.resource("uri")`...): loại và khóa.
     mcp_handler: McpHandler | None = None
+    return_type: tuple[str, ...] | None = None
 
 
 @dataclass(slots=True)
@@ -50,6 +51,8 @@ class FileResult:
     # Phép gán đơn giản theo id phạm vi: `x = a.b` (bí danh) hoặc `x = f(...)` (kết quả lời gọi).
     # Dùng để đoán kiểu của receiver; phép gán sau cùng trong phạm vi được giữ.
     assignments: dict[str, dict[str, Assigned]] = field(default_factory=dict)
+    # Type annotations theo id phạm vi: scope_id -> {tên: tuple_chuỗi_kiểu}
+    annotations: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
 
 
 # Decorator chỉ bọc hoặc đánh dấu hàm, không đăng ký nó cho framework gọi. So theo phần cuối

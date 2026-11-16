@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from tree_sitter import Node, Tree
 
+from .annotations import is_type_alias_value, unwrap_type_node
 from .calls_imports import (
     CALL_ATTR,
     CALL_NAME,
@@ -23,6 +24,23 @@ from .mcp import first_string_arg, mcp_handler
 from .nodes import CLASS, FUNCTION, METHOD, Definition, FileResult, count_lines, module_id_for
 from .ts import new_parser, node_text
 from .variables import parameter_names, target_names
+
+
+def typed_parameters(params: Node | None) -> list[tuple[str, Node]]:
+    """(tên, node kiểu) của các tham số có annotation: `x: T`, `x: T = v`. Bỏ qua `*a: T`
+    và `**k: T`, vì khi đó `a` là tuple và `k` là dict, không phải T."""
+    out: list[tuple[str, Node]] = []
+    for c in params.named_children if params is not None else []:
+        if c.type == "typed_default_parameter":
+            name_node = c.child_by_field_name("name")
+        elif c.type == "typed_parameter":
+            name_node = c.named_children[0] if c.named_children else None
+        else:
+            continue
+        type_node = c.child_by_field_name("type")
+        if name_node is not None and name_node.type == "identifier" and type_node is not None:
+            out.append((node_text(name_node), type_node))
+    return out
 
 
 @dataclass(slots=True)
@@ -57,6 +75,7 @@ class _Extractor:
             elif t == "assignment":
                 self._assign(node.child_by_field_name("left"), scope)
                 self._record_assignment(node, scope)
+                self._record_annotation(node, scope)
             elif t in ("augmented_assignment", "for_statement"):
                 self._assign(node.child_by_field_name("left"), scope)
             elif t == "as_pattern_target":
@@ -102,12 +121,22 @@ class _Extractor:
             inner = _Scope(def_id, "class")
         else:
             kind = METHOD if scope.kind == "class" else FUNCTION
-            params = parameter_names(node.child_by_field_name("parameters"))
+            params_node = node.child_by_field_name("parameters")
+            params = parameter_names(params_node)
             handlers = [h for d in decorator_nodes if (h := mcp_handler(d, name)) is not None]
+
+            ret_chain = unwrap_type_node(node.child_by_field_name("return_type"))
             definition = Definition(def_id, name, kind, scope.id, self.r.module_id, line,
                                     end_line, first_param=params[0] if params else None,
                                     decorators=decorators,
-                                    mcp_handler=handlers[0] if handlers else None)
+                                    mcp_handler=handlers[0] if handlers else None,
+                                    return_type=ret_chain)
+
+            for p_name, t_node in typed_parameters(params_node):
+                t_chain = unwrap_type_node(t_node)
+                if t_chain is not None:
+                    self.r.annotations.setdefault(def_id, {})[p_name] = t_chain
+
             inner = _Scope(def_id, "function", params=set(params))
             # Giá trị mặc định và annotation được tính ở phạm vi ngoài.
             for field_name in ("parameters", "return_type"):
@@ -145,6 +174,25 @@ class _Extractor:
                 return
             value = Assigned(False, CallShape(CALL_ATTR if len(chain) > 1 else CALL_NAME, chain))
         self.r.assignments.setdefault(scope.id, {})[node_text(left)] = value
+
+    def _record_annotation(self, node: Node, scope: _Scope) -> None:
+        """Ghi kiểu của `x: T = ...` / `x: T`, và alias kiểu ở cấp module hoặc class
+        (`ScopeDep = Annotated[RepoScope, ...]`, `X: TypeAlias = Foo | None`)."""
+        left = node.child_by_field_name("left")
+        if left is None or left.type != "identifier":
+            return
+        type_node = node.child_by_field_name("type")
+        right = node.child_by_field_name("right")
+        is_alias_decl = type_node is not None and unwrap_type_node(type_node) in (
+            ("TypeAlias",), ("typing", "TypeAlias"))
+        if type_node is not None and not is_alias_decl:
+            chain = unwrap_type_node(type_node)
+        elif scope.kind in ("module", "class") and (is_alias_decl or is_type_alias_value(right)):
+            chain = unwrap_type_node(right)
+        else:
+            return
+        if chain is not None:
+            self.r.annotations.setdefault(scope.id, {})[node_text(left)] = chain
 
     def _assign(self, left: Node | None, scope: _Scope) -> None:
         if scope.kind == "function":

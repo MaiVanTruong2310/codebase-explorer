@@ -162,3 +162,68 @@ def f(g):
 def test_parse_error_flag() -> None:
     fr = extract_source("def broken(:\n    pass\n", "bad.py")
     assert fr.has_error
+
+
+def test_extract_type_annotations() -> None:
+    """R3: Kiểm tra trích xuất type annotations, return_type và module-level aliases."""
+    src = '''
+from typing import Annotated, Iterator, Optional, TypeAlias
+from sqlalchemy.orm import Mapped
+
+ScopeDep = Annotated[RepoScope, Depends(get_scope)]
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+AliasUnion: TypeAlias = RepoScope | None
+ClassUnion: TypeAlias = A | B
+FLAGS = READ | WRITE
+ITEM = CONFIG["a"]
+
+class Model:
+    session: Session
+    mapped_id: Mapped[int]
+    unsupported_list: list[str]
+    unsupported_iter: Iterator[int]
+
+def handler(scope: ScopeDep, timeout: Optional[int] = 5, *args: str, **kw: bytes) -> Result:
+    pass
+
+def unannotated_func():
+    pass
+'''
+    fr = extract_source(src, "pkg/mod.py")
+    defs = {d.id: d for d in fr.definitions}
+
+    # 1. Return type trên Definition
+    assert defs["pkg.mod.handler"].return_type == ("Result",)
+    assert defs["pkg.mod.unannotated_func"].return_type is None
+    assert defs["pkg.mod.Model"].return_type is None
+
+    # 2. Module-level aliases
+    mod_annots = fr.annotations.get("pkg.mod", {})
+    assert mod_annots["ScopeDep"] == ("RepoScope",)
+    assert mod_annots["SessionDep"] == ("AsyncSession",)
+    assert mod_annots["AliasUnion"] == ("RepoScope",)
+    assert mod_annots["ClassUnion"] == ("|", "A", "B")
+    # Không có annotation: `A | B` và `d["k"]` có thể là dữ liệu, không phải alias kiểu.
+    assert "FLAGS" not in mod_annots
+    assert "ITEM" not in mod_annots
+
+    # 3. Class fields
+    class_annots = fr.annotations.get("pkg.mod.Model", {})
+    assert class_annots["session"] == ("Session",)
+    assert class_annots["mapped_id"] == ("int",)
+    assert class_annots["unsupported_list"] == ("list",)  # vẫn là list, không biết phần tử
+    assert "unsupported_iter" not in class_annots
+
+    # 4. Function parameter annotations
+    fn_annots = fr.annotations.get("pkg.mod.handler", {})
+    assert fn_annots["scope"] == ("ScopeDep",)
+    assert fn_annots["timeout"] == ("int",)
+    # `*args: str` là tuple, `**kw: bytes` là dict: không ghi kiểu phần tử thành kiểu biến.
+    assert "args" not in fn_annots
+    assert "kw" not in fn_annots
+
+    # 5. Isolation: annotations KHÔNG bị ghi vào fr.assignments
+    assert "ScopeDep" not in fr.assignments.get("pkg.mod", {})
+    assert "session" not in fr.assignments.get("pkg.mod.Model", {})
+    assert "scope" not in fr.assignments.get("pkg.mod.handler", {})
+

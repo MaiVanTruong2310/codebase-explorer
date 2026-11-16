@@ -19,6 +19,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..parsing.python import (
     CALL_ATTR,
@@ -51,6 +52,8 @@ BUILTIN_METHODS = frozenset(
 )
 
 _MAX_DEPTH = 6
+# Module chỉ chứa công cụ khai báo kiểu: annotation trỏ vào đây không cho biết kiểu thật.
+_UNINFORMATIVE_TYPE_ROOTS = frozenset({"typing", "typing_extensions"})
 
 
 @dataclass(slots=True)
@@ -126,48 +129,136 @@ class RepoIndex:
         best = max(shared(m) for m in matches)
         return [m for m in matches if shared(m) == best] if best >= 0 else list(matches)
 
+    def _reexports_attribute(self, pkg: str, name: str) -> bool:
+        """Package `pkg` có định nghĩa hoặc re-export thuộc tính `name` (khác submodule
+        `pkg.name`) không. `from pkg import name` lấy thuộc tính của `pkg/__init__` trước,
+        chỉ khi không có mới lấy submodule.
+
+        Với `from .x import *`, chỉ xét định nghĩa và phép gán trực tiếp trong module `x`
+        (không đi tiếp), để tránh đệ quy qua `split_module` và để `__init__` chỉ có import
+        `*` không che submodule cùng tên."""
+        if f"{pkg}.{name}" in self.defs:
+            return True
+        fr = self.files.get(pkg)
+        if fr is None:
+            return False
+        if name in fr.assignments.get(pkg, {}):
+            return True
+        if name in fr.imports and fr.imports[name] != f"{pkg}.{name}":
+            return True
+        for star in fr.star_imports:
+            for m in self.find_modules(star, pkg):
+                star_fr = self.files.get(m)
+                if f"{m}.{name}" in self.defs or (
+                        star_fr is not None and name in star_fr.assignments.get(m, {})):
+                    return True
+        return False
+
     def split_module(self, dotted: str, from_module: str) -> list[tuple[str, list[str]]]:
         parts = dotted.split(".")
         for i in range(len(parts), 0, -1):
             mods = self.find_modules(".".join(parts[:i]), from_module)
             if mods:
+                if i == len(parts) and len(parts) >= 2:
+                    pkg_parts = parts[:-1]
+                    name = parts[-1]
+                    pkg_mods = self.find_modules(".".join(pkg_parts), from_module)
+                    reexported = [
+                        (pkg, [name]) for pkg in pkg_mods
+                        if self._reexports_attribute(pkg, name)
+                    ]
+                    if reexported:
+                        return reexported
                 return [(m, parts[i:]) for m in mods]
         return []
 
-    def lookup_in_module(self, module_id: str, rest: list[str], depth: int = 0) -> list[str]:
-        """Tìm `module_id.rest...`, đi theo re-export (import trong module đó)."""
+    def _is_repo_class_attr(self, class_id: str, attr_name: str, depth: int) -> bool:
+        """Kiểm tra xem thuộc tính `attr_name` của class `class_id` (hoặc các lớp cha trong MRO)
+        có được gán bằng một object thuộc class trong repo hay không."""
+        if depth > _MAX_DEPTH:
+            return False
+        order, _ = self.mro(class_id)
+        for cls in order:
+            nested_id = f"{cls}.{attr_name}"
+            if nested_id in self.defs and self.defs[nested_id].kind == CLASS:
+                return True
+            cls_def = self.defs.get(cls)
+            if cls_def is None:
+                continue
+            fr = self.files.get(cls_def.module_id)
+            if fr is None:
+                continue
+            val = fr.assignments.get(cls, {}).get(attr_name)
+            if val is None:
+                continue
+            if val.literal is not None:
+                return False
+            if val.is_call:
+                typ = self._result_type(val.shape, fr, cls, depth + 1)
+                return typ is not None and typ[0] == "class"
+            res = self.resolve_chain(val.shape.chain, fr, cls, depth + 1)
+            return (res.kind == RESOLVED and res.callee_id is not None
+                    and self.defs[res.callee_id].kind == CLASS)
+        for cls in order:
+            cls_def = self.defs.get(cls)
+            if cls_def is None:
+                continue
+            fr = self.files.get(cls_def.module_id)
+            if fr is None:
+                continue
+            annot = fr.annotations.get(cls, {}).get(attr_name)
+            if annot is not None:
+                annot_typ = self._resolve_type_chain(annot, fr, cls, depth + 1)
+                return annot_typ is not None and annot_typ[0] == "class"
+        return False
+
+    def lookup_in_module(self, module_id: str, rest: list[str],
+                         depth: int = 0) -> tuple[list[str], bool]:
+        """Tìm `module_id.rest...`, đi theo re-export (import trong module đó).
+
+        Trả về (ids, inherited_external)."""
         if not rest or depth > _MAX_DEPTH:
-            return []
+            return [], False
         exact = f"{module_id}.{'.'.join(rest)}"
         if exact in self.defs:
-            return [exact]
+            return [exact], False
         head = f"{module_id}.{rest[0]}"
         if head in self.defs and len(rest) >= 2 and self.defs[head].kind == CLASS:
-            found, _ = self.class_member(head, rest[1])
-            if found:
-                return [found]
+            found, external = self.class_member(head, rest[1])
+            if found and len(rest) == 2:
+                return [found], False
+            if external:
+                if len(rest) == 2:
+                    return [], True
+                if not self._is_repo_class_attr(head, rest[1], depth):
+                    return [], True
         fr = self.files.get(module_id)
         if fr is None:
-            return []
+            return [], False
         if rest[0] in fr.imports:
             target = ".".join([fr.imports[rest[0]], *rest[1:]])
             ids: list[str] = []
+            ext_found = False
             for m, r in self.split_module(target, module_id):
-                ids.extend(self.lookup_in_module(m, r, depth + 1))
-            return ids
+                m_ids, m_ext = self.lookup_in_module(m, r, depth + 1)
+                ids.extend(m_ids)
+                ext_found = ext_found or m_ext
+            return ids, ext_found
         alias = fr.assignments.get(module_id, {}).get(rest[0])
         if alias is not None and not alias.is_call and alias.literal is None:
             # Bí danh cấp module: `ConflictError = ConflictException`
             res = self.resolve_chain(alias.shape.chain + tuple(rest[1:]), fr, module_id,
                                      depth + 1)
             if res.kind in (RESOLVED, AMBIGUOUS):
-                return res.candidates
+                return res.candidates, False
+            if res.kind == EXTERNAL and res.via == "inherited_external":
+                return [], True
         for star in fr.star_imports:
             for m, r in self.split_module(star, module_id):
-                ids = self.lookup_in_module(m, r + rest, depth + 1)
-                if ids:
-                    return ids
-        return []
+                ids, ext = self.lookup_in_module(m, r + rest, depth + 1)
+                if ids or ext:
+                    return ids, ext
+        return [], False
 
     def resolve_dotted(self, dotted: str, from_module: str, via: str,
                        depth: int = 0) -> Resolution:
@@ -175,18 +266,25 @@ class RepoIndex:
         if not splits:
             return Resolution(EXTERNAL, via, external_root=dotted.split(".")[0])
         ids: list[str] = []
+        has_inherited_ext = False
         for m, rest in splits:
-            ids.extend(self.lookup_in_module(m, rest, depth))
+            m_ids, m_ext = self.lookup_in_module(m, rest, depth)
+            ids.extend(m_ids)
+            has_inherited_ext = has_inherited_ext or m_ext
         if ids:
             return _from_ids(ids, via)
         # `from app.db import session; session.query()`: biến cấp module của module khác.
         for m, rest in splits:
             fr = self.files.get(m)
-            if fr is not None and len(rest) >= 2 and rest[0] in fr.assignments.get(m, {}):
+            if fr is not None and len(rest) >= 2 and (
+                rest[0] in fr.assignments.get(m, {}) or rest[0] in fr.annotations.get(m, {})
+            ):
                 found = self._member(self._name_type(rest[0], fr, m, depth + 1), rest[1:],
                                      "assigned")
                 if found is not None:
                     return found
+        if has_inherited_ext:
+            return Resolution(EXTERNAL, "inherited_external")
         return Resolution(UNRESOLVED, via, reason=self._missing_reason(splits))
 
     def _missing_reason(self, splits: list[tuple[str, list[str]]]) -> str:
@@ -287,12 +385,17 @@ class RepoIndex:
             if candidate in self.defs:
                 if not rest:
                     return Resolution(RESOLVED, "scope", candidate, [candidate])
-                if self.defs[candidate].kind == CLASS and len(rest) == 1 and depth < _MAX_DEPTH:
-                    member, external = self.class_member(candidate, rest[0])
-                    if member:
-                        return Resolution(RESOLVED, "scope", member, [member])
-                    if external:
-                        return Resolution(EXTERNAL, "inherited_external")
+                if self.defs[candidate].kind == CLASS and depth < _MAX_DEPTH:
+                    if len(rest) == 1:
+                        member, external = self.class_member(candidate, rest[0])
+                        if member:
+                            return Resolution(RESOLVED, "scope", member, [member])
+                        if external:
+                            return Resolution(EXTERNAL, "inherited_external")
+                    elif len(rest) > 1:
+                        _, external = self.class_member(candidate, rest[0])
+                        if external and not self._is_repo_class_attr(candidate, rest[0], depth):
+                            return Resolution(EXTERNAL, "inherited_external")
                 return Resolution(UNRESOLVED, "scope", reason="unknown_attribute")
             if scope != fr.module_id and self._is_local_variable(root, scope, fr):
                 return Resolution(UNRESOLVED, "local_variable", reason="local_variable")
@@ -301,9 +404,11 @@ class RepoIndex:
                                        "import", depth)
         for star in fr.star_imports:
             for m, r in self.split_module(star, fr.module_id):
-                ids = self.lookup_in_module(m, r + list(chain))
+                ids, ext = self.lookup_in_module(m, r + list(chain))
                 if ids:
                     return _from_ids(ids, "star_import")
+                if ext:
+                    return Resolution(EXTERNAL, "inherited_external")
         if root in BUILTIN_NAMES:
             return Resolution(EXTERNAL, "builtin", external_root="builtins")
         if not rest:
@@ -322,42 +427,169 @@ class RepoIndex:
 
     # ----- suy kiểu nhẹ -----
 
+    def _resolve_type_chain(self, chain: tuple[str, ...], fr: FileResult, scope_id: str,
+                            depth: int = 0) -> tuple[str, Any] | None:
+        """Kiểu từ chuỗi annotation. Union: hai class trong repo trở lên -> ("union", ids);
+        đúng một class trong repo -> class đó, kể cả khi union còn kiểu ngoài repo
+        (`Foo | Path` coi như Foo, cạnh tạo ra có confidence medium); chỉ có kiểu ngoài ->
+        external; không biết -> None."""
+        if not chain or depth > _MAX_DEPTH:
+            return None
+        if chain[0] == "|":
+            resolved_classes: list[str] = []
+            has_ext = False
+            ext_root = ""
+            for item in chain[1:]:
+                item_chain = tuple(item.split("."))
+                res = self._resolve_single_type(item_chain, fr, scope_id, depth + 1)
+                if res is not None:
+                    if res[0] == "class":
+                        if res[1] not in resolved_classes:
+                            resolved_classes.append(res[1])
+                    elif res[0] == "external":
+                        has_ext = True
+                        ext_root = res[1]
+            if len(resolved_classes) >= 2:
+                return "union", resolved_classes
+            if len(resolved_classes) == 1:
+                return "class", resolved_classes[0]
+            if has_ext:
+                return "external", ext_root
+            return None
+        return self._resolve_single_type(chain, fr, scope_id, depth)
+
+    def _resolve_single_type(self, chain: tuple[str, ...], fr: FileResult, scope_id: str,
+                             depth: int = 0) -> tuple[str, str] | None:
+        if not chain or depth > _MAX_DEPTH:
+            return None
+        head = chain[0]
+        if head in ("int", "float", "str", "bytes", "dict", "list", "set", "frozenset", "tuple",
+                    "bool"):
+            return "builtin", head
+        if head in fr.imports:
+            target = ".".join([fr.imports[head], *chain[1:]])
+            for m, rest in self.split_module(target, fr.module_id):
+                target_fr = self.files.get(m)
+                if (target_fr is not None and len(rest) == 1
+                        and rest[0] in target_fr.annotations.get(m, {})):
+                    alias_chain = target_fr.annotations[m][rest[0]]
+                    resolved = self._resolve_type_chain(alias_chain, target_fr, m, depth + 1)
+                    if resolved is not None:
+                        return resolved
+            res = self.resolve_dotted(target, fr.module_id, "import", depth + 1)
+        else:
+            if head in fr.annotations.get(fr.module_id, {}):
+                alias_chain = fr.annotations[fr.module_id][head]
+                resolved = self._resolve_type_chain(alias_chain, fr, fr.module_id, depth + 1)
+                if resolved is not None:
+                    return resolved
+            res = self.resolve_chain(chain, fr, scope_id, depth + 1)
+        if res.kind == RESOLVED and res.callee_id and self.defs[res.callee_id].kind == CLASS:
+            return "class", res.callee_id
+        # `Any`, `TypeVar`, `Protocol`... của typing không nói gì về kiểu thật; `object` là
+        # builtin. Trả None (không biết) để resolver quay về cách đoán theo tên như khi không
+        # có annotation, thay vì khẳng định lời gọi là thư viện ngoài.
+        if (res.kind == EXTERNAL and res.via != "builtin"
+                and res.external_root not in _UNINFORMATIVE_TYPE_ROOTS):
+            return "external", res.external_root or res.via
+        # Tên không tìm thấy (TypeVar `T`, class trong repo không resolve được...): không biết.
+        return None
+
+    def _class_field_type(self, class_id: str, field_name: str,
+                          depth: int = 0) -> tuple[str, Any, str] | None:
+        if depth > _MAX_DEPTH:
+            return None
+        order, _ = self.mro(class_id)
+        for cls in order:
+            cls_def = self.defs.get(cls)
+            if cls_def is None:
+                continue
+            cls_fr = self.files.get(cls_def.module_id)
+            if cls_fr is None:
+                continue
+            annot = cls_fr.annotations.get(cls, {}).get(field_name)
+            if annot is not None:
+                resolved = self._resolve_type_chain(annot, cls_fr, cls, depth + 1)
+                if resolved is not None:
+                    return resolved[0], resolved[1], "annotation"
+            val = cls_fr.assignments.get(cls, {}).get(field_name)
+            if val is not None:
+                if val.literal is not None:
+                    return "builtin", val.literal, "assigned"
+                if val.is_call:
+                    rtyp = self._result_type(val.shape, cls_fr, cls, depth + 1)
+                    if rtyp is not None:
+                        via = rtyp[2] if len(rtyp) >= 3 else "assigned"
+                        return rtyp[0], rtyp[1], via
+                else:
+                    res = self.resolve_chain(val.shape.chain, cls_fr, cls, depth + 1)
+                    if (res.kind == RESOLVED and res.callee_id
+                            and self.defs[res.callee_id].kind == CLASS):
+                        return "class", res.callee_id, "assigned"
+                    if res.kind == EXTERNAL and res.via != "builtin":
+                        return "external", res.external_root or res.via, "assigned"
+        return None
+
     def _result_type(self, shape: CallShape, fr: FileResult, scope_id: str,
-                     depth: int) -> tuple[str, str] | None:
-        """Kiểu của giá trị trả về khi gọi `shape`: ("class", id) nếu là constructor của
-        class trong repo, ("external", gốc) nếu gọi thư viện ngoài, None nếu không biết."""
+                     depth: int) -> tuple[str, Any, str] | None:
+        """Kiểu của giá trị trả về khi gọi `shape`: ("class", id, via) nếu là constructor của
+        class trong repo hoặc hàm có return_type, ("external", gốc, via) nếu gọi thư viện ngoài,
+        None nếu không biết."""
         if depth > _MAX_DEPTH:
             return None
         res = self._resolve_shape(shape, fr, scope_id, depth + 1)
-        if res.kind == RESOLVED and res.callee_id and self.defs[res.callee_id].kind == CLASS:
-            return "class", res.callee_id
+        if res.kind == RESOLVED and res.callee_id:
+            d = self.defs.get(res.callee_id)
+            if d is not None:
+                if d.kind == CLASS:
+                    return "class", res.callee_id, "assigned"
+                if d.return_type is not None:
+                    callee_fr = self.files.get(d.module_id)
+                    if callee_fr is not None:
+                        ret = self._resolve_type_chain(d.return_type, callee_fr, d.id, depth + 1)
+                        if ret is not None:
+                            return ret[0], ret[1], "annotation"
         if res.kind == EXTERNAL and res.via not in ("builtin", "builtin_method"):
-            return "external", res.external_root or res.via
+            return "external", res.external_root or res.via, "assigned"
         return None
 
     def _name_type(self, name: str, fr: FileResult, scope_id: str,
-                   depth: int) -> tuple[str, str] | None:
-        """Kiểu của biến `name` theo phép gán đơn giản gần nhất trong các phạm vi bao ngoài:
-        ("class", id) với object của class trong repo, ("external", gốc) với object của thư
-        viện ngoài, ("builtin", "dict") với literal; None nếu không biết."""
+                   depth: int) -> tuple[str, Any, str] | None:
+        """Kiểu của biến `name`: ("class", id, via) với object của class trong repo,
+        ("external", gốc, via) với object của thư viện ngoài, ("builtin", "dict", via) với literal,
+        ("union", [ids], via) với union; None nếu không biết."""
         if depth > _MAX_DEPTH:
             return None
         for scope in self._enclosing_scopes(scope_id, fr.module_id):
+            # 1. Phép gán cụ thể luôn ưu tiên hơn (Assignment Override Rule)
             value = fr.assignments.get(scope, {}).get(name)
-            if value is None:
-                if self._is_local_variable(name, scope, fr):
-                    return None  # tham số, biến vòng lặp, `with ... as`: che tên ở ngoài
-                continue
-            if value.literal is not None:
-                return "builtin", value.literal
-            if value.is_call:
-                return self._result_type(value.shape, fr, scope, depth + 1)
-            res = self.resolve_chain(value.shape.chain, fr, scope, depth + 1)
-            if res.kind == RESOLVED and res.callee_id and self.defs[res.callee_id].kind == CLASS:
-                return "class", res.callee_id
-            if res.kind == EXTERNAL and res.via != "builtin":
-                return "external", res.external_root or res.via
-            return None
+            if value is not None:
+                if value.literal is not None:
+                    return "builtin", value.literal, "assigned"
+                if value.is_call:
+                    rtyp = self._result_type(value.shape, fr, scope, depth + 1)
+                    if rtyp is not None:
+                        via = rtyp[2] if len(rtyp) >= 3 else "assigned"
+                        return rtyp[0], rtyp[1], via
+                    return None
+                res = self.resolve_chain(value.shape.chain, fr, scope, depth + 1)
+                if (res.kind == RESOLVED and res.callee_id
+                        and self.defs[res.callee_id].kind == CLASS):
+                    return "class", res.callee_id, "assigned"
+                if res.kind == EXTERNAL and res.via != "builtin":
+                    return "external", res.external_root or res.via, "assigned"
+                return None
+
+            # 2. Type annotation
+            annot = fr.annotations.get(scope, {}).get(name)
+            if annot is not None:
+                resolved = self._resolve_type_chain(annot, fr, scope, depth + 1)
+                if resolved is not None:
+                    return resolved[0], resolved[1], "annotation"
+
+            # 3. Biến cục bộ / tham số không có kiểu che tên ở ngoài
+            if self._is_local_variable(name, scope, fr):
+                return None
         return None
 
     def _external_factory_root(self, name: str, fr: FileResult, scope_id: str,
@@ -383,25 +615,44 @@ class RepoIndex:
             return res.external_root if res.kind == EXTERNAL and res.via == "import" else None
         return None
 
-    def _member(self, typ: tuple[str, str] | None, attrs: list[str] | tuple[str, ...],
+    def _member(self, typ: tuple[str, ...] | None, attrs: list[str] | tuple[str, ...],
                 via: str) -> Resolution | None:
         if typ is None or not attrs:
             return None
-        kind, ref = typ
+        if len(typ) >= 3 and typ[2] == "annotation":
+            via = "annotation"
+        kind, ref = typ[0], typ[1]
+        if kind == "union":
+            # `x: A | B`: method cùng tên của từng class là ứng viên (một ứng viên thì là
+            # resolved). Thuộc tính lồng của union (`x.field.m()`): không biết kiểu.
+            if len(attrs) != 1:
+                return None
+            candidates = sorted({m for cid in ref if (m := self.class_member(cid, attrs[0])[0])})
+            return _from_ids(candidates, via) if candidates else None
         if kind == "external":
             return Resolution(EXTERNAL, via, external_root=ref)
-        if len(attrs) != 1:
-            return None  # thuộc tính lồng của object trong repo: không biết kiểu
         if kind == "builtin":
             # `d = {}; d.update(...)`: method của dict/list/str, không phải method trong repo.
             # via builtin_method để `_result_type` không suy tiếp: `d.get(k)` có thể trả về
             # object của repo đã cất trong container.
             return Resolution(EXTERNAL, "builtin_method", external_root="builtins")
-        member, external = self.class_member(ref, attrs[0])
-        if member:
-            return Resolution(RESOLVED, via, member, [member])
-        if external:
-            return Resolution(EXTERNAL, "inherited_external")
+        if kind == "class":
+            if len(attrs) == 1:
+                member, external = self.class_member(ref, attrs[0])
+                if member:
+                    return Resolution(RESOLVED, via, member, [member])
+                if external:
+                    return Resolution(EXTERNAL, "inherited_external")
+                return None
+            # Thuộc tính lồng: len(attrs) > 1 (ví dụ scope.session.execute, pf.path.read_bytes)
+            field_typ = self._class_field_type(ref, attrs[0])
+            if field_typ is not None:
+                field_via = field_typ[2] if len(field_typ) >= 3 else via
+                return self._member(field_typ, attrs[1:], field_via)
+            member, external = self.class_member(ref, attrs[0])
+            if external:
+                return Resolution(EXTERNAL, "inherited_external")
+            return None
         return None
 
     # ----- lời gọi -----
@@ -446,6 +697,10 @@ class RepoIndex:
                         return Resolution(RESOLVED, "self", member, [member])
                     if external:
                         return Resolution(EXTERNAL, "inherited_external")
+                elif len(chain) > 2:
+                    found = self._member(("class", method.parent_id, "self"), chain[1:], "self")
+                    if found is not None:
+                        return found
                 return self._methods(method_name)
 
         res = self.resolve_chain(chain, fr, scope_id, depth)

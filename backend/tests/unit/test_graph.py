@@ -155,3 +155,45 @@ def test_limits(tmp_path: Path) -> None:
 def test_not_a_directory(tmp_path: Path) -> None:
     with pytest.raises(NotADirectoryError):
         analyze(tmp_path / "missing")
+
+
+def test_stats_calls_by_via_and_reason(graph: Graph) -> None:
+    stats = graph.stats
+    assert "calls_by_via" in stats
+    assert "calls_by_reason" in stats
+    assert isinstance(stats["calls_by_via"], dict)
+    assert isinstance(stats["calls_by_reason"], dict)
+    assert stats["calls_by_via"].get("import", 0) > 0
+    assert stats["calls_by_via"].get("scope", 0) > 0
+
+    d = graph.to_dict()
+    assert "calls_by_via" in d["stats"]
+    assert "calls_by_reason" in d["stats"]
+    assert d["stats"]["calls_by_via"] == stats["calls_by_via"]
+    assert d["stats"]["calls_by_reason"] == stats["calls_by_reason"]
+
+
+def test_stats_calls_by_reason_unresolved(tmp_path: Path) -> None:
+    _write(tmp_path, {"m.py": "def f():\n    unknown_func()\n"})
+    graph = analyze(tmp_path)
+    assert "no_definition" in graph.stats["calls_by_reason"]
+    assert graph.stats["calls_by_reason"]["no_definition"] == 1
+
+
+
+def test_star_import_in_init_does_not_hide_submodule(tmp_path: Path) -> None:
+    """`pkg/__init__.py` chỉ có `from .helpers import *` (không định nghĩa `sub`): cạnh IMPORTS
+    của `from app.pkg import sub` vẫn trỏ tới `app/pkg/sub.py`, và `sub.work()` resolve."""
+    repo = tmp_path / "demo"
+    _write(repo, {
+        "app/__init__.py": "",
+        "app/pkg/__init__.py": "from .helpers import *\n",
+        "app/pkg/helpers.py": "def util():\n    pass\n",
+        "app/pkg/sub.py": "def work():\n    pass\n",
+        "app/use.py": "from app.pkg import sub\n\ndef f():\n    sub.work()\n",
+    })
+    g = analyze(repo)
+    imports = set(_edges(g, IMPORTS))
+    assert ("app/use.py", "app/pkg/sub.py") in imports
+    assert ("app/use.py", "app/pkg/__init__.py") not in imports
+    assert ("app/use.py::f", "app/pkg/sub.py::work") in set(_edges(g, CALLS))
