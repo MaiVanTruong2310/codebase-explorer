@@ -21,6 +21,7 @@ Repo: https://github.com/DeusData/codebase-memory-mcp (MIT).
 - **Phân tích tác động và so sánh bản chụp** (`store_impact`, impact trong UI): `store/queries/impact.py`.
 - **UI chia theo tính năng** (`graph-ui/src`: graph, impact, reader, search, ...): `frontend/src/features/`.
 - **Có thư mục `spike/`, `docs/BENCHMARK.md`, `tests/fixtures`, `tests/fuzz`**: dùng cho spike hai tuần, đo độ chính xác cạnh và biến, và kiểm thử so sánh cập nhật gia tăng với quét đầy đủ.
+- **Node trung gian cho lời gọi qua giao thức** (node Route và cạnh `HTTP_CALLS`/`HANDLES` trong `pass_route_nodes.c`): nơi gọi và hàm xử lý cùng trỏ vào một node theo tên, không đoán server nào nhận. Dự án này tự cài đặt lại cho tool MCP: node `tool:<tên>`, cạnh `TOOL_CALLS` và `DISPATCHES` (chiều theo luồng gọi để đồ thị gọi và impact đi xuyên qua), xem `analysis/parsing/python/mcp.py` và `analysis/graph.py`. Họ chưa hỗ trợ MCP.
 - **Tài liệu bảo mật và quy trình CI riêng** (`SECURITY.md`, `scripts/ci`): `docs/security/`, `scripts/ci/`.
 
 ## Không áp dụng
