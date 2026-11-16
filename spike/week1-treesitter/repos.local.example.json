@@ -1,0 +1,6 @@
+{
+  "repos": [
+    {"name": "my-private-repo", "url": "git@github.com:my-org/my-private-repo.git", "commit": "", "optional": true},
+    {"name": "legacy-app", "path": "../../../legacy-app", "optional": true}
+  ]
+}

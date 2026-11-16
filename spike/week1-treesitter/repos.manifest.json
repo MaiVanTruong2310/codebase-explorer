@@ -1,0 +1,8 @@
+{
+  "repos": [
+    {"name": "flask", "url": "https://github.com/pallets/flask.git", "commit": "d086db856be187255b8ec61ef409357393020f32"},
+    {"name": "fastapi", "url": "https://github.com/fastapi/fastapi.git", "commit": "7a0a3f0b286c6c865cf4398ea0e957a87b8bffa4"},
+    {"name": "requests", "url": "https://github.com/psf/requests.git", "commit": "611c6162cbc4ac2020a2f91c7cfa4f3abf9bbb60"},
+    {"name": "django", "url": "https://github.com/django/django.git", "commit": "a2a0b4f2764f7b192bff4bb75ed56ce017931a71"}
+  ]
+}
