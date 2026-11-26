@@ -91,8 +91,11 @@ def graph(scope: ScopeDep, node: str = NodeParam,
 def impact_of(scope: ScopeDep, node: str = NodeParam,
               depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
               min_confidence: Confidence = "medium",
-              limit: int = Query(default=200, ge=1, le=MAX_LIMIT)) -> ImpactOut:
-    result = impact(scope, node, depth, min_confidence)
+              limit: int = Query(default=200, ge=1, le=MAX_LIMIT),
+              follow_overrides: bool = Query(
+                  default=True, description="đi qua method ghi đè (OVERRIDES) tới nơi gọi "
+                                            "method của interface hoặc lớp cha")) -> ImpactOut:
+    result = impact(scope, node, depth, min_confidence, follow_overrides)
     affected = result.affected[:limit]
     refs = result.possible_refs[:limit]
     return ImpactOut(
@@ -120,10 +123,14 @@ def file_neighbors_of(scope: ScopeDep, node: str = NodeParam,
 def tests_for_node(scope: ScopeDep, node: str = NodeParam,
                    depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
                    min_confidence: Confidence = "medium",
-                   limit: int = Query(default=200, ge=1, le=MAX_LIMIT)) -> TestsForOut:
+                   limit: int = Query(default=200, ge=1, le=MAX_LIMIT),
+                   follow_overrides: bool = Query(
+                       default=True, description="tính cả test gọi method của interface "
+                                                 "hoặc lớp cha mà node ghi đè"),
+                   ) -> TestsForOut:
     """Bài test đi tới `node` (và mọi node bên trong) qua cạnh gọi. Liên kết tĩnh, không
     phải độ phủ khi chạy: xem `limitations` trong kết quả."""
-    result = tests_for(scope, node, depth, min_confidence)
+    result = tests_for(scope, node, depth, min_confidence, follow_overrides)
     tests = result.tests[:limit]
     return TestsForOut(
         root=NodeOut.model_validate(result.root), depth=result.depth,
@@ -138,10 +145,14 @@ def trace_path(scope: ScopeDep,
                target: str = Query(min_length=1, description="id node đích"),
                depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
                min_confidence: Confidence = "medium",
-               k_paths: int = Query(default=5, ge=1, le=MAX_PATHS)) -> TraceOut:
+               k_paths: int = Query(default=5, ge=1, le=MAX_PATHS),
+               follow_overrides: bool = Query(
+                   default=True, description="đi từ method của interface hoặc lớp cha sang "
+                                             "method ghi đè nó")) -> TraceOut:
     """Tối đa `k_paths` đường gọi ngắn nhất từ `source` tới `target`. Thư mục, hoặc nguồn
     và đích chứa nhau, trả 400."""
-    return TraceOut.model_validate(trace(scope, source, target, depth, min_confidence, k_paths))
+    return TraceOut.model_validate(trace(scope, source, target, depth, min_confidence, k_paths,
+                                         follow_overrides))
 
 
 @router.get("/architecture")

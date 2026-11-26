@@ -19,7 +19,7 @@ from .discover import RepoTooLargeError
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m explorer.analysis",
-                                 description="Phân tích một repo Python thành đồ thị.")
+                                 description="Phân tích một repo (Python, Java) thành đồ thị.")
     ap.add_argument("path", type=Path, help="thư mục repo")
     ap.add_argument("--json", type=Path, metavar="FILE", help="ghi đồ thị ra file JSON")
     args = ap.parse_args(argv)
@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     elapsed = time.perf_counter() - start
 
     s = graph.stats
-    print(f"{graph.repo}: {s['python_files']} file .py trong {elapsed:.2f}s")
+    print(f"{graph.repo}: {s['python_files']} file .py trong {elapsed:.2f}s, "
+          f"theo ngôn ngữ: {s['files_by_language']}")
     print(f"  node: {s['nodes']}")
     print(f"  lời gọi: {s['calls']} (ambiguous > {s['max_ambiguous_candidates']} "
           f"ứng viên thành ref, không vẽ cạnh: {s['refs']})")

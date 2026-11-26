@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from ...analysis.parsing.python import entry_decorator
+from ...analysis.entry_points import entry_decorator_for
 from ...analysis.resolve.confidence import LEVELS
 from ...analysis.test_detection import TEST_LIMITATIONS, is_test_case, is_test_file
 from ..models import Edge, Node, Ref
@@ -36,7 +36,8 @@ class NodeInfo:
     def of(cls, n: Node, has_children: bool | None = None) -> NodeInfo:
         decorators = list(n.decorators or [])
         return cls(n.id, n.kind, n.name, n.path, n.parent_id, n.qualname, n.line, n.end_line,
-                   n.has_error, has_children, decorators, entry_decorator(decorators),
+                   n.has_error, has_children, decorators,
+                   entry_decorator_for(n.path, decorators),
                    bool(n.is_test))
 
 

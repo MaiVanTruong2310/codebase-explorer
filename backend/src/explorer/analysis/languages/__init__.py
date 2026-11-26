@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from .base import Language, SourceText
+from .java import JavaLanguage
 from .python import PythonLanguage
 
-LANGUAGES: tuple[Language, ...] = (PythonLanguage(),)
+LANGUAGES: tuple[Language, ...] = (PythonLanguage(), JavaLanguage())
 
 
 def language_for(rel_path: str, languages: tuple[Language, ...] = LANGUAGES) -> Language | None:
@@ -16,4 +17,5 @@ def language_for(rel_path: str, languages: tuple[Language, ...] = LANGUAGES) -> 
     return None
 
 
-__all__ = ["LANGUAGES", "Language", "PythonLanguage", "SourceText", "language_for"]
+__all__ = ["LANGUAGES", "JavaLanguage", "Language", "PythonLanguage", "SourceText",
+           "language_for"]

@@ -42,6 +42,7 @@ CONFTEST = "conftest.py"
 class PythonLanguage:
     name = PYTHON
     extensions = frozenset({".py"})
+    skip_dirs: frozenset[str] = frozenset()
 
     def contribute(self, sources: Sequence[SourceText], builder: GraphBuilder) -> None:
         parser = new_parser()

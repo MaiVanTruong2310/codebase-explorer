@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 
 from ...analysis.graph import CALL_KINDS, INHERITS, REFERENCES
-from ...analysis.parsing.python import FUNCTION, METHOD
+from ...analysis.kinds import FUNCTION, METHOD
 from ...tenancy import RepoScope
 from ..models import Edge, Node, Ref
 from .rows import NodeInfo
@@ -31,14 +31,19 @@ DEAD_CODE_LIMITATIONS = (
      "khác không có trong đồ thị."),
     ("Hàm công khai của một thư viện có thể chỉ được gọi từ bên ngoài repo."),
     ("Chỉ xét hàm và method. Class và biến không được kiểm tra."),
+    ("Java: constructor không được kiểm tra (framework như Spring, JPA, Jackson tạo đối tượng "
+     "bằng reflection). Method có @Override bị loại, kể cả khi lớp cha ngoài repo không bao "
+     "giờ gọi nó. Lời gọi có receiver không biết kiểu (tham số lambda, generic T) không thành "
+     "cạnh, nên method chỉ được gọi theo cách đó bị liệt kê."),
 )
 
 # Decorator biến method thành thuộc tính hoặc khai báo: được dùng mà không có lời gọi.
+# `Override` (Java): method ghi đè được gọi qua lớp cha hoặc interface, có thể ngoài repo.
 _ATTRIBUTE_DECORATORS = frozenset({
     "property", "cached_property", "setter", "getter", "deleter", "abstractmethod",
-    "overload", "override"})
-# Tên được Python hoặc công cụ gọi theo quy ước.
-_CONVENTION_NAMES = frozenset({"main"})
+    "overload", "override", "Override"})
+# Tên được Python, JVM hoặc công cụ gọi theo quy ước. `<init>`: constructor Java.
+_CONVENTION_NAMES = frozenset({"main", "<init>"})
 
 
 @dataclass(frozen=True, slots=True)

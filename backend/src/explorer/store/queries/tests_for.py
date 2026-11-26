@@ -14,8 +14,8 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from ...analysis.graph import CALL_KINDS
-from ...analysis.parsing.python import FUNCTION, METHOD
+from ...analysis.graph import CALL_KINDS, OVERRIDES
+from ...analysis.kinds import FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM, rank
 from ...tenancy import RepoScope
 from ..models import Node
@@ -53,7 +53,9 @@ class TestsFor:
 
 
 def tests_for(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
-              min_confidence: str = MEDIUM) -> TestsFor:
+              min_confidence: str = MEDIUM, follow_overrides: bool = True) -> TestsFor:
+    """`follow_overrides`: như `impact`, test gọi method của interface được tính là test của
+    method ghi đè nó."""
     root = get_node(scope, node_id)
     check_depth(depth)
     levels = allowed_confidence(min_confidence)  # từ cao xuống thấp
@@ -63,7 +65,8 @@ def tests_for(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
     # Ngưỡng đầu tiên (cao nhất) mà node xuất hiện là mức tin cậy của nó.
     best: dict[str, tuple[int, str]] = {}
     for i, level in enumerate(levels):
-        reached = walk(scope, changed, CALLERS, list(CALL_KINDS), levels[: i + 1], depth)
+        reached = walk(scope, changed, CALLERS, list(CALL_KINDS), levels[: i + 1], depth,
+                       [OVERRIDES] if follow_overrides else None)
         for found, distance in reached.items():
             if found not in changed_set and found not in best:
                 best[found] = (distance, level)
@@ -72,6 +75,7 @@ def tests_for(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
     nodes = s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, Node.id.in_(sorted(best)),
         Node.kind.in_((FUNCTION, METHOD))))
-    tests = [TestItem(info, *best[info.id]) for n in nodes if (info := NodeInfo.of(n)).is_test]
+    tests = [TestItem(info, *best[info.id]) for n in nodes
+             if (info := NodeInfo.of(n)).is_test]
     tests.sort(key=lambda item: (item.distance, -rank(item.confidence), item.node.id))
     return TestsFor(root, tests, depth, min_confidence, TEST_LIMITATIONS)
