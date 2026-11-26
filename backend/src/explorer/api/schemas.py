@@ -30,6 +30,8 @@ class RepoOut(_Out):
     error: str | None
     stats: dict[str, Any] | None
     scanned_at: datetime | None
+    commit_sha: str | None = None  # commit mà đồ thị hiện có được dựng từ đó
+    pipeline_version: str | None = None
     created_at: datetime
 
 
@@ -51,6 +53,7 @@ class NodeOut(_Out):
     has_children: bool | None = None
     decorators: list[str] = []
     entry_decorator: str | None = None  # xem NodeInfo.entry_decorator
+    is_test: bool = False  # bài test theo quy ước pytest, xem store.queries.is_test_case
 
 
 class EdgeOut(_Out):
@@ -91,6 +94,102 @@ class ImpactOut(BaseModel):
     affected: list[ImpactItemOut]  # tối đa `limit`, gần nhất trước
     possible_refs_total: int
     possible_refs: list[RefOut]  # tối đa `limit`
+    truncated: bool
+    affected_tests_total: int  # số bài test trong toàn bộ vùng ảnh hưởng (trước khi cắt)
+    affected_entries: dict[str, int]  # số node điểm vào theo tên decorator
+
+
+class FileNeighborOut(_Out):
+    file: NodeOut
+    imports: bool
+    edge_count: int
+    call_site_count: int
+    via_mcp: bool
+
+
+class FileNeighborsOut(_Out):
+    file: NodeOut
+    min_confidence: str
+    outgoing: list[FileNeighborOut]  # file này phụ thuộc vào
+    incoming: list[FileNeighborOut]  # phụ thuộc vào file này
+
+
+class TestItemOut(_Out):
+    node: NodeOut
+    distance: int
+    confidence: Confidence
+
+
+class TestsForOut(BaseModel):
+    root: NodeOut
+    depth: int
+    min_confidence: str
+    total: int
+    tests: list[TestItemOut]  # tối đa `limit`, gần nhất trước
+    truncated: bool
+    limitations: list[str]
+
+
+class TraceOut(_Out):
+    source: NodeOut
+    target: NodeOut
+    depth: int
+    min_confidence: str
+    distance: int | None  # None: không có đường trong `depth` bước
+    paths: list[list[str]]
+    nodes: list[NodeOut]
+    edges: list[EdgeOut]
+    truncated: bool
+
+
+class HotspotOut(_Out):
+    node: NodeOut
+    fan_in: int
+    fan_out: int
+
+
+class ArchitectureOut(_Out):
+    node_counts: dict[str, int]
+    edge_counts: dict[str, int]
+    tests_total: int
+    entries: dict[str, int]
+    hotspots: list[HotspotOut]
+    import_cycles: list[list[str]]  # tối đa `limit` vòng
+    import_cycles_total: int
+    min_confidence: str
+
+
+class DeadCodeOut(BaseModel):
+    total: int
+    candidates: list[NodeOut]  # tối đa `limit`; ứng viên để xem lại, không phải kết luận
+    truncated: bool
+    limitations: list[str]
+
+
+class FileChangeIn(BaseModel):
+    path: str = Field(min_length=1, description="đường dẫn tương đối dạng posix")
+    lines: list[tuple[int, int]] = Field(
+        default_factory=list, description="các khoảng [đầu, cuối]; rỗng nghĩa là cả file")
+
+
+class ChangesIn(BaseModel):
+    files: list[FileChangeIn] = Field(min_length=1, max_length=500)
+    depth: int = Field(default=5, ge=1, le=10)
+    min_confidence: Confidence = "medium"
+    limit: int = Field(default=200, ge=1, le=2000)
+
+
+class ChangesOut(BaseModel):
+    depth: int
+    min_confidence: str
+    changed: list[NodeOut]
+    unknown_files: list[str]
+    affected_total: int
+    affected: list[ImpactItemOut]  # tối đa `limit`
+    affected_tests_total: int
+    affected_tests: list[ImpactItemOut]  # tối đa `limit`
+    changed_tests: list[NodeOut]
+    affected_entries: dict[str, int]
     truncated: bool
 
 

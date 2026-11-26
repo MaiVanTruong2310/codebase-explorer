@@ -10,9 +10,13 @@ from .graph import (
     DISPATCHES,
     FILE,
     IMPORTS,
+    INHERITS,
     MCP,
     MCP_CALLS,
+    PIPELINE_VERSION,
+    REFERENCES,
     ROOT_ID,
+    USES_FIXTURE,
     Edge,
     Graph,
     Node,
@@ -20,5 +24,7 @@ from .graph import (
 )
 from .pipeline import analyze
 
-__all__ = ["CALLS", "CALL_KINDS", "DIRECTORY", "DISPATCHES", "FILE", "IMPORTS", "MCP",
-           "MCP_CALLS", "ROOT_ID", "Edge", "Graph", "Node", "Ref", "analyze"]
+__all__ = ["CALLS", "CALL_KINDS", "DIRECTORY", "DISPATCHES", "FILE", "IMPORTS", "INHERITS",
+           "MCP", "MCP_CALLS", "PIPELINE_VERSION", "REFERENCES", "ROOT_ID", "USES_FIXTURE", "Edge",
+           "Graph",
+           "Node", "Ref", "analyze"]

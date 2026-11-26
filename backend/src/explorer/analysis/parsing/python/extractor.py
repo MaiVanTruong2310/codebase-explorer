@@ -13,6 +13,7 @@ from .calls_imports import (
     Assigned,
     Call,
     CallShape,
+    Reference,
     decorator_name,
     describe_callee,
     dotted_chain,
@@ -70,6 +71,9 @@ class _Extractor:
                 continue
             if t == "call":
                 self._call(node, scope)
+                self._value_references(node.child_by_field_name("arguments"), scope)
+            elif t == "return_statement":
+                self._value_references(node, scope)
             elif t in ("import_statement", "import_from_statement"):
                 self._import(node)
             elif t == "assignment":
@@ -130,7 +134,7 @@ class _Extractor:
                                     end_line, first_param=params[0] if params else None,
                                     decorators=decorators,
                                     mcp_handler=handlers[0] if handlers else None,
-                                    return_type=ret_chain)
+                                    return_type=ret_chain, params=list(params))
 
             for p_name, t_node in typed_parameters(params_node):
                 t_chain = unwrap_type_node(t_node)
@@ -158,6 +162,18 @@ class _Extractor:
             first = first_string_arg(node)
         self.r.calls.append(Call(scope.id, node.start_point[0] + 1, shape.kind, shape.chain,
                                  shape.receiver, first))
+
+    def _value_references(self, node: Node | None, scope: _Scope) -> None:
+        """Ghi các tên dùng như giá trị trong danh sách đối số hoặc câu `return`."""
+        for child in node.named_children if node is not None else []:
+            value = child.child_by_field_name("value") if child.type == "keyword_argument" \
+                else child
+            if value is None or value.type not in ("identifier", "attribute"):
+                continue
+            chain = dotted_chain(value)
+            if chain is not None:
+                self.r.references.append(
+                    Reference(scope.id, value.start_point[0] + 1, chain))
 
     def _record_assignment(self, node: Node, scope: _Scope) -> None:
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")

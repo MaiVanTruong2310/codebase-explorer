@@ -23,11 +23,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from .parsing.python import Call, FileResult
+from .parsing.python import CLASS, FUNCTION, METHOD, Call, FileResult
 from .parsing.python.mcp import CLIENT_METHODS as MCP_CLIENT_METHODS
 from .parsing.python.mcp import RESOURCE, uri_matches
 from .resolve import HIGH, KINDS, MEDIUM, RESOLVED, RepoIndex, Resolution, confidence
 from .resolve.confidence import rank
+from .test_detection import UNITTEST_BASE_SUFFIX, is_test_case, is_unittest_case
 
 ROOT_ID = "."
 
@@ -39,8 +40,23 @@ CALLS = "CALLS"
 IMPORTS = "IMPORTS"
 MCP_CALLS = "MCP_CALLS"  # nơi gọi `call_tool("x")`, `read_resource("uri")`... -> node MCP
 DISPATCHES = "DISPATCHES"  # node MCP -> hàm đăng ký với server cho khóa đó
+# Hàm test hoặc fixture -> fixture pytest mà nó yêu cầu qua tên tham số. pytest gọi fixture
+# thay cho hàm đó, nên về luồng chạy đây là một lời gọi.
+USES_FIXTURE = "USES_FIXTURE"
+INHERITS = "INHERITS"  # class -> lớp cha trong repo
+# Nơi dùng -> hàm của repo được truyền như giá trị (callback, `Depends(f)`, `return f`).
+# Không phải lời gọi nên không nằm trong CALL_KINDS; cho biết hàm có được dùng.
+REFERENCES = "REFERENCES"
+# Chỉ nhận tham chiếu tìm được qua phạm vi hoặc import; không đoán theo tên toàn repo.
+_REFERENCE_VIA = frozenset({"scope", "import", "star_import"})
 # Các loại cạnh "gọi" mà đồ thị gọi và impact đi theo.
-CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES)
+CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
+# Tăng khi thay đổi làm đồ thị của cùng một mã nguồn khác đi; lưu theo từng lần quét.
+PIPELINE_VERSION = "3"
+
+_FIXTURE_DECORATORS = frozenset({
+    "pytest.fixture", "fixture", "pytest_asyncio.fixture", "pytest.yield_fixture"})
+CONFTEST = "conftest.py"
 
 
 def mcp_node_id(kind: str, key: str) -> str:
@@ -63,14 +79,16 @@ class Node:
     end_line: int | None = None
     has_error: bool = False  # chỉ với file: tree-sitter gặp lỗi cú pháp
     decorators: list[str] = field(default_factory=list)  # chỉ với class/hàm/method
+    is_test: bool = False  # bài test của pytest hoặc unittest, xem test_detection
 
 
 @dataclass(slots=True)
 class Edge:
     source: str
     target: str
-    kind: str  # CALLS | IMPORTS | MCP_CALLS | DISPATCHES
-    confidence: str | None = None  # high | medium | low; None với IMPORTS
+    # CALLS | IMPORTS | MCP_CALLS | DISPATCHES | USES_FIXTURE | INHERITS | REFERENCES
+    kind: str
+    confidence: str | None = None  # high | medium | low; None với IMPORTS, INHERITS
     lines: list[int] = field(default_factory=list)  # dòng gọi trong file nguồn (CALLS)
 
 
@@ -110,6 +128,7 @@ class _Builder:
         self.edges: dict[tuple[str, str, str], Edge] = {}
         self.refs: list[Ref] = []
         self.module_file: dict[str, str] = {}  # module_id -> id node file
+        self.fixtures: dict[str, dict[str, str]] = {}  # xem index_fixtures
         self.def_node: dict[str, str] = {}  # id định nghĩa toàn repo -> id node
         self.local_defs: dict[str, dict[str, str]] = {}  # rel_path -> {id định nghĩa: id node}
         self.mcp_handled: dict[str, set[str]] = {}  # loại MCP -> khóa có hàm xử lý trong repo
@@ -205,6 +224,94 @@ class _Builder:
         for def_id in targets:
             self._edge(source, self.def_node[def_id], CALLS, level, call.line)
 
+    def mark_tests(self, fr: FileResult, index: RepoIndex) -> None:
+        """Đánh dấu node là bài test. Class unittest: một lớp trong chuỗi kế thừa (tính cả
+        lớp cha trong repo) có lớp cha tên kết thúc bằng `TestCase`."""
+        unittest_class: dict[str, bool] = {}
+
+        def is_unittest_class(class_id: str) -> bool:
+            if class_id not in unittest_class:
+                d = index.defs.get(class_id)
+                unittest_class[class_id] = d is not None and d.kind == CLASS and any(
+                    chain[-1].endswith(UNITTEST_BASE_SUFFIX)
+                    for cls in index.mro(class_id)[0] for chain in index.defs[cls].bases)
+            return unittest_class[class_id]
+
+        for d in fr.definitions:
+            node = self.nodes.get(self.def_node.get(d.id, ""))
+            if node is None or d.kind not in (FUNCTION, METHOD) or index.defs.get(d.id) is not d:
+                continue
+            node.is_test = is_test_case(node.path, d.kind, node.qualname) or is_unittest_case(
+                node.path, d.kind, node.qualname,
+                d.kind == METHOD and is_unittest_class(d.parent_id))
+
+    def add_references(self, fr: FileResult, index: RepoIndex) -> None:
+        """Cạnh tới hàm/method của repo được dùng như giá trị. Class không tính (truyền class
+        là chuyện thường và không nói gì về method của nó)."""
+        for ref in fr.references:
+            res = index.resolve_chain(ref.chain, fr, ref.scope_id)
+            if res.kind != RESOLVED or res.via not in _REFERENCE_VIA or not res.callee_id:
+                continue
+            if index.defs[res.callee_id].kind == CLASS:
+                continue
+            source = self._scope_node(fr, ref.scope_id)
+            target = self.def_node.get(res.callee_id)
+            if target is not None and target != source:
+                self._edge(source, target, REFERENCES, None, ref.line)
+
+    def add_inherits(self, fr: FileResult, index: RepoIndex) -> None:
+        """Cạnh class -> lớp cha trong repo (lớp cha ngoài repo không có node)."""
+        for d in fr.definitions:
+            node_id = self.def_node.get(d.id)
+            if d.kind != CLASS or node_id is None or index.defs.get(d.id) is not d:
+                continue
+            for base in index.class_bases(d.id)[0]:
+                target = self.def_node.get(base)
+                if target is not None and target != node_id:
+                    self._edge(node_id, target, INHERITS)
+
+    def index_fixtures(self, files: list[FileResult]) -> None:
+        """Fixture pytest theo file: {file: {tên fixture: id node}}. Tên là tên hàm; fixture
+        đổi tên bằng `@pytest.fixture(name=...)` không được nhận ra."""
+        for fr in files:
+            for d in fr.definitions:
+                node_id = self.def_node.get(d.id)
+                if (node_id is not None and d.kind in (FUNCTION, METHOD)
+                        and _FIXTURE_DECORATORS.intersection(d.decorators)
+                        and d.parent_id == fr.module_id):
+                    self.fixtures.setdefault(fr.rel_path, {}).setdefault(d.name, node_id)
+
+    def _visible_fixture(self, rel_path: str, name: str) -> str | None:
+        """Fixture `name` mà file `rel_path` nhìn thấy: trong chính file đó, rồi trong
+        conftest.py của thư mục chứa nó và các thư mục cha (gần nhất thắng, như pytest)."""
+        found = self.fixtures.get(rel_path, {}).get(name)
+        if found is not None:
+            return found
+        folder = PurePosixPath(rel_path).parent
+        while True:
+            conftest = (folder / CONFTEST).as_posix()
+            found = self.fixtures.get(conftest, {}).get(name)
+            if found is not None or folder == folder.parent:
+                return found
+            folder = folder.parent
+
+    def add_fixture_uses(self, fr: FileResult) -> None:
+        """Hàm `test*` và fixture yêu cầu fixture khác qua tên tham số. Mức tin cậy vừa: khớp
+        theo tên, không biết fixture của plugin hay fixture bị ghi đè lúc chạy."""
+        if not self.fixtures:
+            return
+        for d in fr.definitions:
+            node_id = self.def_node.get(d.id)
+            if node_id is None or d.kind not in (FUNCTION, METHOD):
+                continue
+            is_fixture = bool(_FIXTURE_DECORATORS.intersection(d.decorators))
+            if not (d.name.startswith("test") or is_fixture):
+                continue
+            for param in d.params:
+                target = self._visible_fixture(fr.rel_path, param)
+                if target is not None and target != node_id:
+                    self._edge(node_id, target, USES_FIXTURE, MEDIUM, d.line)
+
     def add_imports(self, fr: FileResult, index: RepoIndex) -> None:
         for target in [*fr.imports.values(), *fr.star_imports]:
             for module_id, _ in index.split_module(target, fr.module_id):
@@ -231,8 +338,13 @@ def build_graph(repo: str, files: list[FileResult], index: RepoIndex,
             calls_by_reason[res.reason] += 1
         b.add_call(fr, call, res)
         b.add_mcp_call(fr, call)
+    b.index_fixtures(files)
     for fr in files:
         b.add_imports(fr, index)
+        b.add_inherits(fr, index)
+        b.add_references(fr, index)
+        b.mark_tests(fr, index)
+        b.add_fixture_uses(fr)
 
     edges = sorted(b.edges.values(), key=lambda e: (e.kind, e.source, e.target))
     for e in edges:
@@ -240,9 +352,11 @@ def build_graph(repo: str, files: list[FileResult], index: RepoIndex,
     nodes = sorted(b.nodes.values(), key=lambda n: n.id)
     call_edges = [e for e in edges if e.kind == CALLS]
     stats: dict[str, Any] = {
+        "pipeline_version": PIPELINE_VERSION,
         "python_files": len(files),
         "parse_error_files": [f.rel_path for f in files if f.has_error],
         "nodes": dict(Counter(n.kind for n in nodes)),
+        "tests": sum(1 for n in nodes if n.is_test),
         "calls": {k: kinds.get(k, 0) for k in KINDS},
         "calls_by_via": dict(sorted(calls_by_via.items())),
         "calls_by_reason": dict(sorted(calls_by_reason.items())),

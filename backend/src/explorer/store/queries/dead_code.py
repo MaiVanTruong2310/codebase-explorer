@@ -1,0 +1,107 @@
+"""Ứng viên code chết: hàm và method không có lời gọi nào tới trong đồ thị.
+
+Đây là **ứng viên để xem lại, không phải kết luận**. Đồ thị tĩnh thiếu nhiều cách một hàm
+được dùng (xem DEAD_CODE_LIMITATIONS), nên luôn phải kiểm tra trước khi xóa.
+
+Ý tưởng lấy từ mục "dead code candidates" của codebase-memory-mcp (hàm không có caller, trừ
+điểm vào; xem docs/reference-codebase-memory-mcp.md). Các quy tắc loại trừ bên dưới là của
+dự án này.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from sqlalchemy import func, select
+
+from ...analysis.graph import CALL_KINDS, INHERITS, REFERENCES
+from ...analysis.parsing.python import FUNCTION, METHOD
+from ...tenancy import RepoScope
+from ..models import Edge, Node, Ref
+from .rows import NodeInfo
+
+DEAD_CODE_LIMITATIONS = (
+    ("Hàm dùng như giá trị chỉ được nhận ra khi là đối số của một lời gọi hoặc giá trị trả về "
+     "(cạnh REFERENCES). Hàm cất vào dict, list hay gán cho thuộc tính vẫn bị liệt kê."),
+    ("Hàm được công cụ gọi theo tên quy ước (ví dụ `upgrade`/`downgrade` của Alembic, hook "
+     "của plugin) bị liệt kê."),
+    ("Method ghi đè method của lớp cha ngoài repo (hook của framework như `get`, `setUp`, "
+     "`save`) bị liệt kê, vì đồ thị không lưu lớp cha ngoài repo."),
+    ("Lời gọi động (`getattr`, tên dựng từ chuỗi), lời gọi từ template, cấu hình hay từ repo "
+     "khác không có trong đồ thị."),
+    ("Hàm công khai của một thư viện có thể chỉ được gọi từ bên ngoài repo."),
+    ("Chỉ xét hàm và method. Class và biến không được kiểm tra."),
+)
+
+# Decorator biến method thành thuộc tính hoặc khai báo: được dùng mà không có lời gọi.
+_ATTRIBUTE_DECORATORS = frozenset({
+    "property", "cached_property", "setter", "getter", "deleter", "abstractmethod",
+    "overload", "override"})
+# Tên được Python hoặc công cụ gọi theo quy ước.
+_CONVENTION_NAMES = frozenset({"main"})
+
+
+@dataclass(frozen=True, slots=True)
+class DeadCode:
+    candidates: list[NodeInfo]  # sắp theo file rồi dòng
+    limitations: tuple[str, ...]
+
+    @property
+    def total(self) -> int:
+        return len(self.candidates)
+
+
+def _ancestors(cls: str, bases: dict[str, list[str]]) -> set[str]:
+    seen: set[str] = set()
+    todo = list(bases.get(cls, []))
+    while todo:
+        current = todo.pop()
+        if current not in seen:
+            seen.add(current)
+            todo.extend(bases.get(current, []))
+    return seen
+
+
+def dead_code(scope: RepoScope) -> DeadCode:
+    """Loại khỏi danh sách: node có cạnh gọi hoặc cạnh REFERENCES tới (mọi mức tin cậy, kể
+    cả low, để thận trọng);
+    ứng viên của một lời gọi ambiguous; hàm có decorator điểm vào (`@router.get`,
+    `@mcp.tool`, `@pytest.fixture`...); bài test; method `__dunder__`; property; và method
+    ghi đè method của lớp cha trong repo (có thể được gọi qua lớp cha)."""
+    s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    called = set(s.scalars(select(Edge.target_id).where(
+        Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_((*CALL_KINDS, REFERENCES)),
+        Edge.source_id != Edge.target_id).distinct()))
+    called |= set(s.scalars(select(func.unnest(Ref.candidates)).where(
+        Ref.tenant_id == t, Ref.repo_id == r).distinct()))
+
+    bases: dict[str, list[str]] = {}
+    for source, target in s.execute(select(Edge.source_id, Edge.target_id).where(
+            Edge.tenant_id == t, Edge.repo_id == r, Edge.kind == INHERITS)):
+        bases.setdefault(source, []).append(target)
+
+    rows = [NodeInfo.of(n) for n in s.scalars(select(Node).where(
+        Node.tenant_id == t, Node.repo_id == r, Node.kind.in_((FUNCTION, METHOD))))]
+    methods: dict[str, set[str]] = {}
+    for info in rows:
+        if info.kind == METHOD and info.parent_id is not None:
+            methods.setdefault(info.parent_id, set()).add(info.name)
+
+    def overrides(info: NodeInfo) -> bool:
+        if info.kind != METHOD or info.parent_id is None:
+            return False
+        return any(info.name in methods.get(base, ())
+                   for base in _ancestors(info.parent_id, bases))
+
+    candidates = [
+        info for info in rows
+        if info.id not in called
+        and info.entry_decorator is None
+        and not info.is_test
+        and not (info.name.startswith("__") and info.name.endswith("__"))
+        and info.name not in _CONVENTION_NAMES
+        and not any(d.rsplit(".", 1)[-1] in _ATTRIBUTE_DECORATORS for d in info.decorators)
+        and not overrides(info)
+    ]
+    candidates.sort(key=lambda info: (info.path, info.line or 0, info.id))
+    return DeadCode(candidates, DEAD_CODE_LIMITATIONS)

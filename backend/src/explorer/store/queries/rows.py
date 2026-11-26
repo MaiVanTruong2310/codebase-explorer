@@ -6,10 +6,13 @@ from dataclasses import dataclass, field
 
 from ...analysis.parsing.python import entry_decorator
 from ...analysis.resolve.confidence import LEVELS
+from ...analysis.test_detection import TEST_LIMITATIONS, is_test_case, is_test_file
 from ..models import Edge, Node, Ref
 
 MAX_DEPTH = 10
 
+__all__ = ["MAX_DEPTH", "TEST_LIMITATIONS", "EdgeInfo", "NodeInfo", "RefInfo",
+           "allowed_confidence", "check_depth", "is_test_case", "is_test_file"]
 
 @dataclass(frozen=True, slots=True)
 class NodeInfo:
@@ -27,12 +30,14 @@ class NodeInfo:
     # Decorator có thể đăng ký hàm cho framework gọi (`mcp.tool`, `app.get`...): lời gọi từ
     # framework không có trong đồ thị, nên "0 nơi gọi" không có nghĩa là không dùng.
     entry_decorator: str | None = None
+    is_test: bool = False  # tính lúc quét, xem explorer.analysis.test_detection
 
     @classmethod
     def of(cls, n: Node, has_children: bool | None = None) -> NodeInfo:
         decorators = list(n.decorators or [])
         return cls(n.id, n.kind, n.name, n.path, n.parent_id, n.qualname, n.line, n.end_line,
-                   n.has_error, has_children, decorators, entry_decorator(decorators))
+                   n.has_error, has_children, decorators, entry_decorator(decorators),
+                   bool(n.is_test))
 
 
 @dataclass(frozen=True, slots=True)

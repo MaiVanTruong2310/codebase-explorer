@@ -65,6 +65,17 @@ def literal_type(node: Node) -> str | None:
 
 
 @dataclass(slots=True)
+class Reference:
+    """Tên được dùng như giá trị, không phải được gọi: đối số của một lời gọi
+    (`Depends(get_scope)`, `set_defaults(func=cmd_seed)`) hoặc giá trị trả về (`return inner`).
+    Nếu tên đó là một hàm của repo thì hàm được dùng dù không có lời gọi trực tiếp."""
+
+    scope_id: str  # id phạm vi chứa chỗ dùng
+    line: int
+    chain: tuple[str, ...]
+
+
+@dataclass(slots=True)
 class Call:
     caller_id: str  # id phạm vi chứa lời gọi
     line: int
