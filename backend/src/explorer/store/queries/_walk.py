@@ -29,6 +29,33 @@ _SQL = {
     CALLEES: text(_WALK.format(next_col="target_id", join_col="source_id")),
 }
 
+# Như _WALK, thêm cạnh thuộc `reverse_kinds` đi theo chiều ngược lại. Dùng cho OVERRIDES:
+# đi xuôi lời gọi thì đi từ method của interface sang method ghi đè nó; đi ngược lời gọi
+# (impact) thì đi từ method ghi đè lên method của interface, rồi tới nơi gọi interface.
+_WALK_WITH_REVERSE = """
+WITH RECURSIVE walk(id, depth) AS (
+    SELECT s.id, 0 FROM unnest(CAST(:start AS text[])) AS s(id)
+    UNION
+    SELECT step.next_id, w.depth + 1
+    FROM walk w CROSS JOIN LATERAL (
+        SELECT e.{next_col} AS next_id FROM edges e
+        WHERE e.tenant_id = :tenant_id AND e.repo_id = :repo_id AND e.{join_col} = w.id
+          AND e.kind = ANY(:kinds)
+          AND (e.confidence IS NULL OR e.confidence = ANY(:confidence))
+        UNION ALL
+        SELECT e.{join_col} FROM edges e
+        WHERE e.tenant_id = :tenant_id AND e.repo_id = :repo_id AND e.{next_col} = w.id
+          AND e.kind = ANY(:reverse_kinds)
+    ) step
+    WHERE w.depth < :max_depth
+)
+SELECT id, MIN(depth) AS distance FROM walk GROUP BY id
+"""
+_SQL_WITH_REVERSE = {
+    CALLERS: text(_WALK_WITH_REVERSE.format(next_col="source_id", join_col="target_id")),
+    CALLEES: text(_WALK_WITH_REVERSE.format(next_col="target_id", join_col="source_id")),
+}
+
 _DESCENDANTS = text("""
 WITH RECURSIVE sub(id) AS (
     SELECT CAST(:node_id AS text)
@@ -41,11 +68,20 @@ SELECT id FROM sub
 
 
 def walk(scope: RepoScope, start: list[str], direction: str, kinds: list[str],
-         confidence: list[str], max_depth: int) -> dict[str, int]:
-    """Trả về {id node: khoảng cách nhỏ nhất tới tập `start`}, gồm cả `start` (0)."""
-    rows = scope.session.execute(_SQL[direction], {
-        "start": start, "tenant_id": scope.tenant_id, "repo_id": scope.repo_id,
-        "kinds": kinds, "confidence": confidence, "max_depth": max_depth})
+         confidence: list[str], max_depth: int,
+         reverse_kinds: list[str] | None = None) -> dict[str, int]:
+    """Trả về {id node: khoảng cách nhỏ nhất tới tập `start`}, gồm cả `start` (0).
+
+    Cạnh thuộc `reverse_kinds` (không lọc theo mức tin cậy) được đi theo chiều ngược với
+    `direction`; mỗi bước như vậy cũng tính là một bước khoảng cách."""
+    params = {"start": start, "tenant_id": scope.tenant_id, "repo_id": scope.repo_id,
+              "kinds": kinds, "confidence": confidence, "max_depth": max_depth}
+    if reverse_kinds:
+        sql = _SQL_WITH_REVERSE[direction]
+        params["reverse_kinds"] = reverse_kinds
+    else:
+        sql = _SQL[direction]
+    rows = scope.session.execute(sql, params)
     return {node_id: distance for node_id, distance in rows}
 
 

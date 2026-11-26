@@ -38,6 +38,12 @@ class Language(Protocol):
     @property
     def extensions(self) -> frozenset[str]: ...
 
+    @property
+    def skip_dirs(self) -> frozenset[str]:
+        """Thư mục chỉ bỏ qua với ngôn ngữ này (ví dụ `target/` của Maven), ngoài SKIP_DIRS
+        chung của discover."""
+        ...
+
     def contribute(self, sources: Sequence[SourceText], builder: GraphBuilder) -> None:
         """`sources` theo thứ tự ổn định của discover. Chỉ được gọi khi có ít nhất một file."""
         ...

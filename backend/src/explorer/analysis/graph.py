@@ -48,15 +48,22 @@ DISPATCHES = "DISPATCHES"  # node MCP -> hàm đăng ký với server cho khóa 
 # thay cho hàm đó, nên về luồng chạy đây là một lời gọi.
 USES_FIXTURE = "USES_FIXTURE"
 INHERITS = "INHERITS"  # class -> lớp cha trong repo
+# Method -> method cùng chữ ký của lớp cha hoặc interface trong repo mà nó ghi đè (Java).
+# Không phải lời gọi nên không nằm trong CALL_KINDS. `impact` và `trace` dùng cạnh này để đi
+# qua lời gọi tới interface (`repo.save()` có thể chạy `RepoImpl.save`), xem plan đa ngôn ngữ,
+# quyết định D3.
+OVERRIDES = "OVERRIDES"
 # Nơi dùng -> hàm của repo được truyền như giá trị (callback, `Depends(f)`, `return f`).
 # Không phải lời gọi nên không nằm trong CALL_KINDS; cho biết hàm có được dùng.
 REFERENCES = "REFERENCES"
 # Các loại cạnh "gọi" mà đồ thị gọi và impact đi theo.
 CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # Tăng khi thay đổi làm đồ thị của cùng một mã nguồn khác đi; lưu theo từng lần quét.
-PIPELINE_VERSION = "3"
+# 4: thêm Java (node, cạnh OVERRIDES). Đồ thị của mã nguồn Python không đổi so với 3.
+PIPELINE_VERSION = "4"
 
 PYTHON = "python"
+JAVA = "java"
 
 
 def mcp_node_id(kind: str, key: str) -> str:
@@ -70,7 +77,9 @@ MAX_AMBIGUOUS_CANDIDATES = 5
 @dataclass(slots=True)
 class Node:
     id: str
-    kind: str  # DIRECTORY | FILE | CLASS | FUNCTION | METHOD | MCP
+    # DIRECTORY | FILE | CLASS | FUNCTION | METHOD | MCP. Interface, enum, record, annotation
+    # của Java là CLASS; constructor là METHOD tên `<init>`.
+    kind: str
     name: str
     path: str  # thư mục hoặc file chứa node, tương đối với gốc repo
     parent: str | None  # None với gốc repo
@@ -86,9 +95,9 @@ class Node:
 class Edge:
     source: str
     target: str
-    # CALLS | IMPORTS | MCP_CALLS | DISPATCHES | USES_FIXTURE | INHERITS | REFERENCES
+    # CALLS | IMPORTS | MCP_CALLS | DISPATCHES | USES_FIXTURE | INHERITS | OVERRIDES | REFERENCES
     kind: str
-    confidence: str | None = None  # high | medium | low; None với IMPORTS, INHERITS
+    confidence: str | None = None  # high | medium | low; None với IMPORTS, INHERITS, OVERRIDES
     lines: list[int] = field(default_factory=list)  # dòng gọi trong file nguồn (CALLS)
 
 

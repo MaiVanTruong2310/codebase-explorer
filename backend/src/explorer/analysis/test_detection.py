@@ -26,9 +26,19 @@ TEST_LIMITATIONS = (
      "theo tên tham số; fixture đổi tên bằng name=, fixture autouse, fixture trong class và "
      "fixture của plugin không được nối."),
     "Class test lồng trong class hoặc hàm khác bị bỏ sót.",
+    ("Java: bài test là method có annotation @Test, @ParameterizedTest, @RepeatedTest, "
+     "@TestFactory hoặc @TestTemplate (JUnit 4/5, TestNG). Test JUnit 3 (kế thừa TestCase, "
+     "method test* không annotation) và test chạy qua runner tự viết bị bỏ sót."),
 )
 
 UNITTEST_BASE_SUFFIX = "TestCase"
+JAVA_TEST_ANNOTATIONS = frozenset({"Test", "ParameterizedTest", "RepeatedTest", "TestFactory",
+                                   "TestTemplate"})
+
+
+def is_java_test(annotations: list[str]) -> bool:
+    """Method Java là bài test nếu có annotation test (so phần cuối tên: `org.junit.Test`)."""
+    return any(a.rsplit(".", 1)[-1] in JAVA_TEST_ANNOTATIONS for a in annotations)
 
 
 def _file_name(path: str) -> str | None:

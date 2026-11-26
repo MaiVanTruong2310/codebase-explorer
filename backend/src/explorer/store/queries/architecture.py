@@ -15,8 +15,9 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, or_, select
 
+from ...analysis.entry_points import entry_decorator_for
 from ...analysis.graph import CALL_KINDS, IMPORTS
-from ...analysis.parsing.python import CLASS, FUNCTION, METHOD, entry_decorator
+from ...analysis.kinds import CLASS, FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM
 from ...tenancy import RepoScope
 from ..models import Edge, Node
@@ -49,6 +50,10 @@ class Architecture:
 
 
 def _is_test_support(path: str) -> bool:
+    """File test hoặc hỗ trợ test: pytest (`test_*.py`, `conftest.py`) và Java (mọi file dưới
+    `src/test/` theo quy ước Maven/Gradle)."""
+    if path.endswith(".java"):
+        return path.startswith("src/test/") or "/src/test/" in path
     return is_test_file(path) or path.rsplit("/", 1)[-1] == "conftest.py"
 
 
@@ -112,11 +117,11 @@ def architecture(scope: RepoScope, min_confidence: str = MEDIUM,
 
     tests_total = 0
     entries: Counter[str] = Counter()
-    for is_test, decorators in s.execute(
-            select(Node.is_test, Node.decorators)
+    for is_test, decorators, path in s.execute(
+            select(Node.is_test, Node.decorators, Node.path)
             .where(*mine_n, Node.kind.in_((FUNCTION, METHOD)))):
         tests_total += bool(is_test)
-        entry = entry_decorator(list(decorators or []))
+        entry = entry_decorator_for(path, list(decorators or []))
         if entry is not None:
             entries[entry] += 1
 

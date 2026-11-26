@@ -26,7 +26,7 @@ from itertools import pairwise
 
 from sqlalchemy import or_, select
 
-from ...analysis.graph import CALL_KINDS, DIRECTORY
+from ...analysis.graph import CALL_KINDS, DIRECTORY, OVERRIDES
 from ...analysis.resolve.confidence import MEDIUM
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
@@ -66,7 +66,11 @@ def _paths(starts: list[str], ends: set[str], nxt: dict[str, list[str]]) -> Iter
 
 
 def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT_DEPTH,
-          min_confidence: str = MEDIUM, k_paths: int = DEFAULT_PATHS) -> Trace:
+          min_confidence: str = MEDIUM, k_paths: int = DEFAULT_PATHS,
+          follow_overrides: bool = True) -> Trace:
+    """`follow_overrides`: đường gọi được đi từ method của interface hoặc lớp cha sang method
+    ghi đè nó (ngược chiều cạnh OVERRIDES), vì lời gọi qua interface có thể chạy tới đó. Bước
+    như vậy trả về cạnh OVERRIDES gốc (chiều method ghi đè -> method được ghi đè)."""
     source, target = get_node(scope, source_id), get_node(scope, target_id)
     check_depth(depth)
     if not 1 <= k_paths <= MAX_PATHS:
@@ -80,27 +84,34 @@ def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT
         raise InvalidQueryError("node nguồn và đích trùng nhau hoặc chứa nhau")
 
     kinds = list(CALL_KINDS)
-    d_src = walk(scope, sorted(start_ids), CALLEES, kinds, confidence, depth)
+    reverse = [OVERRIDES] if follow_overrides else []
+    d_src = walk(scope, sorted(start_ids), CALLEES, kinds, confidence, depth, reverse)
     reached = [d_src[i] for i in end_ids if i in d_src]
     if not reached:
         return Trace(source, target, None, [], [], [], False, depth, min_confidence)
     length = min(reached)
-    d_tgt = walk(scope, sorted(end_ids), CALLERS, kinds, confidence, depth)
+    d_tgt = walk(scope, sorted(end_ids), CALLERS, kinds, confidence, depth, reverse)
     on_path = sorted(v for v, d in d_src.items() if v in d_tgt and d + d_tgt[v] == length)
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
     candidates = s.scalars(select(Edge).where(
-        Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_(kinds),
+        Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_(kinds + reverse),
         Edge.source_id.in_(on_path), Edge.target_id.in_(on_path),
         or_(Edge.confidence.is_(None), Edge.confidence.in_(confidence)),
     ).order_by(Edge.source_id, Edge.target_id, Edge.kind))
+
+    def step(e: Edge) -> tuple[str, str]:
+        """Chiều đi của cạnh trên đường gọi: cạnh OVERRIDES đi ngược."""
+        return (e.target_id, e.source_id) if e.kind in reverse else (e.source_id, e.target_id)
+
     forward = [e for e in candidates
-               if d_src[e.target_id] == d_src[e.source_id] + 1
-               and d_tgt[e.source_id] == d_tgt[e.target_id] + 1]
+               if d_src[step(e)[1]] == d_src[step(e)[0]] + 1
+               and d_tgt[step(e)[0]] == d_tgt[step(e)[1]] + 1]
     nxt: dict[str, list[str]] = {}
     for e in forward:
-        if e.target_id not in nxt.setdefault(e.source_id, []):
-            nxt[e.source_id].append(e.target_id)
+        u, v = step(e)
+        if v not in nxt.setdefault(u, []):
+            nxt[u].append(v)
 
     starts = [v for v in on_path if d_src[v] == 0]
     ends = {v for v in on_path if d_tgt[v] == 0}
@@ -117,5 +128,5 @@ def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT
     nodes = s.scalars(select(Node).where(Node.tenant_id == t, Node.repo_id == r,
                                          Node.id.in_(used)).order_by(Node.id))
     return Trace(source, target, length, found, [NodeInfo.of(n) for n in nodes],
-                 [EdgeInfo.of(e) for e in forward if (e.source_id, e.target_id) in steps],
+                 [EdgeInfo.of(e) for e in forward if step(e) in steps],
                  truncated, depth, min_confidence)

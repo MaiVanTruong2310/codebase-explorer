@@ -21,7 +21,7 @@ def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = Non
     unreadable: list[str] = []
     for sf in listing.files:
         lang = language_for(sf.rel_path, languages)
-        if lang is None:
+        if lang is None or lang.skip_dirs.intersection(sf.rel_path.split("/")[:-1]):
             continue
         try:
             data = sf.path.read_bytes()

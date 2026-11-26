@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from ...analysis.graph import CALL_KINDS
+from ...analysis.graph import CALL_KINDS, OVERRIDES
 from ...analysis.resolve.confidence import MEDIUM
 from ...tenancy import RepoScope
 from ..models import Node, Ref
@@ -50,12 +50,16 @@ class Impact:
 
 
 def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
-           min_confidence: str = MEDIUM) -> Impact:
+           min_confidence: str = MEDIUM, follow_overrides: bool = True) -> Impact:
+    """`follow_overrides`: sửa method ghi đè (`RepoImpl.save`) thì nơi gọi method được ghi đè
+    (`Repo.save`) cũng bị ảnh hưởng, vì lời gọi qua interface có thể chạy tới nó. Method được
+    ghi đè có trong `affected`, mỗi bước qua cạnh OVERRIDES tính là một bước."""
     root = get_node(scope, node_id)
     check_depth(depth)
     confidence = allowed_confidence(min_confidence)
     changed = descendants(scope, node_id)
-    distances = walk(scope, changed, CALLERS, list(CALL_KINDS), confidence, depth)
+    distances = walk(scope, changed, CALLERS, list(CALL_KINDS), confidence, depth,
+                     [OVERRIDES] if follow_overrides else None)
     changed_set = set(changed)
     affected_ids = [i for i in distances if i not in changed_set]
 

@@ -1,0 +1,691 @@
+"""Resolve lời gọi Java tới type và method trong repo.
+
+Thứ tự (plan đa ngôn ngữ, mục 3.3): `this`/`super` -> cùng class và cây kế thừa -> kiểu tĩnh
+của biến cục bộ, tham số, field -> import đơn và `import static` -> cùng package -> `import
+pkg.*` -> `java.lang` -> không biết.
+
+Khác resolver Python:
+- **Không đoán theo tên** khi không biết kiểu của receiver: lời gọi thành `unresolved_internal`
+  với `reason="unknown_receiver"`, không thành cạnh. Ưu tiên ít cạnh sai hơn đủ cạnh.
+- Chọn overload theo **số đối số** (có tính varargs). Còn nhiều hơn một thì ambiguous.
+- Chuỗi gọi qua kiểu ngoài repo (`list.stream().map(...)`) là external.
+
+`via` dùng chung danh sách với Python (`confidence.py`): `self`, `super`, `import`, `scope`
+(cùng package hoặc type lồng), `star_import`, `annotation` (kiểu khai báo của biến, field,
+tham số, kiểu trả về, ép kiểu), `assigned` (`var x = new Foo()`, `new Foo().m()`), `builtin`
+(`java.lang`), `inherited_external` (method của lớp cha ngoài repo).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+from ..parsing.java.model import (
+    CALL,
+    CONSTRUCTOR_CALL,
+    FIELD,
+    NAME,
+    NEW,
+    SUPER,
+    SUPER_CONSTRUCTOR,
+    THIS,
+    THIS_CONSTRUCTOR,
+    TYPED,
+    Expr,
+    JavaCall,
+    JavaFile,
+    JavaMethod,
+    JavaType,
+)
+from .call_resolver import AMBIGUOUS, EXTERNAL, RESOLVED, UNRESOLVED, Resolution
+
+# Type của java.lang dùng không cần import (danh sách thường gặp, không đầy đủ).
+JAVA_LANG = frozenset({
+    "Object", "String", "StringBuilder", "StringBuffer", "CharSequence", "Math", "StrictMath",
+    "System", "Runtime", "Thread", "ThreadLocal", "Runnable", "Iterable", "Comparable",
+    "AutoCloseable", "Cloneable", "Class", "ClassLoader", "Enum", "Record", "Void", "Number",
+    "Boolean", "Byte", "Character", "Short", "Integer", "Long", "Float", "Double",
+    "Throwable", "Exception", "Error", "RuntimeException", "IllegalArgumentException",
+    "IllegalStateException", "NullPointerException", "UnsupportedOperationException",
+    "IndexOutOfBoundsException", "ArrayIndexOutOfBoundsException", "ClassCastException",
+    "ArithmeticException", "NumberFormatException", "InterruptedException",
+    "CloneNotSupportedException", "ReflectiveOperationException", "ClassNotFoundException",
+    "SecurityException", "StackOverflowError", "OutOfMemoryError", "AssertionError",
+    "Override", "Deprecated", "SuppressWarnings", "FunctionalInterface", "SafeVarargs",
+    "Process", "ProcessBuilder", "StackTraceElement",
+})
+PRIMITIVES = frozenset({"int", "long", "short", "byte", "char", "boolean", "float", "double",
+                        "void"})
+# Method của java.lang.Object: mọi type đều có.
+OBJECT_METHODS = frozenset({"toString", "equals", "hashCode", "getClass", "notify",
+                            "notifyAll", "wait", "clone", "finalize"})
+# Method sinh tự động cho enum.
+ENUM_METHODS = frozenset({"values", "valueOf", "ordinal", "name", "compareTo",
+                          "getDeclaringClass", "describeConstable"})
+# Annotation của Lombok sinh method không có trong mã nguồn.
+LOMBOK_ANNOTATIONS = frozenset({"Data", "Getter", "Setter", "Value", "Builder", "SuperBuilder",
+                                "With", "Wither", "ToString", "EqualsAndHashCode",
+                                "Accessors", "Delegate"})
+_LOMBOK_PREFIXES = ("get", "set", "is", "with", "builder", "toBuilder", "build", "can", "has")
+
+# Lý do không resolve được (`Resolution.reason`).
+UNKNOWN_RECEIVER = "unknown_receiver"  # không biết kiểu của receiver
+UNKNOWN_METHOD = "unknown_method"  # type trong repo nhưng không có method tên này
+UNKNOWN_NAME = "unknown_name"  # `m()` không tìm thấy trong class, lớp cha hay static import
+UNKNOWN_TYPE = "unknown_type"  # `new T()` với T không tìm thấy
+GENERATED_MEMBER = "generated_member"  # method do compiler hoặc Lombok sinh (record, enum)
+
+
+@dataclass(frozen=True, slots=True)
+class TypeRef:
+    """Kiểu đã resolve: trong repo (`fqn` có trong index) hoặc ngoài repo."""
+
+    fqn: str
+    in_repo: bool
+    via: str
+
+
+@dataclass(slots=True)
+class TypeInfo:
+    fqn: str
+    file: JavaFile
+    type: JavaType
+    node_id: str
+    methods: dict[str, list[MethodInfo]] = field(default_factory=dict)  # tên -> overload
+
+
+@dataclass(slots=True)
+class MethodInfo:
+    method: JavaMethod
+    owner: TypeInfo
+    node_id: str
+
+
+def type_fqn(file: JavaFile, qualname: str) -> str:
+    return f"{file.package}.{qualname}" if file.package else qualname
+
+
+def method_node_id(file: JavaFile, method: JavaMethod) -> str:
+    return f"{file.rel_path}::{method.qualname}"
+
+
+def type_node_id(file: JavaFile, jt: JavaType) -> str:
+    return f"{file.rel_path}::{jt.qualname}"
+
+
+def _arity_ok(m: JavaMethod, argc: int) -> bool:
+    n = len(m.params)
+    if m.varargs:
+        return argc >= n - 1
+    return argc == n
+
+
+_BOXED = {"int": "Integer", "long": "Long", "short": "Short", "byte": "Byte", "char": "Character",
+          "boolean": "Boolean", "float": "Float", "double": "Double"}
+_UNBOXED = {v: k for k, v in _BOXED.items()}
+# Nới kiểu nguyên thủy hợp lệ (JLS 5.1.2).
+_WIDENING = {
+    "byte": {"short", "int", "long", "float", "double"},
+    "short": {"int", "long", "float", "double"},
+    "char": {"int", "long", "float", "double"},
+    "int": {"long", "float", "double"},
+    "long": {"float", "double"},
+    "float": {"double"},
+}
+# Kiểu final của JDK (không có lớp con), và các kiểu cha của chúng.
+_FINAL_SUPERS = frozenset({"Object", "Serializable", "Comparable", "CharSequence", "Number",
+                           "Constable", "ConstantDesc"})
+_FINAL = frozenset({"String", "Class", *_BOXED, *_BOXED.values()})
+
+
+@dataclass(frozen=True, slots=True)
+class ArgType:
+    """Kiểu đã biết của một đối số: tên ngắn và (nếu là type trong repo) TypeInfo."""
+
+    simple: str
+    info: TypeInfo | None = None
+    has_external_ancestor: bool = True
+
+
+def _compatible(param: str, arg: ArgType | None, type_params: frozenset[str],
+                ancestors: set[str]) -> bool:
+    """Đối số có thể truyền cho tham số không. Chỉ trả False khi chắc chắn không khớp; kiểu
+    không biết thì coi là khớp."""
+    if arg is None:
+        return True
+    p = param.removesuffix("...")
+    if p in type_params or p == "Object":
+        return True
+    a = arg.simple
+    if a == "null":
+        return p not in _BOXED
+    if a == p:
+        return True
+    if a in _FINAL:
+        if _BOXED.get(a) == p or _UNBOXED.get(a) == p or p in _WIDENING.get(a, ()):
+            return True
+        unboxed = _UNBOXED.get(a)
+        if unboxed is not None and p in _WIDENING.get(unboxed, ()):
+            return True
+        return p in _FINAL_SUPERS
+    if arg.info is not None:
+        return p in ancestors or arg.has_external_ancestor
+    # Kiểu ngoài repo không final: không thể là String, kiểu nguyên thủy hay kiểu đóng hộp.
+    return p not in _FINAL and p not in _BOXED
+
+
+class JavaIndex:
+    """Index toàn repo theo tên đầy đủ (FQN) và theo package. Type trùng FQN (ví dụ hai module
+    Maven cùng có `com.x.App`) thì giữ type gặp trước."""
+
+    def __init__(self, files: list[JavaFile]) -> None:
+        self.types: dict[str, TypeInfo] = {}
+        self.packages: set[str] = set()
+        self._supertypes: dict[str, tuple[list[TypeInfo], list[TypeRef]]] = {}
+        self._methods: dict[tuple[str, str], list[MethodInfo]] = {}
+        self.scopes: dict[tuple[str, str], tuple[TypeInfo, JavaMethod | None]] = {}
+        for jf in files:
+            self.packages.add(jf.package)
+            for jt in jf.types:
+                fqn = type_fqn(jf, jt.qualname)
+                self.types.setdefault(fqn, TypeInfo(fqn, jf, jt, type_node_id(jf, jt)))
+        for jf in files:
+            by_qualname = {jt.qualname: self.types.get(type_fqn(jf, jt.qualname))
+                           for jt in jf.types}
+            for jt in jf.types:
+                info = by_qualname[jt.qualname]
+                if info is not None and info.file is jf:
+                    self.scopes[(jf.rel_path, jt.qualname)] = (info, None)
+            for m in jf.methods:
+                owner = by_qualname.get(m.owner)
+                if owner is None or owner.file is not jf:
+                    continue
+                owner.methods.setdefault(m.name, []).append(
+                    MethodInfo(m, owner, method_node_id(jf, m)))
+                self.scopes[(jf.rel_path, m.qualname)] = (owner, m)
+
+    # --- type ---
+
+    def resolve_type(self, name: str | None, file: JavaFile,
+                     context: TypeInfo | None) -> TypeRef | None:
+        """Tên kiểu như viết trong `file` (đã bỏ generic) -> TypeRef, hoặc None nếu không biết.
+        Mảng (`Foo[]`) không có method của Foo nên là kiểu ngoài."""
+        if not name:
+            return None
+        if name.endswith("]"):
+            return TypeRef(name, False, "annotation")
+        if name in PRIMITIVES:
+            return None
+        if "." in name:
+            first, rest = name.split(".", 1)
+            head = self.resolve_type(first, file, context)
+            if head is not None and head.in_repo:
+                fqn = f"{head.fqn}.{rest}"
+                return TypeRef(fqn, fqn in self.types, head.via)
+            if name in self.types:
+                return TypeRef(name, True, "import")
+            if head is not None:
+                return TypeRef(f"{head.fqn}.{rest}", False, head.via)
+            # Tên đầy đủ của type ngoài repo, ví dụ `java.util.List`.
+            return TypeRef(name, False, "import")
+        # Type lồng của type hiện tại và các type bao ngoài.
+        t = context
+        while t is not None:
+            nested = f"{t.fqn}.{name}"
+            if nested in self.types:
+                return TypeRef(nested, True, "scope")
+            if t.type.name == name:
+                return TypeRef(t.fqn, True, "scope")
+            t = self._outer(t)
+        imported = file.imports.get(name)
+        if imported is not None:
+            return TypeRef(imported, imported in self.types, "import")
+        same_package = f"{file.package}.{name}" if file.package else name
+        if same_package in self.types:
+            return TypeRef(same_package, True, "scope")
+        for pkg in file.star_imports:
+            candidate = f"{pkg}.{name}"
+            if candidate in self.types:
+                return TypeRef(candidate, True, "star_import")
+        if name in JAVA_LANG:
+            return TypeRef(f"java.lang.{name}", False, "builtin")
+        external_star = [p for p in file.star_imports if p not in self.packages
+                         and f"{p}" not in self.types]
+        if external_star:
+            # Có `import x.*` của thư viện ngoài: nhiều khả năng type đến từ đó.
+            return TypeRef(f"{external_star[0]}.{name}", False, "star_import")
+        return None
+
+    def _outer(self, t: TypeInfo) -> TypeInfo | None:
+        if t.type.outer is None:
+            return None
+        return self.types.get(type_fqn(t.file, t.type.outer))
+
+    def supertypes(self, t: TypeInfo) -> tuple[list[TypeInfo], list[TypeRef]]:
+        """Lớp cha và interface trực tiếp: (trong repo, ngoài repo). Lớp cha ngầm định
+        `java.lang.Object` không được tính."""
+        cached = self._supertypes.get(t.fqn)
+        if cached is not None:
+            return cached
+        inside: list[TypeInfo] = []
+        outside: list[TypeRef] = []
+        names = ([t.type.superclass] if t.type.superclass else []) + t.type.interfaces
+        outer = self._outer(t)
+        for n in names:
+            ref = self.resolve_type(n, t.file, outer)
+            if ref is not None and ref.in_repo and ref.fqn in self.types and ref.fqn != t.fqn:
+                inside.append(self.types[ref.fqn])
+            else:
+                outside.append(ref or TypeRef(n, False, "annotation"))
+        if t.type.kind == "enum":
+            outside.append(TypeRef("java.lang.Enum", False, "builtin"))
+        elif t.type.kind == "record":
+            outside.append(TypeRef("java.lang.Record", False, "builtin"))
+        self._supertypes[t.fqn] = (inside, outside)
+        return inside, outside
+
+    def ancestors(self, t: TypeInfo) -> Iterator[TypeInfo]:
+        """Type và mọi tổ tiên trong repo, theo chiều rộng, không lặp."""
+        seen = {t.fqn}
+        queue = [t]
+        while queue:
+            current = queue.pop(0)
+            yield current
+            for sup in self.supertypes(current)[0]:
+                if sup.fqn not in seen:
+                    seen.add(sup.fqn)
+                    queue.append(sup)
+
+    def external_ancestor(self, t: TypeInfo) -> TypeRef | None:
+        """Tổ tiên ngoài repo đầu tiên (lớp cha hoặc interface), nếu có."""
+        for a in self.ancestors(t):
+            outside = self.supertypes(a)[1]
+            if outside:
+                return outside[0]
+        return None
+
+    def methods_named(self, t: TypeInfo, name: str) -> list[MethodInfo]:
+        """Method tên `name` của type và tổ tiên trong repo. Method ghi đè (cùng chữ ký) chỉ
+        lấy bản gần nhất."""
+        cached = self._methods.get((t.fqn, name))
+        if cached is not None:
+            return cached
+        out: list[MethodInfo] = []
+        seen: set[tuple[str, ...]] = set()
+        for a in self.ancestors(t):
+            for mi in a.methods.get(name, []):
+                sig = tuple(mi.method.params)
+                if sig not in seen:
+                    seen.add(sig)
+                    out.append(mi)
+        self._methods[(t.fqn, name)] = out
+        return out
+
+    def field_type(self, t: TypeInfo, name: str) -> TypeRef | None | bool:
+        """Kiểu của field `name` trên type, tổ tiên trong repo, rồi type bao ngoài. False nếu
+        không có field đó; None nếu có nhưng không biết kiểu."""
+        current: TypeInfo | None = t
+        while current is not None:
+            for a in self.ancestors(current):
+                if name in a.type.fields:
+                    ftype = a.type.fields[name]
+                    if ftype is None:
+                        return None
+                    ref = self.resolve_type(ftype, a.file, a)
+                    return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "annotation")
+            current = self._outer(current)
+        return False
+
+
+class JavaResolver:
+    def __init__(self, index: JavaIndex) -> None:
+        self.index = index
+        self.method_by_id: dict[str, MethodInfo] = {
+            mi.node_id: mi for t in index.types.values()
+            for overloads in t.methods.values() for mi in overloads}
+        # Đối số của lời gọi đang resolve (đặt trong `resolve`), để `_pick` lọc overload.
+        self._args: tuple[tuple[Expr, ...], JavaFile, TypeInfo, JavaMethod | None] | None = None
+
+    def _is_variable(self, name: str, owner: TypeInfo, method: JavaMethod | None) -> bool:
+        """`name` là biến cục bộ, tham số hoặc field (kể cả khi không biết kiểu)."""
+        if method is not None and name in method.locals:
+            return True
+        return self.index.field_type(owner, name) is not False
+
+    # --- kiểu của biểu thức receiver ---
+
+    def type_of(self, expr: Expr, file: JavaFile, owner: TypeInfo,
+                method: JavaMethod | None) -> TypeRef | Resolution | None:
+        """TypeRef nếu biết kiểu, Resolution EXTERNAL nếu biểu thức nằm trên chuỗi gọi ra ngoài
+        repo, None nếu không biết."""
+        ix = self.index
+        if expr.kind == THIS:
+            return TypeRef(owner.fqn, True, "self")
+        if expr.kind == SUPER:
+            inside, outside = ix.supertypes(owner)
+            sup = owner.type.superclass
+            if sup is None:
+                return TypeRef("java.lang.Object", False, "super")
+            if inside and inside[0].type.kind != "interface":
+                return TypeRef(inside[0].fqn, True, "super")
+            return TypeRef(outside[0].fqn if outside else sup, False, "super")
+        if expr.kind == NAME:
+            return self._name_type(expr.name, file, owner, method)
+        if expr.kind == FIELD:
+            dotted = _dotted(expr)
+            if dotted is not None and not self._is_variable(dotted.split(".")[0], owner,
+                                                            method):
+                # `Outer.Inner`, `java.util.Collections`: tên type, không phải biến.
+                ref = ix.resolve_type(dotted, file, owner)
+                if ref is not None:
+                    return ref
+            assert expr.target is not None
+            base = self.type_of(expr.target, file, owner, method)
+            if isinstance(base, Resolution):
+                return base
+            if base is None:
+                return None
+            if not base.in_repo or base.fqn not in ix.types:
+                return Resolution(EXTERNAL, base.via, external_root=base.fqn)
+            ftype = ix.field_type(ix.types[base.fqn], expr.name)
+            if ftype is False:
+                nested = f"{base.fqn}.{expr.name}"
+                return TypeRef(nested, True, base.via) if nested in ix.types else None
+            if not isinstance(ftype, TypeRef):
+                return None
+            return TypeRef(ftype.fqn, ftype.in_repo, base.via if base.via != "self"
+                           else "annotation")
+        if expr.kind == NEW:
+            ref = ix.resolve_type(expr.name, file, owner)
+            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "assigned")
+        if expr.kind == TYPED:
+            ref = ix.resolve_type(expr.name, file, owner)
+            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "annotation")
+        if expr.kind == CALL:
+            # Lời gọi lồng dùng đối số của chính nó để chọn overload.
+            saved, self._args = self._args, (expr.args, file, owner, method)
+            try:
+                res = self._method_call(expr.name, expr.target, expr.argc, file, owner, method)
+            finally:
+                self._args = saved
+            if res.kind == EXTERNAL:
+                return res
+            if res.kind != RESOLVED or res.callee_id is None:
+                return None
+            mi = self.method_by_id.get(res.callee_id)
+            if mi is None or mi.method.return_type is None:
+                return None
+            ref = ix.resolve_type(mi.method.return_type, mi.owner.file, mi.owner)
+            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "annotation")
+        return None
+
+    def _name_type(self, name: str, file: JavaFile, owner: TypeInfo,
+                   method: JavaMethod | None) -> TypeRef | None:
+        """Biến cục bộ hoặc tham số, rồi field, rồi tên type (gọi static)."""
+        ix = self.index
+        local = method.locals.get(name) if method is not None else None
+        if local is not None:
+            if local.type is None:
+                return None
+            ref = ix.resolve_type(local.type, file, owner)
+            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, local.via)
+        ftype = ix.field_type(owner, name)
+        if ftype is not False:
+            return ftype if isinstance(ftype, TypeRef) else None
+        return ix.resolve_type(name, file, owner)
+
+    # --- lời gọi ---
+
+    def resolve(self, call: JavaCall, file: JavaFile) -> Resolution:
+        scope = self.index.scopes.get((file.rel_path, call.scope))
+        if scope is None:
+            return Resolution(UNRESOLVED, "", reason=UNKNOWN_NAME)
+        owner, method = scope
+        self._args = (call.args, file, owner, method)
+        try:
+            if call.kind == CONSTRUCTOR_CALL:
+                ref = self.index.resolve_type(call.name, file, owner)
+                if ref is None:
+                    return Resolution(UNRESOLVED, "", reason=UNKNOWN_TYPE)
+                return self._constructor(ref, call.argc)
+            if call.kind == THIS_CONSTRUCTOR:
+                return self._constructor(TypeRef(owner.fqn, True, "self"), call.argc)
+            if call.kind == SUPER_CONSTRUCTOR:
+                sup = self.type_of(Expr(SUPER), file, owner, method)
+                if not isinstance(sup, TypeRef):
+                    return Resolution(UNRESOLVED, "super", reason=UNKNOWN_TYPE)
+                return self._constructor(sup, call.argc)
+            if call.receiver is None and call.anonymous_base is not None:
+                found = self._in_anonymous(call, file, owner)
+                if found is not None:
+                    return found
+            return self._method_call(call.name, call.receiver, call.argc, file, owner, method)
+        finally:
+            self._args = None
+
+    def _in_anonymous(self, call: JavaCall, file: JavaFile,
+                      owner: TypeInfo) -> Resolution | None:
+        """`m()` trong `new T() {...}`: method của T (trong repo) trước method của class bao
+        ngoài. T ngoài repo và class bao ngoài không có `m`: coi như method của T."""
+        ref = self.index.resolve_type(call.anonymous_base, file, owner)
+        if ref is None:
+            return None
+        info = self.index.types.get(ref.fqn) if ref.in_repo else None
+        if info is not None:
+            if self.index.methods_named(info, call.name):
+                return self._on_type(info, call.name, call.argc, "self")
+            return None
+        t: TypeInfo | None = owner
+        while t is not None:
+            if self.index.methods_named(t, call.name):
+                return None
+            t = self.index._outer(t)
+        return Resolution(EXTERNAL, "inherited_external", external_root=ref.fqn)
+
+    def _arg_types(self) -> list[ArgType | None] | None:
+        """Kiểu của các đối số của lời gọi đang resolve (None với đối số không biết kiểu)."""
+        if self._args is None:
+            return None
+        args, file, owner, method = self._args
+        if not args:
+            return None
+        self._args = None  # type_of bên dưới có thể resolve lời gọi lồng
+        out: list[ArgType | None] = []
+        try:
+            for a in args:
+                if a.kind == TYPED and (a.name in _BOXED or a.name in ("null", "String",
+                                                                       "Class")):
+                    out.append(ArgType(a.name))
+                    continue
+                primitive = self._primitive_name(a, owner, method)
+                if primitive is not None:
+                    out.append(ArgType(primitive))
+                    continue
+                ref = self.type_of(a, file, owner, method)
+                if not isinstance(ref, TypeRef):
+                    out.append(None)
+                    continue
+                info = self.index.types.get(ref.fqn) if ref.in_repo else None
+                simple = ref.fqn.rsplit(".", 1)[-1]
+                if info is None:
+                    out.append(ArgType(simple))
+                else:
+                    out.append(ArgType(simple, info,
+                                       self.index.external_ancestor(info) is not None))
+        finally:
+            self._args = (args, file, owner, method)
+        return out
+
+    def _primitive_name(self, expr: Expr, owner: TypeInfo,
+                        method: JavaMethod | None) -> str | None:
+        """Kiểu nguyên thủy của biến hoặc field `x` (`int petId`), vì `resolve_type` không trả
+        TypeRef cho kiểu nguyên thủy."""
+        if expr.kind != NAME:
+            return None
+        local = method.locals.get(expr.name) if method is not None else None
+        if local is not None:
+            return local.type if local.type in _BOXED else None
+        if method is not None and expr.name in method.locals:
+            return None
+        for a in self.index.ancestors(owner):
+            if expr.name in a.type.fields:
+                ftype = a.type.fields[expr.name]
+                return ftype if ftype in _BOXED else None
+        return None
+
+    def _constructor(self, ref: TypeRef, argc: int) -> Resolution:
+        info = self.index.types.get(ref.fqn) if ref.in_repo else None
+        if info is None:
+            return Resolution(EXTERNAL, ref.via, external_root=ref.fqn)
+        ctors = [mi for mi in info.methods.get("<init>", [])]
+        if not ctors:
+            # Constructor mặc định (hoặc constructor chuẩn của record): nối tới class.
+            return Resolution(RESOLVED, ref.via, info.node_id, [info.node_id])
+        return self._pick(ctors, argc, ref.via, info)
+
+    def _by_arg_types(self, fit: list[MethodInfo]) -> list[MethodInfo]:
+        """Lọc overload theo kiểu đối số đã biết. Không loại hết: nếu không overload nào khớp
+        thì giữ nguyên danh sách."""
+        arg_types = self._arg_types()
+        if not arg_types:
+            return fit
+        ancestors: dict[str, set[str]] = {}
+        for a in arg_types:
+            if a is not None and a.info is not None and a.info.fqn not in ancestors:
+                ancestors[a.info.fqn] = {t.type.name for t in self.index.ancestors(a.info)}
+        typed = []
+        for mi in fit:
+            m = mi.method
+            ok = True
+            for i, a in enumerate(arg_types):
+                param = m.params[min(i, len(m.params) - 1)] if m.params else "Object"
+                anc = ancestors.get(a.info.fqn, set()) if a is not None and a.info else set()
+                if not _compatible(param, a, m.type_params, anc):
+                    ok = False
+                    break
+            if ok:
+                typed.append(mi)
+        return typed or fit
+
+    def _pick(self, methods: list[MethodInfo], argc: int, via: str,
+              owner: TypeInfo) -> Resolution:
+        fit = [mi for mi in methods if _arity_ok(mi.method, argc)]
+        if len(fit) > 1:
+            fit = self._by_arg_types(fit)
+        if len(fit) == 1:
+            return Resolution(RESOLVED, via, fit[0].node_id, [fit[0].node_id])
+        if len(fit) > 1:
+            return Resolution(AMBIGUOUS, via, candidates=sorted(mi.node_id for mi in fit))
+        if owner.type.kind == "record" and methods and methods[0].method.is_constructor \
+                and argc == len(owner.type.record_components):
+            return Resolution(RESOLVED, via, owner.node_id, [owner.node_id])
+        # Không overload nào khớp số đối số: có thể là overload của lớp cha ngoài repo.
+        external = self.index.external_ancestor(owner)
+        if external is not None:
+            return Resolution(EXTERNAL, "inherited_external", external_root=external.fqn)
+        return Resolution(AMBIGUOUS, via, candidates=sorted(mi.node_id for mi in methods))
+
+    def _method_call(self, name: str, receiver: Expr | None, argc: int, file: JavaFile,
+                     owner: TypeInfo, method: JavaMethod | None) -> Resolution:
+        ix = self.index
+        if receiver is None:
+            return self._unqualified(name, argc, file, owner)
+        rtype = self.type_of(receiver, file, owner, method)
+        if isinstance(rtype, Resolution):
+            return Resolution(EXTERNAL, rtype.via, external_root=rtype.external_root)
+        if rtype is None:
+            return Resolution(UNRESOLVED, "", reason=UNKNOWN_RECEIVER)
+        if not rtype.in_repo or rtype.fqn not in ix.types:
+            if rtype.in_repo:  # type lồng hoặc tên đầy đủ không tìm thấy
+                return Resolution(UNRESOLVED, rtype.via, reason=UNKNOWN_RECEIVER)
+            return Resolution(EXTERNAL, rtype.via, external_root=rtype.fqn)
+        return self._on_type(ix.types[rtype.fqn], name, argc, rtype.via)
+
+    def _on_type(self, t: TypeInfo, name: str, argc: int, via: str) -> Resolution:
+        methods = self.index.methods_named(t, name)
+        if methods:
+            return self._pick(methods, argc, via, t)
+        if name in t.type.record_components and argc == 0:
+            return Resolution(UNRESOLVED, via, reason=GENERATED_MEMBER)
+        if t.type.kind == "enum" and name in ENUM_METHODS:
+            return Resolution(EXTERNAL, "inherited_external", external_root="java.lang.Enum")
+        if name in OBJECT_METHODS:
+            return Resolution(EXTERNAL, "inherited_external", external_root="java.lang.Object")
+        if _lombok_generated(self.index, t, name):
+            return Resolution(UNRESOLVED, via, reason=GENERATED_MEMBER)
+        external = self.index.external_ancestor(t)
+        if external is not None:
+            return Resolution(EXTERNAL, "inherited_external", external_root=external.fqn)
+        return Resolution(UNRESOLVED, via, reason=UNKNOWN_METHOD)
+
+    def _unqualified(self, name: str, argc: int, file: JavaFile,
+                     owner: TypeInfo) -> Resolution:
+        ix = self.index
+        t: TypeInfo | None = owner
+        while t is not None:
+            if ix.methods_named(t, name):
+                return self._on_type(t, name, argc, "self")
+            t = ix._outer(t)
+        static_owner = file.static_imports.get(name)
+        if static_owner is not None:
+            info = ix.types.get(static_owner)
+            if info is not None:
+                return self._on_type(info, name, argc, "import")
+            return Resolution(EXTERNAL, "import", external_root=static_owner)
+        for cls in file.static_star_imports:
+            info = ix.types.get(cls)
+            if info is not None and ix.methods_named(info, name):
+                return self._on_type(info, name, argc, "star_import")
+        external_static = [c for c in file.static_star_imports if c not in ix.types]
+        if external_static:
+            return Resolution(EXTERNAL, "star_import", external_root=external_static[0])
+        if name in OBJECT_METHODS:
+            return Resolution(EXTERNAL, "inherited_external", external_root="java.lang.Object")
+        if _lombok_generated(ix, owner, name):
+            return Resolution(UNRESOLVED, "self", reason=GENERATED_MEMBER)
+        t = owner
+        while t is not None:
+            external = ix.external_ancestor(t)
+            if external is not None:
+                return Resolution(EXTERNAL, "inherited_external", external_root=external.fqn)
+            t = ix._outer(t)
+        return Resolution(UNRESOLVED, "", reason=UNKNOWN_NAME)
+
+    # --- tham chiếu method `X::m` ---
+
+    def resolve_reference(self, receiver: Expr, name: str, file: JavaFile,
+                          scope: str) -> str | None:
+        """Node method được tham chiếu, chỉ khi type có đúng một method tên đó."""
+        found = self.index.scopes.get((file.rel_path, scope))
+        if found is None:
+            return None
+        owner, method = found
+        rtype = self.type_of(receiver, file, owner, method)
+        if not isinstance(rtype, TypeRef) or not rtype.in_repo:
+            return None
+        info = self.index.types.get(rtype.fqn)
+        if info is None:
+            return None
+        methods = self.index.methods_named(info, name)
+        return methods[0].node_id if len(methods) == 1 else None
+
+
+def _dotted(expr: Expr) -> str | None:
+    """`a.b.c` nếu biểu thức chỉ gồm tên nối bằng dấu chấm."""
+    parts: list[str] = []
+    e: Expr | None = expr
+    while e is not None and e.kind == FIELD:
+        parts.append(e.name)
+        e = e.target
+    if e is None or e.kind != NAME:
+        return None
+    parts.append(e.name)
+    return ".".join(reversed(parts))
+
+
+def _lombok_generated(index: JavaIndex, t: TypeInfo, name: str) -> bool:
+    for a in index.ancestors(t):
+        if any(ann.rsplit(".", 1)[-1] in LOMBOK_ANNOTATIONS for ann in a.type.annotations):
+            return name.startswith(_LOMBOK_PREFIXES) or name in a.type.fields
+    return False
