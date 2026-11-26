@@ -8,7 +8,8 @@ Tài liệu thiết kế gốc: "Bản Phân Tích Hệ Thống" (Google Docs). 
 
 - [Backend](backend/README.md): cài đặt, cấu hình, cấu trúc mã, đường ống phân tích, mô hình dữ liệu, API, kiểm thử.
 - [Thiết kế](docs/design/README.md) và [câu hỏi mở](docs/design/open-questions.md).
-- [Tham khảo codebase-memory-mcp](docs/reference-codebase-memory-mcp.md): điều học được và khác biệt.
+- [Tham khảo codebase-memory-mcp](docs/reference-codebase-memory-mcp.md) và [Graphify](docs/reference-graphify.md): điều học được và khác biệt.
+- [Số đo core trên repo công khai](docs/benchmarks/core-public-repos.md): quy mô, tốc độ, hai lỗi tìm ra.
 - [Spike tuần 1](spike/week1-treesitter/README.md) và [spike tuần 2](spike/week2-github-kms/README.md).
 
 ## Chạy thử core (cục bộ)

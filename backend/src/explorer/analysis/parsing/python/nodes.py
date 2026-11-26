@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from .calls_imports import Assigned, Call
+from .calls_imports import Assigned, Call, Reference
 from .mcp import McpHandler
 
 CLASS = "class"
@@ -32,6 +32,9 @@ class Definition:
     # Hàm đăng ký với server MCP (`@mcp.tool()`, `@mcp.resource("uri")`...): loại và khóa.
     mcp_handler: McpHandler | None = None
     return_type: tuple[str, ...] | None = None
+    # Tên tham số theo thứ tự (gồm self/cls), chỉ với hàm và method. Dùng để nối test với
+    # fixture của pytest, vốn được yêu cầu qua tên tham số.
+    params: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -43,6 +46,7 @@ class FileResult:
     lines: int
     definitions: list[Definition] = field(default_factory=list)
     calls: list[Call] = field(default_factory=list)
+    references: list[Reference] = field(default_factory=list)
     # tên cục bộ -> tên đầy đủ tuyệt đối, ví dụ {"np": "numpy", "Flask": "flask.app.Flask"}
     imports: dict[str, str] = field(default_factory=dict)
     star_imports: list[str] = field(default_factory=list)

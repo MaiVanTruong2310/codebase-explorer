@@ -11,25 +11,42 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ...analysis.discover.code_reader import read_lines
-from ...analysis.graph import CALL_KINDS, DIRECTORY, IMPORTS, MCP
+from ...analysis.graph import CALL_KINDS, DIRECTORY, IMPORTS, INHERITS, MCP
 from ...store.queries import (
     MAX_DEPTH,
+    MAX_PATHS,
     MAX_RESULTS,
+    FileChange,
+    ImpactItem,
+    architecture,
+    changes,
+    dead_code,
+    file_neighbors,
     get_node,
     impact,
     neighborhood,
     search_nodes,
+    tests_for,
+    trace,
 )
 from ..deps import ScopeDep
 from ..schemas import (
+    ArchitectureOut,
+    ChangesIn,
+    ChangesOut,
     CodeOut,
     Confidence,
+    DeadCodeOut,
     EdgeOut,
+    FileNeighborsOut,
     GraphOut,
     ImpactItemOut,
     ImpactOut,
     NodeOut,
     RefOut,
+    TestItemOut,
+    TestsForOut,
+    TraceOut,
 )
 
 router = APIRouter(prefix="/repos/{repo_id}", tags=["nodes"])
@@ -55,13 +72,14 @@ def graph(scope: ScopeDep, node: str = NodeParam,
           depth: int = Query(default=1, ge=1, le=MAX_DEPTH),
           min_confidence: Confidence = "low",
           imports: bool = Query(default=False, description="kèm cạnh IMPORTS"),
+          inherits: bool = Query(default=False, description="kèm cạnh INHERITS"),
           members: bool = Query(default=True,
                                 description="class/file: tính cả method, hàm bên trong")) -> GraphOut:
     """Thư mục không có cạnh (chỉ chứa node con), nên trả 400 thay vì đồ thị rỗng."""
     if get_node(scope, node).kind == DIRECTORY:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "thư mục không có cạnh: chọn file, class hoặc hàm")
-    kinds = CALL_KINDS + (IMPORTS,) if imports else CALL_KINDS
+    kinds = CALL_KINDS + ((IMPORTS,) if imports else ()) + ((INHERITS,) if inherits else ())
     hood = neighborhood(scope, node, depth, kinds, min_confidence, members)
     return GraphOut(center=NodeOut.model_validate(hood.center), members=hood.members,
                     nodes=[NodeOut.model_validate(n) for n in hood.nodes],
@@ -85,7 +103,90 @@ def impact_of(scope: ScopeDep, node: str = NodeParam,
                   for i in affected],
         possible_refs_total=len(result.possible_refs),
         possible_refs=[RefOut.model_validate(r) for r in refs],
-        truncated=len(affected) < len(result.affected) or len(refs) < len(result.possible_refs))
+        truncated=len(affected) < len(result.affected) or len(refs) < len(result.possible_refs),
+        affected_tests_total=result.affected_tests_total,
+        affected_entries=result.affected_entries)
+
+
+@router.get("/file-neighbors")
+def file_neighbors_of(scope: ScopeDep, node: str = NodeParam,
+                      min_confidence: Confidence = "medium") -> FileNeighborsOut:
+    """File mà `node` phụ thuộc vào và file phụ thuộc vào nó, gộp IMPORTS, CALLS và đường
+    qua node MCP. `node` phải là file, nếu không trả 400."""
+    return FileNeighborsOut.model_validate(file_neighbors(scope, node, min_confidence))
+
+
+@router.get("/tests-for")
+def tests_for_node(scope: ScopeDep, node: str = NodeParam,
+                   depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
+                   min_confidence: Confidence = "medium",
+                   limit: int = Query(default=200, ge=1, le=MAX_LIMIT)) -> TestsForOut:
+    """Bài test đi tới `node` (và mọi node bên trong) qua cạnh gọi. Liên kết tĩnh, không
+    phải độ phủ khi chạy: xem `limitations` trong kết quả."""
+    result = tests_for(scope, node, depth, min_confidence)
+    tests = result.tests[:limit]
+    return TestsForOut(
+        root=NodeOut.model_validate(result.root), depth=result.depth,
+        min_confidence=result.min_confidence, total=result.total,
+        tests=[TestItemOut.model_validate(item) for item in tests],
+        truncated=len(tests) < result.total, limitations=list(result.limitations))
+
+
+@router.get("/trace")
+def trace_path(scope: ScopeDep,
+               source: str = Query(min_length=1, description="id node nguồn"),
+               target: str = Query(min_length=1, description="id node đích"),
+               depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
+               min_confidence: Confidence = "medium",
+               k_paths: int = Query(default=5, ge=1, le=MAX_PATHS)) -> TraceOut:
+    """Tối đa `k_paths` đường gọi ngắn nhất từ `source` tới `target`. Thư mục, hoặc nguồn
+    và đích chứa nhau, trả 400."""
+    return TraceOut.model_validate(trace(scope, source, target, depth, min_confidence, k_paths))
+
+
+@router.get("/architecture")
+def architecture_of(scope: ScopeDep, min_confidence: Confidence = "medium",
+                    limit: int = Query(default=20, ge=1, le=200)) -> ArchitectureOut:
+    """Tổng quan repo: số node và cạnh, điểm nóng theo fan-in, vòng import, điểm vào."""
+    return ArchitectureOut.model_validate(architecture(scope, min_confidence, limit))
+
+
+@router.get("/dead-code")
+def dead_code_of(scope: ScopeDep,
+                 limit: int = Query(default=200, ge=1, le=MAX_LIMIT)) -> DeadCodeOut:
+    """Hàm và method không có lời gọi nào tới trong đồ thị. Chỉ là ứng viên để xem lại:
+    đọc `limitations` trước khi xóa gì."""
+    result = dead_code(scope)
+    shown = result.candidates[:limit]
+    return DeadCodeOut(total=result.total,
+                       candidates=[NodeOut.model_validate(n) for n in shown],
+                       truncated=len(shown) < result.total,
+                       limitations=list(result.limitations))
+
+
+@router.post("/changes")
+def changes_of(scope: ScopeDep, body: ChangesIn) -> ChangesOut:
+    """Từ các dòng đã sửa (ví dụ lấy từ `git diff --unified=0`) tới node bị sửa, vùng ảnh
+    hưởng và bài test liên quan. Số dòng phải khớp với phiên bản đã quét."""
+    result = changes(scope, [FileChange(f.path, tuple(f.lines)) for f in body.files],
+                     body.depth, body.min_confidence)
+    affected = result.affected[:body.limit]
+    tests = result.affected_tests[:body.limit]
+
+    def items(rows: list[ImpactItem]) -> list[ImpactItemOut]:
+        return [ImpactItemOut(node=NodeOut.model_validate(i.node), distance=i.distance)
+                for i in rows]
+
+    return ChangesOut(
+        depth=result.depth, min_confidence=result.min_confidence,
+        changed=[NodeOut.model_validate(n) for n in result.changed],
+        unknown_files=result.unknown_files, affected_total=len(result.affected),
+        affected=items(affected), affected_tests_total=len(result.affected_tests),
+        affected_tests=items(tests),
+        changed_tests=[NodeOut.model_validate(n) for n in result.changed_tests],
+        affected_entries=result.affected_entries,
+        truncated=(len(affected) < len(result.affected)
+                   or len(tests) < len(result.affected_tests)))
 
 
 @router.get("/code")

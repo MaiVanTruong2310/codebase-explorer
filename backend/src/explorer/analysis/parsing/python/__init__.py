@@ -8,6 +8,7 @@ from .calls_imports import (
     CALL_SUPER,
     Call,
     CallShape,
+    Reference,
     resolve_relative,
 )
 from .extractor import extract, extract_source
@@ -35,6 +36,7 @@ __all__ = [
     "CallShape",
     "Definition",
     "FileResult",
+    "Reference",
     "entry_decorator",
     "extract",
     "extract_source",

@@ -7,7 +7,7 @@ Generation và cập nhật gia tăng làm sau.
 
 from __future__ import annotations
 
-from sqlalchemy import delete, insert
+from sqlalchemy import delete, insert, text
 
 from ...store.models import Edge, Node, Ref
 from ...tenancy import RepoScope
@@ -24,7 +24,8 @@ def write_graph(scope: RepoScope, graph: Graph) -> None:
         session.execute(insert(Node).execution_options(render_nulls=True), [
             {"tenant_id": t, "repo_id": r, "id": n.id, "kind": n.kind, "name": n.name,
              "path": n.path, "parent_id": n.parent, "qualname": n.qualname, "line": n.line,
-             "end_line": n.end_line, "has_error": n.has_error, "decorators": n.decorators}
+             "end_line": n.end_line, "has_error": n.has_error, "decorators": n.decorators,
+             "is_test": n.is_test}
             for n in graph.nodes])
     if graph.edges:
         session.execute(insert(Edge).execution_options(render_nulls=True), [
@@ -36,3 +37,7 @@ def write_graph(scope: RepoScope, graph: Graph) -> None:
             {"tenant_id": t, "repo_id": r, "source_id": f.source, "line": f.line,
              "name": f.name, "via": f.via, "candidates": f.candidates}
             for f in graph.refs])
+    # Cập nhật thống kê ngay sau khi nạp: không có nó, truy vấn đầu tiên trên một repo lớn vừa
+    # quét dùng thống kê cũ (bảng rỗng) và có thể chọn kế hoạch chậm hơn hàng trăm lần.
+    for table in (Node.__tablename__, Edge.__tablename__, Ref.__tablename__):
+        session.execute(text(f"ANALYZE {table}"))

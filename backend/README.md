@@ -106,7 +106,7 @@ backend/
 │   ├── jobs/              queue (SQS), coalesce, retry_dlq
 │   ├── worker/            main, scan_orchestrator
 │   ├── analysis/          đường ống phân tích (xem mục sau)
-│   ├── store/             models, generation, queries/ (tree, graph, impact, variables)
+│   ├── store/             models, generation, queries/ (tree, graph, impact, tests_for, file_neighbors, trace, architecture, dead_code, changes, variables)
 │   └── realtime/          sse, listen_notify
 └── tests/
     ├── unit/
@@ -150,6 +150,12 @@ Luồng cập nhật: webhook push, API kiểm tra chữ ký và nhánh, đẩy 
   - `low`: ambiguous (2 đến 5 ứng viên, mỗi ứng viên một cạnh), hoặc đoán theo tên method trùng method builtin (`items.append()` khớp method `append` duy nhất của repo).
   - Lời gọi ambiguous hơn 5 ứng viên không vẽ thành cạnh mà lưu vào `refs`.
   - **Mức tin cậy chưa được kiểm chứng bằng nhãn** (xem `spike/week1-treesitter/ACCURACY.md`).
+- Cạnh ngoài CALLS và IMPORTS (đều do `graph.py` thêm):
+  - `MCP_CALLS`, `DISPATCHES`: lời gọi tool MCP theo tên, qua node ảo.
+  - `USES_FIXTURE`: hàm `test*` hoặc fixture yêu cầu một fixture pytest qua tên tham số (tìm trong cùng file, rồi `conftest.py` gần nhất). Mức medium. Được tính là cạnh gọi, nên impact, `tests-for` và `trace` đi qua fixture.
+  - `INHERITS`: class tới lớp cha trong repo. Không phải cạnh gọi.
+  - `REFERENCES`: nơi dùng tới hàm của repo được truyền như giá trị (đối số của lời gọi như `Depends(f)`, hoặc `return f`). Không phải cạnh gọi; dùng để biết hàm có được dùng.
+- `discover/git_head.py` đọc commit đang checkout từ `.git` (không chạy lệnh git), kể cả khi thư mục quét là thư mục con của repo.
 - `graph.py`: ID node là đường dẫn tương đối (thư mục, file) hoặc `<file>::<tên trong file>` (`app/core.py::Engine.run`). Quan hệ chứa nằm ở `parent_id`, không thành cạnh.
 - `graph_buffer/writer.py`: xóa đồ thị cũ của repo rồi ghi lại trong một giao dịch. Chưa có generation và `incremental/`.
 
@@ -167,7 +173,7 @@ PostgreSQL, mọi bảng có `tenant_id`. Các bảng chính:
 | `sessions`, `webhook_deliveries` | Phiên đăng nhập và mã giao hàng webhook |
 | `audit_log` | Nhật ký truy cập code và thao tác quản trị |
 
-**Core hiện có** (migration `0001_core_graph`): `tenants`, `users` (chưa có mật khẩu), `repos` (thêm `source_path`, `status`, `stats`), `nodes`, `edges` (CALLS, IMPORTS, kèm `confidence` và `lines`), `refs` (lời gọi ambiguous quá nhiều ứng viên, kèm danh sách ứng viên). Bảng đồ thị dùng khóa ghép `(tenant_id, repo_id, ...)`, nên một cạnh không thể trỏ sang node của tenant khác.
+**Core hiện có** (migration `0001_core_graph` tới `0004_node_is_test`; `repos` có thêm `commit_sha` và `pipeline_version` của lần quét gần nhất, `nodes` có thêm `is_test`): `tenants`, `users` (chưa có mật khẩu), `repos` (thêm `source_path`, `status`, `stats`), `nodes`, `edges` (CALLS, IMPORTS, kèm `confidence` và `lines`), `refs` (lời gọi ambiguous quá nhiều ứng viên, kèm danh sách ứng viên). Bảng đồ thị dùng khóa ghép `(tenant_id, repo_id, ...)`, nên một cạnh không thể trỏ sang node của tenant khác.
 
 Quy tắc dữ liệu:
 
@@ -183,17 +189,25 @@ Quy tắc dữ liệu:
 | Endpoint | Việc |
 |---|---|
 | `GET /health`, `GET /me` | Kiểm tra server; tài khoản hiện tại (`"auth": "test-account"`) |
-| `GET /repos`, `GET /repos/{id}` | Danh sách, thông tin repo (kèm `stats`) |
+| `GET /repos`, `GET /repos/{id}` | Danh sách, thông tin repo (kèm `stats`, `commit_sha` là commit mà đồ thị được dựng từ đó, và `pipeline_version`) |
 | `POST /repos` `{path, name?}` | Thêm thư mục trên máy chạy backend và quét đồng bộ (cần `LOCAL_SCAN_ENABLED`) |
 | `POST /repos/{id}/scan` | Quét lại |
 | `GET /repos/{id}/tree?parent=` | Con trực tiếp của `parent` (mặc định gốc `.`), kèm `has_children` |
 | `GET /repos/{id}/search?q=&limit=20` | Tìm file, class, hàm theo tên (không phân biệt hoa thường; tên trùng hoặc bắt đầu bằng chuỗi tìm xếp trước) |
 | `GET /repos/{id}/node?node=` | Thông tin một node |
-| `GET /repos/{id}/graph?node=&depth=1&min_confidence=low&imports=false&members=true` | Ai gọi node và node gọi ai trong `depth` bước (1..10), kèm `refs`. Với class và file, `members=true` xuất phát từ cả method/hàm bên trong (lời gọi gắn vào hàm chứa nó, không gắn vào class); danh sách đó trả về ở `members`. Thư mục trả 400 |
-| `GET /repos/{id}/impact?node=&depth=5&min_confidence=medium&limit=200` | Node bị ảnh hưởng khi sửa node (và mọi node bên trong), kèm `possible_refs`; cắt theo `limit` |
+| `GET /repos/{id}/graph?node=&depth=1&min_confidence=low&imports=false&inherits=false&members=true` | Ai gọi node và node gọi ai trong `depth` bước (1..10), kèm `refs`. Với class và file, `members=true` xuất phát từ cả method/hàm bên trong (lời gọi gắn vào hàm chứa nó, không gắn vào class); danh sách đó trả về ở `members`. Thư mục trả 400 |
+| `GET /repos/{id}/impact?node=&depth=5&min_confidence=medium&limit=200` | Node bị ảnh hưởng khi sửa node (và mọi node bên trong), kèm `possible_refs`; cắt theo `limit`. `affected_tests_total` là số bài test bị ảnh hưởng, `affected_entries` là số node điểm vào theo tên decorator (`{"router.get": 3, "mcp.tool": 1}`); cả hai tính trên toàn bộ vùng ảnh hưởng, không phụ thuộc `limit` |
+| `GET /repos/{id}/tests-for?node=&depth=5&min_confidence=medium&limit=200` | Bài test đi tới node (và mọi node bên trong) qua cạnh gọi, kèm `distance` và `confidence` (ngưỡng cao nhất mà test vẫn tới được). Liên kết tĩnh, không phải độ phủ khi chạy; `limitations` liệt kê giới hạn của cách nhận diện test |
+| `GET /repos/{id}/file-neighbors?node=&min_confidence=medium` | `outgoing`: file mà file này phụ thuộc vào; `incoming`: file phụ thuộc vào nó. Gộp cạnh IMPORTS, cạnh gọi giữa hai file và đường qua node MCP (`via_mcp`). `node` không phải file trả 400 |
+| `GET /repos/{id}/trace?source=&target=&depth=5&min_confidence=medium&k_paths=5` | Tối đa `k_paths` (1..20) đường gọi ngắn nhất từ `source` tới `target`; `distance` là `null` nếu không có đường trong `depth` bước. File và class tính cả node bên trong. Thư mục, hoặc nguồn và đích chứa nhau, trả 400 |
+| `GET /repos/{id}/architecture?min_confidence=medium&limit=20` | Tổng quan repo: số node và cạnh theo loại, số bài test, số điểm vào theo decorator, điểm nóng theo fan-in (không gồm code hỗ trợ test), và các vòng import giữa file |
+| `GET /repos/{id}/dead-code?limit=200` | Hàm và method không có cạnh gọi hay cạnh REFERENCES nào tới. **Ứng viên để xem lại, không phải kết luận**: `limitations` liệt kê các trường hợp báo sai đã biết |
+| `POST /repos/{id}/changes` `{files: [{path, lines?: [[đầu, cuối]]}], depth?, min_confidence?, limit?}` | Từ các dòng đã sửa (ví dụ lấy từ `git diff --unified=0`) tới node bị sửa (`changed`), vùng ảnh hưởng (`affected`), bài test liên quan (`affected_tests`, `changed_tests`) và điểm vào. Số dòng phải khớp với phiên bản đã quét (`commit_sha` của repo). Không truyền `lines` nghĩa là cả file |
 | `GET /repos/{id}/code?node=` | Code của node, đọc từ thư mục nguồn (tối đa 2.000 dòng). Thư mục trả 400 |
 
-Lỗi: 404 cho repo hoặc node không có (hay thuộc tenant khác, không phân biệt), 422 cho tham số sai.
+Mọi node trả về có `is_test`, tính lúc quét và lưu trong DB (`analysis/test_detection.py`). Kiểu pytest: hàm `test*` cấp module hoặc method `test*` của class `Test*`, trong file `test_*.py` hoặc `*_test.py`. Kiểu unittest: method `test*` của class kế thừa (trực tiếp hoặc qua lớp cha trong repo) một lớp có tên kết thúc bằng `TestCase`, trong file `test*.py`. Thư mục `fixtures` bị loại.
+
+Lỗi: 404 cho repo hoặc node không có (hay thuộc tenant khác, không phân biệt), 400 cho node không dùng được với truy vấn (ví dụ thư mục), 422 cho tham số sai.
 
 Thiết kế đầy đủ (khi có auth):
 

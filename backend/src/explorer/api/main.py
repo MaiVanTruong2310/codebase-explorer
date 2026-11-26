@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
-from ..core.errors import NotFoundError
+from ..core.errors import InvalidQueryError, NotFoundError
 from ..store.db import make_engine, make_session_factory
 from .routers import me, nodes, repos
 
@@ -37,6 +37,10 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     @app.exception_handler(NotFoundError)
     async def not_found(_request: Request, _exc: NotFoundError) -> JSONResponse:
         return JSONResponse({"detail": "không tìm thấy"}, status.HTTP_404_NOT_FOUND)
+
+    @app.exception_handler(InvalidQueryError)
+    async def invalid_query(_request: Request, exc: InvalidQueryError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_400_BAD_REQUEST)
 
     @app.exception_handler(RepoTooLargeError)
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:

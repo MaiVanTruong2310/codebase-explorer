@@ -22,7 +22,18 @@ Repo: https://github.com/DeusData/codebase-memory-mcp (MIT).
 - **UI chia theo tính năng** (`graph-ui/src`: graph, impact, reader, search, ...): `frontend/src/features/`.
 - **Có thư mục `spike/`, `docs/BENCHMARK.md`, `tests/fixtures`, `tests/fuzz`**: dùng cho spike hai tuần, đo độ chính xác cạnh và biến, và kiểm thử so sánh cập nhật gia tăng với quét đầy đủ.
 - **Node trung gian cho lời gọi qua giao thức** (node Route và cạnh `HTTP_CALLS`/`HANDLES` trong `pass_route_nodes.c`): nơi gọi và hàm xử lý cùng trỏ vào một node theo tên, không đoán server nào nhận. Dự án này tự cài đặt lại cho tool MCP: node `tool:<tên>`, cạnh `TOOL_CALLS` và `DISPATCHES` (chiều theo luồng gọi để đồ thị gọi và impact đi xuyên qua), xem `analysis/parsing/python/mcp.py` và `analysis/graph.py`. Họ chưa hỗ trợ MCP.
+- **Đường gọi giữa hai symbol** (`trace_path`: callers, callees, độ sâu giới hạn, mặc định bỏ test): `store/queries/trace.py` trả các đường gọi ngắn nhất giữa hai node. Thuật toán (hai lần duyệt theo khoảng cách rồi lọc cạnh nằm trên đường ngắn nhất) là tự thiết kế trên recursive CTE của PostgreSQL.
+- **Liên kết test với code** (cạnh `TESTS`, `TESTS_FILE`; `detect_changes` với `scope: "tests"`): `store/queries/tests_for.py`. Dự án này không lưu cạnh riêng mà tính từ cạnh gọi đã có, và nhận diện bài test theo quy ước pytest.
+- **Nói rõ kết quả rỗng không phải bằng chứng** (`check_index_coverage`: "clean result means no recorded gap, not proof of completeness"): trường `limitations` của `tests_for` và docstring các truy vấn.
+- **Ánh xạ thay đổi sang symbol bị ảnh hưởng** (`detect_changes`: từ git diff tới symbol, vùng ảnh hưởng và test, kèm phân loại rủi ro): `store/queries/changes.py`. Dự án này nhận danh sách (file, khoảng dòng) từ người gọi thay vì tự chạy git, và không phân loại rủi ro.
+- **Ứng viên code chết** (hàm không có caller, trừ điểm vào; lời khuyên kiểm tra dispatch động và quy ước framework trước khi xóa): `store/queries/dead_code.py`, trả kèm `limitations`.
+- **Tổng quan kiến trúc** (`get_architecture`: hotspots, cycles): `store/queries/architecture.py`. Vòng import tìm bằng thuật toán Tarjan tự cài đặt. Chưa có phân cụm (Louvain).
+- **Cạnh kế thừa và tham chiếu hàm** (`INHERITS`; `CALL_REFERENCE` cho callable dùng ở vị trí giá trị): cạnh `INHERITS` và `REFERENCES` trong `analysis/graph.py`. `REFERENCES` chỉ nhận đối số của lời gọi và giá trị trả về, tìm qua phạm vi hoặc import.
 - **Tài liệu bảo mật và quy trình CI riêng** (`SECURITY.md`, `scripts/ci`): `docs/security/`, `scripts/ci/`.
+
+## Chưa áp dụng, nằm trong lộ trình
+
+Node `Route` cho HTTP, `EnvVar`, `compare_graphs`, tìm kiếm full-text, cập nhật gia tăng (cần generation), bề mặt MCP cho agent.
 
 ## Không áp dụng
 

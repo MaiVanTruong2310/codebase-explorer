@@ -1,13 +1,18 @@
 """Impact: sửa một node thì những node nào có thể bị ảnh hưởng.
 
-Đi ngược cạnh gọi (CALLS, và với MCP: DISPATCHES rồi MCP_CALLS) từ node và mọi node
-nằm trong nó (sửa một file hay class ảnh hưởng tới ai gọi các hàm bên trong). Chỉ là ước lượng tĩnh: thiếu lời gọi động và lời gọi
-ambiguous không vẽ thành cạnh. Các lời gọi ambiguous có thể gọi tới vùng bị sửa được trả
-về riêng trong `possible_refs`.
+Đi ngược cạnh gọi (CALLS, và với MCP: DISPATCHES rồi MCP_CALLS) từ node và mọi node nằm
+trong nó (sửa một file hay class ảnh hưởng tới ai gọi các hàm bên trong). Chỉ là ước lượng
+tĩnh: thiếu lời gọi động và lời gọi ambiguous không vẽ thành cạnh. Các lời gọi ambiguous
+có thể gọi tới vùng bị sửa được trả về riêng trong `possible_refs`.
+
+Kèm hai số đếm trên vùng ảnh hưởng: số bài test và số điểm vào theo decorator. Ý tưởng báo
+test liên quan cùng impact lấy từ `graphify_impact(include_risk=true)` của Graphify (xem
+docs/reference-graphify.md); ở đây chỉ báo số đếm, không chấm điểm rủi ro.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -37,6 +42,11 @@ class Impact:
     possible_refs: list[RefInfo]  # lời gọi ambiguous có một ứng viên nằm trong `changed`
     depth: int
     min_confidence: str
+    # Hai số đếm trên toàn bộ `affected`. Không quy thành điểm rủi ro: ngưỡng nào là "rủi ro
+    # cao" tùy repo, nên chỉ báo số liệu.
+    affected_tests_total: int  # số bài test (is_test) bị ảnh hưởng; bằng tests_for().total
+    # Số node có decorator điểm vào, theo tên decorator: {"router.get": 3, "mcp.tool": 1}.
+    affected_entries: dict[str, int]
 
 
 def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
@@ -57,5 +67,8 @@ def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
     refs = s.scalars(select(Ref).where(Ref.tenant_id == t, Ref.repo_id == r,
                                        Ref.candidates.overlap(changed))
                      .order_by(Ref.source_id, Ref.line, Ref.id))
+    entries = Counter(item.node.entry_decorator for item in affected
+                      if item.node.entry_decorator is not None)
     return Impact(root, sorted(changed), affected, [RefInfo.of(f) for f in refs], depth,
-                  min_confidence)
+                  min_confidence, sum(1 for item in affected if item.node.is_test),
+                  dict(sorted(entries.items())))

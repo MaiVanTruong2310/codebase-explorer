@@ -71,6 +71,10 @@ class Repo(Base):
     error: Mapped[str | None] = mapped_column(Text)
     stats: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Đồ thị hiện có được dựng từ commit nào (None nếu thư mục không phải repo git) và bởi
+    # phiên bản pipeline nào. Cho biết kết quả truy vấn mô tả mã nguồn ở thời điểm nào.
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
+    pipeline_version: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 
@@ -95,6 +99,8 @@ class Node(Base):
     end_line: Mapped[int | None] = mapped_column(Integer)
     has_error: Mapped[bool] = mapped_column(Boolean, default=False)
     # Tên decorator (không kèm đối số), ví dụ ["mcp.tool"]; rỗng với thư mục và file.
+    # Bài test của pytest hoặc unittest, tính lúc quét (explorer.analysis.test_detection).
+    is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     decorators: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list,
                                                   server_default="{}")
 
