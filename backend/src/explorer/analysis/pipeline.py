@@ -1,35 +1,40 @@
-"""Quét toàn bộ một thư mục repo: discover -> parsing -> resolve -> đồ thị."""
+"""Quét toàn bộ một thư mục repo: discover -> (mỗi ngôn ngữ: parsing -> resolve) -> đồ thị."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from .discover import ScanLimits, list_python_files
-from .graph import Graph, build_graph
-from .parsing.python import FileResult, extract, new_parser
-from .resolve import resolve_all
+from .discover import ScanLimits, list_source_files
+from .graph import Graph, GraphBuilder
+from .languages import LANGUAGES, Language, SourceText, language_for
 
 
-def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = None) -> Graph:
+def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = None,
+            languages: tuple[Language, ...] = LANGUAGES) -> Graph:
     """Phân tích repo ở `root`. Kết quả chỉ chứa tên, số dòng, đường dẫn tương đối."""
     root = root.resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"không phải thư mục: {root.name}")
-    listing = list_python_files(root, limits)
-    parser = new_parser()
-    files: list[FileResult] = []
+    extensions = sorted({ext for lang in languages for ext in lang.extensions})
+    listing = list_source_files(root, extensions, limits)
+    by_language: dict[str, list[SourceText]] = {lang.name: [] for lang in languages}
     unreadable: list[str] = []
-    for pf in listing.files:
-        try:
-            data = pf.path.read_bytes()
-        except OSError:
-            unreadable.append(pf.rel_path)
+    for sf in listing.files:
+        lang = language_for(sf.rel_path, languages)
+        if lang is None:
             continue
-        # tree-sitter làm việc trên byte nên file không phải UTF-8 vẫn parse được.
-        files.append(extract(parser.parse(data), pf.rel_path, data))
+        try:
+            data = sf.path.read_bytes()
+        except OSError:
+            unreadable.append(sf.rel_path)
+            continue
+        by_language[lang.name].append(SourceText(sf.rel_path, data))
 
-    index, resolutions = resolve_all(files)
-    graph = build_graph(name or root.name, files, index, resolutions)
+    builder = GraphBuilder(name or root.name)
+    for lang in languages:
+        if by_language[lang.name]:
+            lang.contribute(by_language[lang.name], builder)
+    graph = builder.build()
     graph.stats["skipped_large_files"] = listing.skipped_large
     graph.stats["skipped_symlinks"] = listing.skipped_symlinks
     graph.stats["unreadable_files"] = unreadable

@@ -8,12 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from ...kinds import CLASS, FUNCTION, METHOD
 from .calls_imports import Assigned, Call, Reference
 from .mcp import McpHandler
 
-CLASS = "class"
-FUNCTION = "function"
-METHOD = "method"
+__all__ = ["CLASS", "FUNCTION", "METHOD", "Definition", "FileResult", "count_lines",
+           "entry_decorator", "module_id_for"]
 
 
 @dataclass(slots=True)
