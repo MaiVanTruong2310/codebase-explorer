@@ -390,8 +390,14 @@ class _Extractor:
 
     def _method_reference(self, n: ts.Node, scope: str) -> None:
         children = n.named_children
-        if not children or n.children[-1].type == "new":
-            return  # `Foo::new`: chưa nối tới constructor
+        if not children:
+            return
+        if n.children[-1].type == "new":
+            # `Foo::new`: tham chiếu tới constructor của Foo.
+            self.out.refs.append(JavaRef(scope, n.start_point[0] + 1,
+                                         Expr(TYPED, erase(_text(children[0], self.data))),
+                                         CONSTRUCTOR_NAME))
+            return
         target, last = children[0], children[-1]
         if len(children) < 2 or last.type != "identifier":
             return
