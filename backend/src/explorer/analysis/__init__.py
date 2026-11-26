@@ -1,4 +1,6 @@
-"""Đường ống phân tích: discover -> parsing/python -> resolve -> đồ thị.
+"""Đường ống phân tích: discover -> (mỗi ngôn ngữ: parsing -> resolve) -> đồ thị.
+
+Ngôn ngữ được đăng ký ở `languages/`; hiện chỉ có Python.
 
 Core hiện quét toàn bộ một thư mục cục bộ. `incremental/` và `graph_buffer/` làm sau.
 """

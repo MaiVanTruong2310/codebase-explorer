@@ -1,41 +1,56 @@
-"""Liệt kê file .py cần phân tích trong một thư mục repo."""
+"""Liệt kê file mã nguồn cần phân tích trong một thư mục repo."""
 
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .limits import RepoTooLargeError, ScanLimits
 
+# Thư mục bỏ qua với mọi ngôn ngữ. Thư mục chỉ bỏ qua với một ngôn ngữ (ví dụ `target/` của
+# Maven) khai báo ở `LanguageSpec.skip_dirs`, để không làm mất file của ngôn ngữ khác.
 SKIP_DIRS = frozenset({".git", "venv", ".venv", "node_modules", "__pycache__",
                        "site-packages", "build", "dist"})
 
 
 @dataclass(slots=True)
-class PythonFile:
+class SourceFile:
     path: Path
     rel_path: str  # dạng posix, tương đối với gốc repo
 
 
+# Tên cũ, giữ cho code và test đang dùng.
+PythonFile = SourceFile
+
+
 @dataclass(slots=True)
 class FileListing:
-    files: list[PythonFile] = field(default_factory=list)
+    files: list[SourceFile] = field(default_factory=list)
     skipped_large: list[str] = field(default_factory=list)
     skipped_symlinks: list[str] = field(default_factory=list)
 
 
-def list_python_files(root: Path, limits: ScanLimits | None = None) -> FileListing:
-    """Duyệt repo theo thứ tự ổn định, bỏ qua thư mục trong SKIP_DIRS.
+def _describe(extensions: Collection[str]) -> str:
+    return "file " + "/".join(sorted(extensions))
 
-    Không đi theo symlink (cả thư mục lẫn file) để không đọc ra ngoài repo.
+
+def list_source_files(root: Path, extensions: Collection[str],
+                      limits: ScanLimits | None = None) -> FileListing:
+    """Duyệt repo theo thứ tự ổn định, lấy file có đuôi trong `extensions` (gồm dấu chấm,
+    ví dụ `.py`), bỏ qua thư mục trong SKIP_DIRS.
+
+    Không đi theo symlink (cả thư mục lẫn file) để không đọc ra ngoài repo. Giới hạn số file
+    tính chung cho mọi ngôn ngữ.
     """
     limits = limits or ScanLimits()
+    wanted = tuple(extensions)
     out = FileListing()
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for fname in sorted(filenames):
-            if not fname.endswith(".py"):
+            if not fname.endswith(wanted):
                 continue
             path = Path(dirpath) / fname
             rel = path.relative_to(root).as_posix()
@@ -49,7 +64,13 @@ def list_python_files(root: Path, limits: ScanLimits | None = None) -> FileListi
             if size > limits.max_file_bytes:
                 out.skipped_large.append(rel)
                 continue
-            out.files.append(PythonFile(path, rel))
+            out.files.append(SourceFile(path, rel))
             if len(out.files) > limits.max_files:
-                raise RepoTooLargeError(f"repo có hơn {limits.max_files} file .py")
+                raise RepoTooLargeError(
+                    f"repo có hơn {limits.max_files} {_describe(extensions)}")
     return out
+
+
+def list_python_files(root: Path, limits: ScanLimits | None = None) -> FileListing:
+    """Chỉ lấy file `.py`. Giữ để tương thích với code cũ."""
+    return list_source_files(root, (".py",), limits)
