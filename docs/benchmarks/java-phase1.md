@@ -53,7 +53,11 @@ không có cạnh OVERRIDES nào. Repo: django `a2a0b4f`, node có nhiều cạn
 
 Kết quả của hai chế độ giống nhau (không có cạnh OVERRIDES): 1.981 node bị ảnh hưởng, 1.942
 bài test, trace dài 1 bước. Mặc định là bật, nên repo Python trả giá khoảng gấp đôi thời gian
-cho các truy vấn này. Có thể bỏ nhánh này khi repo không có cạnh OVERRIDES; chưa làm.
+cho các truy vấn này.
+
+Sau lần đo này, `walk` bỏ nhánh đi ngược khi `repos.stats` của lần quét gần nhất cho biết repo
+không có cạnh OVERRIDES (`_has_edges` trong `store/queries/_walk.py`). Repo không có cạnh này
+vì vậy chạy cùng câu SQL như khi tắt `follow_overrides`. Chưa đo lại sau thay đổi.
 
 **Chưa giải thích được:** lần quét Django vào DB để đo mất 597 s, so với 28 s trong
 `core-public-repos.md`. Phần phân tích (không ghi DB) vẫn mất khoảng 14 s, và đồ thị Django

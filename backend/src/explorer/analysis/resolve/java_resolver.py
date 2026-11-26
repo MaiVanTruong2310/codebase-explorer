@@ -667,6 +667,10 @@ class JavaResolver:
         info = self.index.types.get(rtype.fqn)
         if info is None:
             return None
+        if name == "<init>":
+            # `Foo::new`: constructor duy nhất; không khai báo constructor thì không có node.
+            ctors = info.methods.get(name, [])
+            return ctors[0].node_id if len(ctors) == 1 else None
         methods = self.index.methods_named(info, name)
         return methods[0].node_id if len(methods) == 1 else None
 

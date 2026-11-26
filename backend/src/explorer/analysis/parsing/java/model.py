@@ -99,7 +99,8 @@ class JavaCall:
 
 @dataclass(frozen=True, slots=True)
 class JavaRef:
-    """Tham chiếu method `X::m` (truyền method như giá trị)."""
+    """Tham chiếu method `X::m` (truyền method như giá trị). `Foo::new` có `name` là
+    CONSTRUCTOR_NAME và receiver là kiểu Foo."""
 
     scope: str
     line: int

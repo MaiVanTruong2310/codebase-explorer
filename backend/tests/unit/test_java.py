@@ -324,6 +324,19 @@ class A {
     assert res[0].candidates == ["p/A.java::A.f(Integer)", "p/A.java::A.f(String)"]
 
 
+def test_constructor_reference() -> None:
+    src = """
+package p;
+class Item { Item(String s) {} }
+class A { void f(java.util.List<String> xs) { xs.stream().map(Item::new); } }
+"""
+    jf = extract_source(src, "p/A.java")
+    resolver = JavaResolver(JavaIndex([jf]))
+    (ref,) = jf.refs
+    assert resolver.resolve_reference(ref.receiver, ref.name, jf, ref.scope) == (
+        "p/A.java::Item.<init>(String)")
+
+
 def test_resolved_calls_never_cross_languages(tmp_path: Path) -> None:
     root = _write(tmp_path, {
         "py/store.py": "def save():\n    pass\n\ndef run():\n    save()\n",

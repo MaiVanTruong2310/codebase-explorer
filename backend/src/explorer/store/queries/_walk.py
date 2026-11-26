@@ -67,6 +67,18 @@ SELECT id FROM sub
 """)
 
 
+def _has_edges(scope: RepoScope, kinds: list[str]) -> bool:
+    """Repo có cạnh thuộc `kinds` không, theo thống kê của lần quét gần nhất (`repos.stats`).
+    Không có thống kê thì coi là có, để kết quả không bị thiếu. Dùng để bỏ nhánh đi ngược
+    OVERRIDES ở repo không có cạnh này (repo Python): nhánh đó làm truy vấn chậm khoảng gấp
+    đôi trên django dù không tìm thấy gì (docs/benchmarks/java-phase1.md)."""
+    stats = scope.repo.stats or {}
+    edges = stats.get("edges")
+    if not isinstance(edges, dict):
+        return True
+    return any(edges.get(k, 0) for k in kinds)
+
+
 def walk(scope: RepoScope, start: list[str], direction: str, kinds: list[str],
          confidence: list[str], max_depth: int,
          reverse_kinds: list[str] | None = None) -> dict[str, int]:
@@ -76,7 +88,7 @@ def walk(scope: RepoScope, start: list[str], direction: str, kinds: list[str],
     `direction`; mỗi bước như vậy cũng tính là một bước khoảng cách."""
     params = {"start": start, "tenant_id": scope.tenant_id, "repo_id": scope.repo_id,
               "kinds": kinds, "confidence": confidence, "max_depth": max_depth}
-    if reverse_kinds:
+    if reverse_kinds and _has_edges(scope, reverse_kinds):
         sql = _SQL_WITH_REVERSE[direction]
         params["reverse_kinds"] = reverse_kinds
     else:
