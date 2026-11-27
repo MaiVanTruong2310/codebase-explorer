@@ -10,11 +10,8 @@ gói có tính năng tương ứng. Kiểm tra gói chạy trước truy vấn �
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ...analysis.discover.code_reader import read_lines
 from ...analysis.graph import CALL_KINDS, DIRECTORY, IMPORTS, INHERITS, MCP
 from ...core.plans import check_depth, require_feature
 from ...store.queries import (
@@ -34,6 +31,7 @@ from ...store.queries import (
     tests_for,
     trace,
 )
+from ..code_source import read_code
 from ..deps import PlanDep, ScopeDep
 from ..schemas import (
     ArchitectureOut,
@@ -196,7 +194,7 @@ def changes_of(scope: ScopeDep, plan: PlanDep, body: ChangesIn) -> ChangesOut:
     require_feature(plan, "impact")
     check_depth(plan, body.depth)
     result = changes(scope, [FileChange(f.path, tuple(f.lines)) for f in body.files],
-                     body.depth, body.min_confidence)
+                     body.depth, body.min_confidence, body.follow_overrides)
     affected = result.affected[:body.limit]
     tests = result.affected_tests[:body.limit]
 
@@ -218,7 +216,7 @@ def changes_of(scope: ScopeDep, plan: PlanDep, body: ChangesIn) -> ChangesOut:
 
 @router.get("/code")
 def code(scope: ScopeDep, node: str = NodeParam) -> CodeOut:
-    """Code của node, đọc từ thư mục nguồn (không lưu trong DB). File: cả file."""
+    """Code của node, đọc từ nguồn của repo (không lưu trong DB). File: cả file."""
     info = get_node(scope, node)
     if info.kind == DIRECTORY:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "thư mục không có code")
@@ -226,4 +224,4 @@ def code(scope: ScopeDep, node: str = NodeParam) -> CodeOut:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "node MCP là node ảo, không có code")
     start = info.line or 1
     end = None if info.qualname is None else info.end_line
-    return CodeOut.model_validate(read_lines(Path(scope.repo.source_path), info.path, start, end))
+    return CodeOut.model_validate(read_code(scope.repo, info.path, start, end))

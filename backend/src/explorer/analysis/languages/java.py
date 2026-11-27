@@ -32,7 +32,7 @@ from ..parsing.java import JavaFile, extract, new_parser
 from ..parsing.java.model import CONSTRUCTOR_NAME
 from ..resolve import RESOLVED, confidence
 from ..resolve.java_resolver import JavaIndex, JavaResolver, TypeInfo, type_fqn
-from ..test_detection import is_java_test
+from ..test_detection import is_java_test, java_test_annotations
 from .base import SourceText
 
 
@@ -51,8 +51,10 @@ class JavaLanguage:
 def add_java_graph(b: GraphBuilder, files: list[JavaFile]) -> None:
     index = JavaIndex(files)
     resolver = JavaResolver(index)
+    tests = java_test_annotations({jt.name: jt.annotations for jf in files for jt in jf.types
+                                   if jt.kind == "annotation"})
     for jf in files:
-        _add_nodes(b, jf, index)
+        _add_nodes(b, jf, tests)
     for jf in files:
         for call in jf.calls:
             res = resolver.resolve(call, jf)
@@ -86,7 +88,7 @@ def _scope_node(jf: JavaFile, scope: str) -> str:
     return f"{jf.rel_path}::{scope}"
 
 
-def _add_nodes(b: GraphBuilder, jf: JavaFile, index: JavaIndex) -> None:
+def _add_nodes(b: GraphBuilder, jf: JavaFile, test_annotations: frozenset[str]) -> None:
     b.add_file(jf.rel_path, jf.lines, jf.has_error, JAVA)
     seen: set[str] = set()
     for jt in jf.types:
@@ -105,7 +107,8 @@ def _add_nodes(b: GraphBuilder, jf: JavaFile, index: JavaIndex) -> None:
         b.add_node(Node(node_id, METHOD, m.name, jf.rel_path, _scope_node(jf, m.owner),
                         qualname=m.qualname, line=m.line, end_line=m.end_line,
                         decorators=list(m.annotations),
-                        is_test=not m.is_constructor and is_java_test(m.annotations)))
+                        is_test=not m.is_constructor
+                        and is_java_test(m.annotations, test_annotations)))
 
 
 def _add_imports(b: GraphBuilder, jf: JavaFile, index: JavaIndex) -> None:

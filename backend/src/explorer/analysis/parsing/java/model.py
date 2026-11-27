@@ -48,6 +48,9 @@ class Local:
 
     type: str | None
     via: str  # "annotation" (kiểu viết ra) hoặc "assigned" (`var x = new Foo()`)
+    # Tham số generic cấp đầu đã bỏ generic lồng: `Map<String, List<Pet>>` -> ("String",
+    # "List"). Chuỗi rỗng nếu là `?` không có cận trên.
+    args: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -62,6 +65,10 @@ class JavaType:
     superclass: str | None = None  # kiểu đã bỏ generic, ví dụ "BaseService"
     interfaces: list[str] = field(default_factory=list)
     fields: dict[str, str | None] = field(default_factory=dict)  # tên -> kiểu
+    field_args: dict[str, tuple[str, ...]] = field(default_factory=dict)  # tham số generic
+    # Tham số generic của lớp cha/interface, theo tên đã bỏ generic:
+    # `implements JpaRepository<Owner, Integer>` -> {"JpaRepository": ("Owner", "Integer")}.
+    super_args: dict[str, tuple[str, ...]] = field(default_factory=dict)
     type_params: frozenset[str] = frozenset()
     record_components: list[str] = field(default_factory=list)
 
@@ -76,6 +83,7 @@ class JavaMethod:
     params: list[str] = field(default_factory=list)  # kiểu rút gọn, varargs có "..."
     varargs: bool = False
     return_type: str | None = None
+    return_args: tuple[str, ...] = ()  # tham số generic của kiểu trả về
     is_constructor: bool = False
     is_static: bool = False
     annotations: list[str] = field(default_factory=list)

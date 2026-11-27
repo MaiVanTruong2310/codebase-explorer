@@ -24,7 +24,7 @@ from .worker.scan_orchestrator import scan_repo
 def cmd_seed(session: Session, _args: argparse.Namespace) -> int:
     user = ensure_dev_account(session)
     session.commit()
-    print(f"tài khoản test: {user.email} (vai trò {user.role}, chưa có mật khẩu)")
+    print(f"tài khoản test: {user.email} (owner của workspace test, chưa có mật khẩu)")
     return 0
 
 

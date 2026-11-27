@@ -33,7 +33,12 @@ export default function App() {
   useEffect(
     () =>
       useAuthStore.subscribe((state, prev) => {
-        if (prev.session && state.session?.userId !== prev.session.userId) {
+        // Chuyển workspace cũng xoá: dữ liệu (repo, đồ thị) thuộc về workspace cũ.
+        if (
+          prev.session &&
+          (state.session?.userId !== prev.session.userId ||
+            state.session?.tenantId !== prev.session.tenantId)
+        ) {
           queryClient.clear();
         }
       }),

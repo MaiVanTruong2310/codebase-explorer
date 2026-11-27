@@ -39,6 +39,68 @@ Cần biết:
   cả 15 trỏ đúng method. **Đây là tự chấm trên tập tinh chỉnh**, cỡ mẫu nhỏ, không phải chuẩn
   độc lập. Chưa đo recall.
 
+## Sau khi giữ tham số generic (sau `f7e39b6`)
+
+Vẫn trên spring-petclinic (tập tinh chỉnh). Lỗi tìm ra: 13 lời gọi bị tính external dù đích ở
+trong repo, vì receiver là kết quả của lời gọi trên kiểu generic (`pets.get(0).getType()`,
+`verify(owners).findByLastNameStartingWith(...)`). Sau khi giữ tham số generic và thêm bảng
+kiểu trả về (`resolve/java_library.py`):
+
+| | Trước | Sau |
+|---|---|---|
+| resolved | 358 | 365 |
+| external | 1.324 | 1.317 |
+| trong đó `via=external_chain` (không chắc) | (chưa tách) | 523 |
+| CALLS high / medium | 85 / 207 | 85 / 210 |
+
+6 lời gọi còn lại trùng tên method trong repo đều là `toString()` trên kiểu JDK (`LocalDate`,
+`Path`), tức external thật. 523 lời gọi `external_chain` là ước lượng: phần lớn là chuỗi builder
+(`mockMvc.perform(...).andExpect(...)`), nhưng không chứng minh được hết là external.
+
+`external_root` giờ là kiểu của receiver (ví dụ `java.util.Optional`), không còn là gốc của cả
+chuỗi gọi.
+
+## Kiểm đầu cuối qua API (2026-11-27)
+
+Quét vào Postgres qua `POST /api/repos`, rồi gọi mọi endpoint (`tree`, `node`, `graph`,
+`impact` bật/tắt `follow_overrides`, `tests-for`, `trace`, `file-neighbors`, `code`, `changes`,
+`search`, `architecture`, `dead-code`) trên node có nhiều cạnh CALLS tới nhất của mỗi ngôn ngữ.
+Script nằm ngoài repo. Tất cả trả 200; không có cạnh nào nối file Python với file Java.
+
+| Repo | Commit | File | Node | CALLS | OVERRIDES | Bài test | Quét + ghi DB |
+|---|---|---|---|---|---|---|---|
+| jsoup (Java) | `d90d575` | 216 java | 5.433 | 16.029 | 406 | 2.083 | 5,1 s |
+| py4j (Python + Java) | `da6bbb5` | 149 java, 58 py | 2.788 | 3.517 | 129 | 507 | 2,4 s |
+| spring-petclinic (Java) | `500158f` | 50 java | 318 | 295 | 0 | 81 | 1,3 s |
+| backend của dự án (Python) | `ca8a812` | 127 py | 723 | 918 | 0 | 161 | — |
+
+Mỗi endpoint mất dưới 0,4 s trên các repo này.
+
+Tìm ra và đã sửa trong lần kiểm này:
+
+- `POST /changes` chưa đi qua cạnh OVERRIDES, nên cho ít node bị ảnh hưởng hơn `impact` của
+  cùng node (py4j `Gateway.getObject`: 115 so với 146). Đã thêm `follow_overrides` (mặc định
+  bật) vào `changes`; giờ hai truy vấn cho cùng kết quả.
+- Annotation test tự định nghĩa (composed annotation của JUnit 5, ví dụ `@MultiLocaleTest` của
+  jsoup được gắn `@ParameterizedTest`) không được nhận là test. Đã nhận ra cả khi lồng nhiều
+  lớp; jsoup tăng từ 2.071 lên 2.083 bài test.
+
+Repo trộn Python và Java (py4j) — hai ngôn ngữ tương tác thế nào trong đồ thị:
+
+- Mỗi ngôn ngữ có đồ thị riêng trong cùng repo: cây thư mục, architecture, dead_code tính
+  chung; lời gọi, kế thừa, import chỉ nối trong cùng ngôn ngữ.
+- Python gọi Java qua gateway của py4j (đối tượng proxy, tên method dựng lúc chạy), nên **không
+  có cạnh nào từ Python sang Java**. `impact` của một method Java không thấy nơi gọi phía
+  Python.
+- Hệ quả rõ nhất ở `dead_code`: 198 method Java bị liệt kê, trong đó 92 có tên xuất hiện trong
+  file `.py` (dấu hiệu được gọi từ Python, không phải bằng chứng; tên như `run`, `shutdown` rất
+  phổ biến). Giới hạn này đã ghi vào `DEAD_CODE_LIMITATIONS`.
+
+Chưa sửa:
+
+- Annotation trên bài test (`@MultiLocaleTest`, `@Execution`) vẫn được đếm là điểm vào trong
+  `architecture.entries` và `impact.affected_entries`.
+
 ## Truy vấn với `follow_overrides` (Django)
 
 Đo xem nhánh SQL đi ngược cạnh OVERRIDES tốn thêm bao nhiêu trên một repo lớn, dù repo đó

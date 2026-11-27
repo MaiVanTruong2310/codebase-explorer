@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from explorer.api.main import create_app
 from explorer.store.db import make_session_factory
-from explorer.store.queries import dead_code, impact, trace
+from explorer.store.queries import FileChange, changes, dead_code, impact, trace
 from explorer.store.queries import tests_for as linked_tests
 from explorer.store.seed import ensure_dev_account
 from explorer.tenancy import RepoScope, create_repo, dev_context, open_repo
@@ -124,6 +124,15 @@ def test_trace_from_caller_to_implementation(scope: RepoScope) -> None:
     # Bước interface -> implementation trả về cạnh OVERRIDES gốc.
     assert (SAVE_IMPL, SAVE_IFACE, "OVERRIDES") in kinds
     assert trace(scope, HANDLE, WRITE, follow_overrides=False).distance is None
+
+
+def test_changes_follow_overrides_like_impact(scope: RepoScope) -> None:
+    # Dòng 8 của JdbcRepo.java là `save` (chuỗi trong FILES bắt đầu bằng một dòng trống).
+    changed = [FileChange(f"{JAVA}/JdbcRepo.java", ((8, 8),))]
+    with_overrides = changes(scope, changed)
+    assert [n.id for n in with_overrides.changed] == [SAVE_IMPL]
+    assert {i.node.id for i in with_overrides.affected} == {SAVE_IFACE, HANDLE, TEST}
+    assert changes(scope, changed, follow_overrides=False).affected == []
 
 
 def test_dead_code_skips_constructors_and_overrides(scope: RepoScope) -> None:

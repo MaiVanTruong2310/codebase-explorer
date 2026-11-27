@@ -4,13 +4,32 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Literal, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Role = Literal["admin", "developer"]
+# Vai trò trong workspace (store.models.ROLES); lời mời không trao được owner.
+WorkspaceRole = Literal["owner", "admin", "developer", "read_only"]
+Role = WorkspaceRole
+InviteRole = Literal["admin", "developer", "read_only"]
+
+
+def workspace_role(value: str) -> WorkspaceRole:
+    """Vai trò đọc từ DB (memberships.role). DB đã chặn giá trị lạ bằng CHECK; gặp giá trị
+    lạ thì báo lỗi thay vì lặng lẽ đổi sang vai trò khác."""
+    if value not in get_args(WorkspaceRole):
+        raise ValueError(f"vai trò không hợp lệ: {value!r}")
+    return cast(WorkspaceRole, value)
+
+
+def invite_role(value: str) -> InviteRole:
+    """Vai trò của lời mời đọc từ DB (invites.role)."""
+    if value not in get_args(InviteRole):
+        raise ValueError(f"vai trò lời mời không hợp lệ: {value!r}")
+    return cast(InviteRole, value)
 RepoRole = Literal["viewer", "maintainer"]
 AccessMode = Literal["tenant", "manual"]  # "github" đặt được khi làm cách C
+OnboardingStep = Literal["workspace", "profile"]  # khớp store.models.ONBOARDING_STEPS
 
 
 class _Out(BaseModel):
@@ -18,20 +37,25 @@ class _Out(BaseModel):
 
 
 class MeOut(BaseModel):
+    """Tài khoản và workspace đang chọn. `role` và các trường tenant_* là None khi tài khoản
+    chưa thuộc workspace nào (khi đó `onboarding` là "workspace")."""
+
     id: uuid.UUID
     email: str
     name: str
     job_title: str | None
-    role: str
-    tenant_id: uuid.UUID
-    tenant_name: str
-    tenant_slug: str
-    plan: str  # gói của workspace, xem core.plans
+    role: WorkspaceRole | None  # vai trò trong workspace đang chọn
+    tenant_id: uuid.UUID | None
+    tenant_name: str | None
+    tenant_slug: str | None
+    plan: str | None  # gói của workspace, xem core.plans
     has_password: bool
     github_login: str | None
     google_email: str | None
     # session: đăng nhập thật; test-account: không có cookie, chạy dưới tài khoản test.
     auth: Literal["session", "test-account"]
+    # Bước hoàn tất hồ sơ còn thiếu (auth/onboarding.py); None khi không cần.
+    onboarding: OnboardingStep | None = None
 
 
 class RegisterIn(BaseModel):
@@ -39,6 +63,16 @@ class RegisterIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=1, max_length=256)
+    # true khi người dùng đã tick ô đồng ý điều khoản; khi đó lưu `terms_accepted_at`.
+    accept_terms: bool = False
+
+
+class OnboardingIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    job_title: str | None = Field(default=None, max_length=200)
+    # Bắt buộc ở bước `workspace`, bỏ qua ở bước `profile`.
+    company_name: str | None = Field(default=None, max_length=200)
+    accept_terms: bool
 
 
 class LoginIn(BaseModel):
@@ -66,9 +100,31 @@ class SessionOut(_Out):
     current: bool = False
 
 
+class WorkspaceOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    slug: str
+    plan: str
+    role: WorkspaceRole
+    current: bool  # workspace đang chọn trong phiên này
+
+
+class WorkspaceCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+
+
+class WorkspacePatch(BaseModel):
+    name: str = Field(min_length=2, max_length=200)
+
+
+class WorkspaceDelete(BaseModel):
+    # Gõ lại đúng tên workspace để xác nhận, như Supabase.
+    confirm_name: str = Field(min_length=1, max_length=200)
+
+
 class InviteCreate(BaseModel):
     email: str = Field(min_length=3, max_length=320)
-    role: Role = "developer"
+    role: InviteRole = "developer"
     name: str = Field(default="", max_length=200)
     job_title: str | None = Field(default=None, max_length=200)
 
@@ -77,7 +133,7 @@ class InviteOut(BaseModel):
     id: uuid.UUID
     email: str
     name: str
-    role: str
+    role: InviteRole
     status: Literal["pending", "accepted", "revoked", "expired"]
     created_at: datetime
     expires_at: datetime
@@ -92,27 +148,35 @@ class InviteCreated(InviteOut):
 class InvitePreview(BaseModel):
     email: str
     name: str
-    role: str
+    role: InviteRole
     tenant_name: str
     expires_at: datetime
+    # Email đã có tài khoản: giao diện mời đăng nhập rồi tham gia, thay vì tạo tài khoản.
+    has_account: bool = False
 
 
 class InviteAcceptIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=256)
+    # true khi người dùng đã tick ô đồng ý điều khoản; khi đó lưu `terms_accepted_at`.
+    accept_terms: bool = False
 
 
 class UserOut(BaseModel):
+    """Một thành viên của workspace: thông tin tài khoản cộng vai trò và trạng thái trong
+    workspace này (`role`, `is_active`, `joined_at` lấy từ membership)."""
+
     id: uuid.UUID
     email: str
     name: str
     job_title: str | None
-    role: str
+    role: WorkspaceRole
     is_active: bool
     has_password: bool
     github_login: str | None
     created_at: datetime
     last_login_at: datetime | None
+    joined_at: datetime | None = None
 
 
 class UserPatch(BaseModel):

@@ -55,8 +55,13 @@ def find_repo_by_name(session: Session, ctx: TenantContext, name: str) -> Repo |
                                              Repo.name == name))
 
 
-def create_repo(session: Session, ctx: TenantContext, name: str, source_path: str) -> Repo:
-    repo = Repo(tenant_id=ctx.tenant_id, name=name, source_path=source_path)
+def create_repo(session: Session, ctx: TenantContext, name: str, source_path: str | None, *,
+                source_url: str | None = None, source_ref: str | None = None) -> Repo:
+    """Nguồn là thư mục cục bộ (`source_path`) hoặc repo GitHub (`source_url`)."""
+    if (source_path is None) == (source_url is None):
+        raise ValueError("cần đúng một trong source_path và source_url")
+    repo = Repo(tenant_id=ctx.tenant_id, name=name, source_path=source_path,
+                source_url=source_url, source_ref=source_ref)
     session.add(repo)
     session.flush()
     return repo

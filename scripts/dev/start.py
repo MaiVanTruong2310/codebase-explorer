@@ -164,7 +164,7 @@ def wait_port(port: int, proc: subprocess.Popen[str]) -> bool:
 
 def spawn(name: str, cmd: list[str], cwd: Path) -> subprocess.Popen[str]:
     """Chạy một server nền, in từng dòng log với tiền tố `[name]`. Tách nhóm tiến trình để
-    tắt được cả cây (uvicorn --reload và npm đều sinh tiến trình con)."""
+    tắt được cả cây (npm sinh tiến trình con)."""
     # Windows: nhóm tiến trình mới (Ctrl+C của console không tới con, ta tự tắt cả cây).
     # Linux: session mới để killpg tắt cả nhóm. Mỗi hệ bỏ qua tham số của hệ kia.
     proc = subprocess.Popen(
@@ -196,6 +196,18 @@ def stop(proc: subprocess.Popen[str]) -> None:
         proc.kill()
 
 
+def source_stamp(root: Path) -> tuple[tuple[str, int], ...]:
+    """Dấu của mã backend: (đường dẫn, mtime) mọi file .py. Đổi khi thêm, xoá hoặc sửa file."""
+    return tuple(sorted((str(p), p.stat().st_mtime_ns) for p in root.rglob("*.py")))
+
+
+# Không dùng `uvicorn --reload`: trên Windows nó dừng worker bằng CTRL_C_EVENT, tín hiệu này
+# tới mọi tiến trình chung console nên script này cũng bị Ctrl+C và tắt cả hệ thống; còn khi
+# API ở nhóm tiến trình riêng thì Windows chặn Ctrl+C và worker cứ chạy code cũ. Script tự
+# theo dõi file và khởi động lại API, chạy giống nhau trên Windows và Linux.
+WATCH_EVERY_S = 1.0
+
+
 # ----- Chạy -----
 
 def main() -> int:
@@ -218,7 +230,7 @@ def main() -> int:
 
     procs: list[tuple[str, subprocess.Popen[str], int]] = []
     servers = [
-        ("api", [str(python), "-m", "uvicorn", "explorer.api.main:app", "--reload",
+        ("api", [str(python), "-m", "uvicorn", "explorer.api.main:app",
                  "--port", str(API_PORT)], BACKEND, API_PORT),
         ("web", [npm, "run", "dev"], FRONTEND, WEB_PORT),
     ]
@@ -243,11 +255,31 @@ def main() -> int:
         log("Nhấn Ctrl+C để tắt backend và frontend.")
         if not args.no_browser:
             webbrowser.open(WEB_URL)
+        commands = {name: (cmd, cwd) for name, cmd, cwd, _ in servers}
+        stamp = source_stamp(BACKEND / "src")
+        crashed: set[str] = set()
         while procs:
+            time.sleep(WATCH_EVERY_S)
+            current = source_stamp(BACKEND / "src")
+            if current != stamp:
+                stamp = current
+                crashed.clear()
+                for i, (name, proc, port) in enumerate(procs):
+                    if name == "api":
+                        log("Mã backend thay đổi, khởi động lại API...")
+                        stop(proc)
+                        cmd, cwd = commands[name]
+                        procs[i] = (name, spawn(name, cmd, cwd), port)
+                continue
             for name, proc, _ in procs:
-                if proc.poll() is not None:
+                if proc.poll() is None:
+                    continue
+                if name != "api":
                     raise StartError(f"[{name}] đã dừng (mã {proc.returncode}). Xem log phía trên.")
-            time.sleep(1)
+                # API lỗi (thường do đang sửa dở): chờ lần sửa sau rồi chạy lại, không tắt cả hệ.
+                if name not in crashed:
+                    crashed.add(name)
+                    log("API đã dừng. Sửa lỗi trong log phía trên; lưu file để chạy lại.")
     except KeyboardInterrupt:
         log("Đang tắt...")
     finally:

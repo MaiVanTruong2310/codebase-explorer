@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from explorer.api.main import create_app
 from explorer.core.errors import NotFoundError
 from explorer.store.db import make_session_factory
-from explorer.store.models import Repo, Tenant, User
+from explorer.store.models import Membership, Repo, Tenant, User
 from explorer.store.queries import (
     FileChange,
     architecture,
@@ -40,10 +40,12 @@ def _other_tenant(session: Session) -> TenantContext:
     tenant = Tenant(slug="other", name="Công ty khác")
     session.add(tenant)
     session.flush()
-    user = User(tenant_id=tenant.id, email="other@example.invalid", role="developer")
+    user = User(email="other@example.invalid")
     session.add(user)
     session.flush()
-    return TenantContext(tenant.id, user.id)
+    session.add(Membership(tenant_id=tenant.id, user_id=user.id, role="developer"))
+    session.flush()
+    return TenantContext(tenant.id, user.id, "developer")
 
 
 @pytest.fixture()
@@ -86,8 +88,9 @@ def test_queries_filter_by_tenant_even_with_forged_scope(session: Session,
 def test_owner_sees_results(session: Session, other_repo: Repo) -> None:
     """Đối chứng: chủ repo thấy kết quả, nên 404 ở các test khác là do tenant, không phải
     do repo rỗng."""
-    owner = session.scalars(select(User).where(User.email == "other@example.invalid")).one()
-    scope = open_repo(session, TenantContext(owner.tenant_id, owner.id), other_repo.id)
+    owner = session.scalars(select(Membership).join(User, User.id == Membership.user_id)
+                            .where(User.email == "other@example.invalid")).one()
+    scope = open_repo(session, TenantContext.of(owner), other_repo.id)
     assert [t.node.id for t in linked_tests(scope, "a.py::g").tests] == ["test_a.py::test_f"]
     assert trace(scope, "test_a.py::test_f", "a.py::g").distance == 2
     assert [n.file.id for n in file_neighbors(scope, "a.py").incoming] == ["test_a.py"]

@@ -4,6 +4,7 @@ cần đăng nhập). Thiết kế: docs/design/auth-and-access.md mục 2."""
 from __future__ import annotations
 
 import secrets
+import uuid
 from typing import Annotated, Literal, Protocol
 from urllib.parse import urlencode
 
@@ -27,14 +28,23 @@ from ...auth.identity_login import (
     link_identity,
     login_with_identity,
 )
-from ...auth.invites import accept_invite, find_pending
+from ...auth.invites import accept_invite, find_pending, has_account, join_invite
+from ...auth.onboarding import accept_terms
 from ...auth.passwords import WeakPasswordError
 from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
+from ...auth.workspaces import active_membership
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
-from ...store.models import Tenant, User
-from ..auth_schemas import InviteAcceptIn, InvitePreview, LoginIn, MeOut, RegisterIn
-from ..deps import LimiterDep, Principal, SessionDep
+from ...store.models import User
+from ..auth_schemas import (
+    InviteAcceptIn,
+    InvitePreview,
+    LoginIn,
+    MeOut,
+    RegisterIn,
+    invite_role,
+)
+from ..deps import Account, AccountDep, LimiterDep, SessionDep
 from .me import me_out
 
 router = APIRouter(tags=["auth"])
@@ -48,14 +58,15 @@ def _set_session_cookie(response: Response, raw: str, remember: bool) -> None:
 
 
 def _start_session(db: Session, request: Request, response: Response, user: User,
-                   remember: bool = True) -> MeOut:
+                   remember: bool = True, tenant_id: uuid.UUID | None = None) -> MeOut:
+    """Tạo phiên mới, mở sẵn `tenant_id` (hoặc workspace tham gia gần nhất)."""
     raw, row = create_session(db, user, remember=remember,
-                              user_agent=request.headers.get("user-agent"))
+                              user_agent=request.headers.get("user-agent"), tenant_id=tenant_id)
     db.commit()
     _set_session_cookie(response, raw, remember)
-    tenant = db.get(Tenant, user.tenant_id)
-    assert tenant is not None
-    return me_out(db, Principal(user, tenant, row))
+    current = active_membership(db, row.tenant_id, user.id)
+    return me_out(db, Account(user, row, current.tenant if current else None,
+                              current.membership if current else None))
 
 
 def _account_error(exc: AccountError | WeakPasswordError) -> HTTPException:
@@ -67,15 +78,17 @@ def _account_error(exc: AccountError | WeakPasswordError) -> HTTPException:
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
 def register(body: RegisterIn, request: Request, response: Response,
              session: SessionDep) -> MeOut:
-    """Tạo công ty mới; người đăng ký là admin đầu tiên."""
+    """Tạo tài khoản và workspace đầu tiên; người đăng ký là owner."""
     try:
-        user = create_tenant_with_admin(session, company_name=body.company_name,
-                                        email=body.email, name=body.name,
-                                        password=body.password)
+        user, tenant = create_tenant_with_admin(session, company_name=body.company_name,
+                                                email=body.email, name=body.name,
+                                                password=body.password)
     except (AccountError, WeakPasswordError) as exc:
         session.rollback()
         raise _account_error(exc) from exc
-    return _start_session(session, request, response, user)
+    if body.accept_terms:
+        accept_terms(user)
+    return _start_session(session, request, response, user, tenant_id=tenant.id)
 
 
 @router.post("/auth/login")
@@ -114,22 +127,53 @@ def preview_invite(token: str, session: SessionDep) -> InvitePreview:
     if found is None:
         raise NotFoundError("invite")
     inv, tenant = found
-    return InvitePreview(email=inv.email, name=inv.name, role=inv.role,
-                         tenant_name=tenant.name, expires_at=inv.expires_at)
+    return InvitePreview(email=inv.email, name=inv.name, role=invite_role(inv.role),
+                         tenant_name=tenant.name, expires_at=inv.expires_at,
+                         has_account=has_account(session, inv))
 
 
 @router.post("/invites/{token}/accept", status_code=status.HTTP_201_CREATED)
 def accept(token: str, body: InviteAcceptIn, request: Request, response: Response,
            session: SessionDep) -> MeOut:
+    """Tạo tài khoản mới bằng mật khẩu và vào workspace. Email đã có tài khoản trả 409:
+    đăng nhập tài khoản đó rồi gọi `/join`."""
     found = find_pending(session, token)
     if found is None:
         raise NotFoundError("invite")
+    inv = found[0]
     try:
-        user = accept_invite(session, found[0], name=body.name, password=body.password)
+        user = accept_invite(session, inv, name=body.name, password=body.password)
     except (AccountError, WeakPasswordError) as exc:
         session.rollback()
         raise _account_error(exc) from exc
-    return _start_session(session, request, response, user)
+    if body.accept_terms:
+        accept_terms(user)
+    return _start_session(session, request, response, user, tenant_id=inv.tenant_id)
+
+
+@router.post("/invites/{token}/join")
+def join(token: str, session: SessionDep, account: AccountDep) -> MeOut:
+    """Tài khoản đang đăng nhập nhận lời mời và chuyển phiên sang workspace đó. Email tài
+    khoản phải trùng email lời mời (403 nếu không)."""
+    if account.session is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chưa đăng nhập")
+    found = find_pending(session, token)
+    if found is None:
+        raise NotFoundError("invite")
+    inv = found[0]
+    try:
+        join_invite(session, inv, account.user)
+    except AccountError as exc:
+        session.rollback()
+        code = (status.HTTP_403_FORBIDDEN if str(exc) == "lời mời gửi tới email khác"
+                else status.HTTP_409_CONFLICT)
+        raise HTTPException(code, str(exc)) from exc
+    account.session.tenant_id = inv.tenant_id
+    session.commit()
+    current = active_membership(session, inv.tenant_id, account.user.id)
+    assert current is not None
+    return me_out(session, Account(account.user, account.session, current.tenant,
+                                   current.membership))
 
 
 # --- Đăng nhập GitHub / Google (OAuth, dùng chung một luồng) ---
@@ -240,17 +284,21 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
         return _redirect("/profile", **{provider: "linked"})
 
     try:
-        user = login_with_identity(db, provider, identity, invite_token=saved.invite)
+        result = login_with_identity(db, provider, identity, invite_token=saved.invite)
     except IdentityLoginError as exc:
         db.rollback()
         return _redirect(fail_path, error=exc.code)
     except AccountError:
         db.rollback()
         return _redirect(fail_path, error="email_exists")
-    # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me.
-    response = _redirect("/app", login=provider)
-    raw_token, _row = create_session(db, user, remember=True,
-                                     user_agent=request.headers.get("user-agent"))
+    # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me. Luôn về
+    # /welcome: trang này nạp hồ sơ, hỏi thêm thông tin nếu tài khoản còn thiếu, rồi chuyển
+    # vào console. Không về /app (Demo Sandbox, dữ liệu mẫu) và không về thẳng /console vì
+    # lúc đó trình duyệt chưa có phiên nên trang được bảo vệ sẽ chuyển sang /login.
+    response = _redirect("/welcome", login=provider)
+    raw_token, _row = create_session(db, result.user, remember=True,
+                                     user_agent=request.headers.get("user-agent"),
+                                     tenant_id=result.tenant_id)
     db.commit()
     _set_session_cookie(response, raw_token, remember=True)
     return response

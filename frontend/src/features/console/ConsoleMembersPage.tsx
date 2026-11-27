@@ -16,6 +16,7 @@ import { InputField, SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
 import { type MockUser, type UserRole, currentUserOf, useAuthStore } from "../auth/authStore";
 import { validateEmail, validateRequiredText } from "../auth/validation";
+import { RemoteMembersPage } from "./RemoteMembersPage";
 
 /**
  * Quản trị thành viên (/console/members, chỉ admin; route bọc RequireAdmin).
@@ -42,7 +43,13 @@ async function copyText(text: string) {
   }
 }
 
+/** Phiên thật (backend) dùng RemoteMembersPage; phiên demo dùng bản lưu trên trình duyệt. */
 export function ConsoleMembersPage() {
+  const isRemote = useAuthStore((s) => s.session?.source === "api");
+  return isRemote ? <RemoteMembersPage /> : <DemoMembersPage />;
+}
+
+function DemoMembersPage() {
   const session = useAuthStore((s) => s.session);
   const users = useAuthStore((s) => s.users);
   const repoAccess = useAuthStore((s) => s.repoAccess);

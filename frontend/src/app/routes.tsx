@@ -6,6 +6,8 @@ import { ConsoleMembersPage } from "../features/console/ConsoleMembersPage";
 import { RequireAdmin } from "../features/console/RequireAdmin";
 import { ConsoleNotFound } from "../features/console/ConsoleNotFound";
 import { ConsoleReposPage } from "../features/console/ConsoleReposPage";
+import { NewWorkspacePage, WorkspaceSettingsPage } from "../features/console/WorkspacePages";
+import { InvitePage } from "../pages/invite/InvitePage";
 import { CONSOLE_PATHS } from "../features/console/consolePaths";
 import { OpsAuditPage } from "../features/ops/OpsAuditPage";
 import { OpsDashboardPage } from "../features/ops/OpsDashboardPage";
@@ -26,6 +28,7 @@ import { PricingPage } from "../pages/pricing/PricingPage";
 import { ProfilePage } from "../pages/profile/ProfilePage";
 import { RegisterPage } from "../pages/register/RegisterPage";
 import { SecurityPage } from "../pages/security/SecurityPage";
+import { WelcomePage } from "../pages/welcome/WelcomePage";
 
 /** Bảng ánh xạ 1:1 toàn bộ 14 nhóm / 15+ URL patterns khớp tài liệu R1. */
 export const APP_ROUTES: AppRoute[] = [
@@ -43,6 +46,18 @@ export const APP_ROUTES: AppRoute[] = [
     path: "/register",
     title: "Đăng ký Workspace — Codebase Explorer",
     element: <RegisterPage />,
+  },
+  {
+    // Nhận lời mời vào workspace; trang tự kiểm tra phiên (đã đăng nhập hay chưa).
+    path: "/invite/:token",
+    title: "Lời mời vào workspace — Codebase Explorer",
+    element: <InvitePage />,
+  },
+  {
+    // Hoàn tất hồ sơ sau lần đầu đăng nhập bằng GitHub/Google; trang tự kiểm tra phiên.
+    path: "/welcome",
+    title: "Hoàn tất hồ sơ — Codebase Explorer",
+    element: <WelcomePage />,
   },
   {
     path: "/forgot-password",
@@ -146,6 +161,28 @@ export const APP_ROUTES: AppRoute[] = [
           <RequireAdmin>
             <ConsoleMembersPage />
           </RequireAdmin>
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: CONSOLE_PATHS.workspace,
+    title: "Cài đặt workspace — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <WorkspaceSettingsPage />
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: CONSOLE_PATHS.newWorkspace,
+    title: "Tạo workspace — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <NewWorkspacePage />
         </ConsoleLayout>
       </ProtectedRoute>
     ),

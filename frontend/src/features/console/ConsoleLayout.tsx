@@ -16,11 +16,12 @@ import {
   UsersIcon,
 } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
-import { currentUserOf, useAuthStore } from "../auth/authStore";
+import { WORKSPACE_ROLE_LABEL, currentUserOf, useAuthStore } from "../auth/authStore";
 import { useThemeStore } from "../auth/themeStore";
 import "../../styles/console.css";
 import { InConsoleContext } from "./ConsoleContext";
 import { CONSOLE_PATHS } from "./consolePaths";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 /**
  * Khung console: khu vực sau đăng nhập, tách khỏi trang giới thiệu (không header/footer
@@ -76,6 +77,11 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: "Workspace",
     items: [
+      {
+        to: CONSOLE_PATHS.workspace,
+        label: "Cài đặt workspace",
+        icon: <LayersIcon size={16} />,
+      },
       {
         to: CONSOLE_PATHS.members,
         label: "Thành viên & quyền repo",
@@ -203,11 +209,7 @@ export function ConsoleLayout({
             <span>Console</span>
           </Link>
 
-          <span className="ce-console-workspace" title={`Workspace @${session.tenantSlug}`}>
-            <BuildingIcon size={14} />
-            <span className="ce-console-workspace-name">{session.tenantName}</span>
-            <span className="ce-console-workspace-slug site-mono">@{session.tenantSlug}</span>
-          </span>
+          <WorkspaceSwitcher />
 
           <span className="ce-console-spacer" />
 
@@ -227,7 +229,13 @@ export function ConsoleLayout({
           <div className="ce-console-user">
             <span className="ce-console-user-text">
               <strong>{session.name}</strong>
-              <span>{(me?.role ?? session.role) === "admin" ? "Admin" : "Developer"}</span>
+              <span>
+                {session.workspaceRole
+                  ? WORKSPACE_ROLE_LABEL[session.workspaceRole]
+                  : (me?.role ?? session.role) === "admin"
+                    ? "Admin"
+                    : "Developer"}
+              </span>
             </span>
             <button
               type="button"

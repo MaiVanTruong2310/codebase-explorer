@@ -17,8 +17,11 @@ from ..analysis.discover import RepoTooLargeError
 from ..auth.rate_limit import LoginLimiter
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
+from ..github.tarball import GitHubSourceError
 from ..store.db import make_engine, make_session_factory
-from .routers import admin_users, auth, me, nodes, repos, tenant
+from .access_gate import BasicAuthGate
+from .hardening import install_log_redaction, no_store_headers
+from .routers import admin_users, auth, me, nodes, repos, tenant, workspaces
 
 log = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -50,8 +53,13 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         yield
         engine.dispose()
 
-    app = FastAPI(title="Codebase Explorer", lifespan=lifespan)
     settings = get_settings()
+    # Bản triển khai không mở trang tài liệu API (xem Settings.docs_enabled).
+    docs = settings.docs_enabled
+    app = FastAPI(title="Codebase Explorer", lifespan=lifespan,
+                  docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
+                  openapi_url="/openapi.json" if docs else None)
+    install_log_redaction()
     app.state.login_limiter = LoginLimiter(settings.login_max_failures,
                                            settings.login_window_minutes * 60)
     if settings.dev_auth_fallback:
@@ -83,13 +91,26 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
+    @app.exception_handler(GitHubSourceError)
+    async def github_source(_request: Request, exc: GitHubSourceError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_400_BAD_REQUEST)
+
+    # Lớp chặn tạm bằng HTTP Basic cho bản demo công khai; chỉ bật khi đặt BASIC_AUTH_PASSWORD.
+    if settings.basic_auth_password:
+        app.add_middleware(BasicAuthGate, user=settings.basic_auth_user,
+                           password=settings.basic_auth_password)
+
+    # Đăng ký sau cùng để nằm ngoài cùng: cả phản hồi 403 (Origin) và 401 (Basic) cũng có
+    # Cache-Control: no-store.
+    app.middleware("http")(no_store_headers)
+
     api = APIRouter(prefix="/api")
 
     @api.get("/health", tags=["health"])
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, me, tenant, admin_users, repos, nodes):
+    for module in (auth, me, workspaces, tenant, admin_users, repos, nodes):
         api.include_router(module.router)
     app.include_router(api)
 

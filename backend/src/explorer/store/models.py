@@ -49,12 +49,19 @@ class Tenant(Base):
                                                  server_default=func.now())
 
 
-ROLES = ("admin", "developer")
+# Vai trò trong một workspace (bảng memberships), theo mô hình tổ chức của Supabase:
+# owner: toàn quyền, gồm gói dịch vụ và quản lý owner khác; admin: quản lý thành viên (trừ
+# owner), lời mời, repo và cài đặt workspace; developer: xem repo theo quyền; read_only: chỉ xem.
+ROLES = ("owner", "admin", "developer", "read_only")
+INVITE_ROLES = ("admin", "developer", "read_only")  # owner chỉ được trao khi đã là thành viên
 REPO_ROLES = ("viewer", "maintainer")
 # tenant: mọi thành viên thấy; manual: admin và người có dòng repo_access;
 # github: theo quyền trên GitHub (cách C, chưa làm; hiện chỉ admin thấy).
 ACCESS_MODES = ("tenant", "manual", "github")
 ACCESS_SOURCES = ("manual", "github")
+# workspace: vừa tạo workspace mới, cần đặt tên workspace, họ tên và đồng ý điều khoản;
+# profile: vào workspace có sẵn qua lời mời, chỉ cần họ tên và đồng ý điều khoản.
+ONBOARDING_STEPS = ("workspace", "profile")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -62,47 +69,76 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 
 
 class User(Base):
-    """Email luôn lưu dạng chữ thường; index unique trên lower(email) chặn trùng lặp."""
+    """Tài khoản người dùng, không gắn với workspace nào; quan hệ với workspace nằm ở
+    `memberships`. Email luôn lưu dạng chữ thường; index unique trên lower(email) chặn trùng."""
 
     __tablename__ = "users"
     __table_args__ = (
-        UniqueConstraint("tenant_id", "id"),  # đích của khóa ngoại ghép từ bảng auth
-        CheckConstraint(_in("role", ROLES), name="ck_users_role"),
+        CheckConstraint(f"onboarding IS NULL OR {_in('onboarding', ONBOARDING_STEPS)}",
+                        name="ck_users_onboarding"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"),
-                                                 index=True)
     email: Mapped[str] = mapped_column(String(320))
     name: Mapped[str] = mapped_column(String(200), default="", server_default="")
     job_title: Mapped[str | None] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20))  # admin | developer
-    # None khi tài khoản chỉ đăng nhập bằng GitHub, hoặc là tài khoản test.
+    # None khi tài khoản chỉ đăng nhập bằng GitHub/Google, hoặc là tài khoản test.
     password_hash: Mapped[str | None] = mapped_column(Text)
+    # Khoá cả tài khoản (mọi workspace). Admin workspace chỉ khoá membership, không khoá cột này.
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
                                                         onupdate=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Thời điểm người dùng tự tay đồng ý Điều khoản dịch vụ và Chính sách bảo mật.
+    terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Bước hoàn tất hồ sơ còn thiếu sau khi tạo tài khoản qua GitHub/Google, xem
+    # auth/onboarding.py. None: không cần làm gì thêm.
+    onboarding: Mapped[str | None] = mapped_column(String(16))
 
 
 Index("ux_users_email_lower", func.lower(User.email), unique=True)
 
 
+class Membership(Base):
+    """Một tài khoản thuộc một workspace (tenant) với một vai trò. Mọi quyền trong workspace
+    tính theo dòng này của workspace đang chọn, không theo tài khoản.
+
+    `is_active = False`: admin tạm khoá người này trong workspace (giữ lại quyền repo để mở
+    khoá sau); tài khoản vẫn dùng được ở workspace khác."""
+
+    __tablename__ = "memberships"
+    __table_args__ = (
+        CheckConstraint(_in("role", ROLES), name="ck_memberships_role"),
+        Index("ix_memberships_user", "user_id"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"),
+                                                 primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),
+                                               primary_key=True)
+    role: Mapped[str] = mapped_column(String(16))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
 class AuthSession(Base):
-    """Phiên đăng nhập web. Cookie chứa token gốc; DB chỉ lưu SHA-256 của token."""
+    """Phiên đăng nhập web. Cookie chứa token gốc; DB chỉ lưu SHA-256 của token.
+
+    `tenant_id` là workspace đang chọn trong phiên này (chuyển workspace thì đổi cột này);
+    None khi tài khoản chưa thuộc workspace nào."""
 
     __tablename__ = "sessions"
     __table_args__ = (
-        ForeignKeyConstraint(["tenant_id", "user_id"], ["users.tenant_id", "users.id"],
-                             ondelete="CASCADE"),
         Index("ix_sessions_user_active", "user_id", postgresql_where=text("revoked_at IS NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column()
-    user_id: Mapped[uuid.UUID] = mapped_column()
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="SET NULL"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
     user_agent: Mapped[str | None] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
@@ -118,7 +154,7 @@ class Invite(Base):
 
     __tablename__ = "invites"
     __table_args__ = (
-        CheckConstraint(_in("role", ROLES), name="ck_invites_role"),
+        CheckConstraint(_in("role", INVITE_ROLES), name="ck_invites_role"),
         Index("ux_invites_pending_email", "tenant_id", text("lower(email)"), unique=True,
               postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL")),
     )
@@ -146,8 +182,6 @@ class UserIdentity(Base):
 
     __tablename__ = "user_identities"
     __table_args__ = (
-        ForeignKeyConstraint(["tenant_id", "user_id"], ["users.tenant_id", "users.id"],
-                             ondelete="CASCADE"),
         UniqueConstraint("user_id", "provider"),
         CheckConstraint(_in("provider", ("github", "google")),
                         name="ck_user_identities_provider"),
@@ -155,8 +189,7 @@ class UserIdentity(Base):
 
     provider: Mapped[str] = mapped_column(String(16), primary_key=True)
     provider_user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    tenant_id: Mapped[uuid.UUID] = mapped_column()
-    user_id: Mapped[uuid.UUID] = mapped_column()
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     login: Mapped[str] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
@@ -176,7 +209,12 @@ class Repo(Base):
     name: Mapped[str] = mapped_column(String(200))
     access_mode: Mapped[str] = mapped_column(String(16), default="tenant",
                                              server_default="tenant")
-    source_path: Mapped[str] = mapped_column(Text)  # core: thư mục cục bộ
+    # Nguồn của repo: thư mục cục bộ (`source_path`) hoặc GitHub công khai (`source_url`,
+    # dạng https://github.com/<owner>/<repo>, và `source_ref` là nhánh/tag đã chọn; None là
+    # nhánh mặc định). Đúng một trong hai được đặt.
+    source_path: Mapped[str | None] = mapped_column(Text)
+    source_url: Mapped[str | None] = mapped_column(Text)
+    source_ref: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="pending")
     error: Mapped[str | None] = mapped_column(Text)
     stats: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
@@ -199,7 +237,9 @@ class RepoAccess(Base):
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "repo_id"], ["repos.tenant_id", "repos.id"],
                              ondelete="CASCADE"),
-        ForeignKeyConstraint(["tenant_id", "user_id"], ["users.tenant_id", "users.id"],
+        # Rời workspace (xoá membership) thì mất luôn quyền repo trong workspace đó.
+        ForeignKeyConstraint(["tenant_id", "user_id"],
+                             ["memberships.tenant_id", "memberships.user_id"],
                              ondelete="CASCADE"),
         CheckConstraint(_in("role", REPO_ROLES), name="ck_repo_access_role"),
         CheckConstraint(_in("source", ACCESS_SOURCES), name="ck_repo_access_source"),

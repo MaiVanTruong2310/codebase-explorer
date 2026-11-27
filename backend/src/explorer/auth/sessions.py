@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..store.models import AuthSession, Tenant, User
+from ..store.models import AuthSession, Membership, Tenant, User
 from .tokens import hash_token, new_token
 
 COOKIE_NAME = "cbx_session"
@@ -24,24 +24,32 @@ _TOUCH_EVERY = timedelta(hours=1)
 
 @dataclass(frozen=True, slots=True)
 class ActiveSession:
+    """Phiên hợp lệ. `tenant` và `membership` là workspace đang chọn; None khi tài khoản chưa
+    thuộc workspace nào đang hoạt động."""
+
     session: AuthSession
     user: User
-    tenant: Tenant
+    tenant: Tenant | None
+    membership: Membership | None
 
 
 def now() -> datetime:
     return datetime.now(UTC)
 
 
-def create_session(db: Session, user: User, *, remember: bool,
-                   user_agent: str | None) -> tuple[str, AuthSession]:
-    """Tạo phiên mới (luôn mới sau khi đăng nhập, chống session fixation)."""
+def create_session(db: Session, user: User, *, remember: bool, user_agent: str | None,
+                   tenant_id: uuid.UUID | None = None) -> tuple[str, AuthSession]:
+    """Tạo phiên mới (luôn mới sau khi đăng nhập, chống session fixation). `tenant_id`: workspace
+    mở sẵn; bỏ trống thì vào workspace tham gia gần nhất (xem auth/workspaces.py)."""
+    from .workspaces import default_workspace  # tránh import vòng
+
     settings = get_settings()
     ttl = (timedelta(days=settings.session_ttl_days) if remember
            else timedelta(hours=settings.session_short_ttl_hours))
     raw, digest = new_token()
-    row = AuthSession(tenant_id=user.tenant_id, user_id=user.id, token_hash=digest,
-                      user_agent=(user_agent or "")[:300] or None, expires_at=now() + ttl)
+    row = AuthSession(tenant_id=tenant_id or default_workspace(db, user.id), user_id=user.id,
+                      token_hash=digest, user_agent=(user_agent or "")[:300] or None,
+                      expires_at=now() + ttl)
     db.add(row)
     user.last_login_at = now()
     db.flush()
@@ -49,22 +57,37 @@ def create_session(db: Session, user: User, *, remember: bool,
 
 
 def resolve_session(db: Session, raw: str) -> ActiveSession | None:
-    """Phiên còn hạn, chưa thu hồi, của user đang hoạt động; None nếu không có."""
+    """Phiên còn hạn, chưa thu hồi, của user đang hoạt động; None nếu không có.
+
+    Workspace của phiên không còn dùng được (bị gỡ, bị khoá, workspace bị xoá) thì phiên tự
+    chuyển sang workspace khác của user; không còn workspace nào thì `tenant` là None."""
+    from .workspaces import active_membership, default_workspace  # tránh import vòng
+
     t = now()
     row = db.execute(
-        select(AuthSession, User, Tenant)
-        .join(User, (User.id == AuthSession.user_id) & (User.tenant_id == AuthSession.tenant_id))
-        .join(Tenant, Tenant.id == User.tenant_id)
+        select(AuthSession, User)
+        .join(User, User.id == AuthSession.user_id)
         .where(AuthSession.token_hash == hash_token(raw), AuthSession.revoked_at.is_(None),
                AuthSession.expires_at > t, User.is_active.is_(True))
     ).first()
     if row is None:
         return None
-    sess, user, tenant = row
+    sess, user = row
+    changed = False
+    current = active_membership(db, sess.tenant_id, user.id)
+    if current is None:
+        fallback = default_workspace(db, user.id)
+        if fallback != sess.tenant_id:
+            sess.tenant_id = fallback
+            changed = True
+        current = active_membership(db, fallback, user.id)
     if t - sess.last_seen_at > _TOUCH_EVERY:
         sess.last_seen_at = t
+        changed = True
+    if changed:
         db.commit()
-    return ActiveSession(sess, user, tenant)
+    return ActiveSession(sess, user, current.tenant if current else None,
+                         current.membership if current else None)
 
 
 def revoke_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from .models import Tenant, User
+from .models import Membership, Tenant, User
 
 
 def ensure_dev_account(session: Session) -> User:
@@ -22,8 +22,11 @@ def ensure_dev_account(session: Session) -> User:
     user = session.scalar(select(User).where(User.email == settings.dev_user_email))
     if user is None:
         # Không có mật khẩu: tài khoản chỉ dùng làm ngữ cảnh tenant cho tới khi làm auth.
-        user = User(tenant_id=tenant.id, email=settings.dev_user_email, role="admin",
-                    password_hash=None)
+        user = User(email=settings.dev_user_email, password_hash=None)
         session.add(user)
+        session.flush()
+    if session.get(Membership, (tenant.id, user.id)) is None:
+        session.add(Membership(tenant_id=tenant.id, user_id=user.id, role="owner",
+                               is_active=True))
         session.flush()
     return user

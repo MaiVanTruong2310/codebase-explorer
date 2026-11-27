@@ -18,8 +18,8 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from ...analysis.graph import CALL_KINDS, FILE
-from ...analysis.parsing.python import CLASS, FUNCTION, METHOD
+from ...analysis.graph import CALL_KINDS, FILE, OVERRIDES
+from ...analysis.kinds import CLASS, FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
@@ -43,7 +43,8 @@ class Changes:
     # Node trong cùng nhất chứa dòng bị sửa (method, không kèm class chứa nó). Dòng nằm ngoài
     # mọi class và hàm thuộc về node file.
     changed: list[NodeInfo]
-    unknown_files: list[str]  # file không có trong đồ thị (file mới, không phải .py, bị bỏ qua)
+    # File không có trong đồ thị (file mới, ngôn ngữ chưa hỗ trợ, bị bỏ qua).
+    unknown_files: list[str]
     affected: list[ImpactItem]  # node gọi tới vùng bị sửa, gần nhất trước
     affected_tests: list[ImpactItem]  # phần của `affected` là bài test
     changed_tests: list[NodeInfo]  # bài test nằm ngay trong vùng bị sửa
@@ -73,7 +74,9 @@ def _has_gap(start: int, end: int, nodes: list[Node]) -> bool:
 
 
 def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_DEPTH,
-            min_confidence: str = MEDIUM) -> Changes:
+            min_confidence: str = MEDIUM, follow_overrides: bool = True) -> Changes:
+    """`follow_overrides`: như `impact`, sửa method ghi đè thì nơi gọi method được ghi đè
+    (interface, lớp cha) cũng bị ảnh hưởng."""
     check_depth(depth)
     confidence = allowed_confidence(min_confidence)
     if len(files) > MAX_FILES or sum(len(f.lines) for f in files) > MAX_RANGES:
@@ -111,7 +114,8 @@ def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_
             changed[file_node.id] = file_node
             start_ids.add(file_node.id)
 
-    distances = walk(scope, sorted(start_ids), CALLERS, list(CALL_KINDS), confidence, depth)
+    distances = walk(scope, sorted(start_ids), CALLERS, list(CALL_KINDS), confidence, depth,
+                     [OVERRIDES] if follow_overrides else None)
     affected_ids = [i for i in distances if i not in start_ids]
     nodes = {n.id: n for n in s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}

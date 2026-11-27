@@ -1,10 +1,17 @@
-# Backend FastAPI. Build với context là thư mục `backend/` (Railway: Root Directory = backend).
+# Backend FastAPI, image dùng chung cho API và worker. Build với context là thư mục `backend/`
+# (Railway: Root Directory = backend; sau này ECS Fargate):
+#   docker build -t codebase-explorer-backend backend
+# Không chứa bí mật: DATABASE_URL, BASIC_AUTH_PASSWORD... truyền qua biến môi trường
+# (biến của Railway service, hoặc Secrets Manager khi chạy trên ECS).
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    # Trên cloud không quét thư mục cục bộ; repo đến từ GitHub.
+    LOCAL_SCAN_ENABLED=false
 
 WORKDIR /app
 
@@ -16,10 +23,13 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 COPY src ./src
 
-# Chạy bằng người dùng thường, không dùng root.
+# Chạy bằng người dùng thường, không dùng root. Thư mục tạm khi quét nằm trong /tmp.
 RUN useradd --create-home --uid 10001 app && chown -R app:app /app
 USER app
 
+EXPOSE 8000
+
 # Railway cấp cổng qua biến PORT. Migration chạy trước khi nhận request (idempotent);
-# nếu migration lỗi thì container dừng, không phục vụ trên schema cũ.
+# nếu migration lỗi thì container dừng, không phục vụ trên schema cũ. Sau proxy (Railway,
+# ALB): tin header X-Forwarded-* để URL chuyển hướng đúng https.
 CMD ["sh", "-c", "python -m alembic upgrade head && exec python -m uvicorn explorer.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]

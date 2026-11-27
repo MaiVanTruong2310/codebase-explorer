@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from explorer.core.errors import NotFoundError
-from explorer.store.models import Edge, Tenant, User
+from explorer.store.models import Edge, Membership, Tenant, User
 from explorer.store.seed import ensure_dev_account
 from explorer.tenancy import TenantContext, create_repo, dev_context, list_repos, open_repo
 from explorer.worker.scan_orchestrator import scan_repo
@@ -23,10 +23,12 @@ def _other_tenant(session: Session) -> TenantContext:
     tenant = Tenant(slug="other", name="Công ty khác")
     session.add(tenant)
     session.flush()
-    user = User(tenant_id=tenant.id, email="other@example.invalid", role="developer")
+    user = User(email="other@example.invalid")
     session.add(user)
     session.flush()
-    return TenantContext(tenant.id, user.id)
+    session.add(Membership(tenant_id=tenant.id, user_id=user.id, role="developer"))
+    session.flush()
+    return TenantContext(tenant.id, user.id, "developer")
 
 
 def test_other_tenant_cannot_open_or_list_repo(session: Session, tmp_path: Path,

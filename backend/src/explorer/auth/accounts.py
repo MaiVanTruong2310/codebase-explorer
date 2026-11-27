@@ -48,25 +48,28 @@ def unique_slug(db: Session, name: str) -> str:
     return slug
 
 
-def create_tenant_with_admin(db: Session, *, company_name: str, email: str, name: str,
-                             password: str | None) -> User:
-    """Đăng ký: tạo tenant mới và user admin đầu tiên. `password=None` khi đăng ký qua
-    GitHub."""
+def create_account(db: Session, *, email: str, name: str, password: str | None) -> User:
+    """Tạo tài khoản chưa thuộc workspace nào. `password=None` khi đăng ký qua GitHub/Google."""
     email = normalize_email(email)
-    company_name = company_name.strip()
-    if not company_name:
-        raise AccountError("thiếu tên công ty")
     if find_user_by_email(db, email) is not None:
         raise AccountError("email đã có tài khoản")
     password_hash = hash_password(password) if password is not None else None
-    tenant = Tenant(slug=unique_slug(db, company_name), name=company_name[:200])
-    db.add(tenant)
-    db.flush()
-    user = User(tenant_id=tenant.id, email=email, name=name.strip()[:200], role="admin",
-                password_hash=password_hash, is_active=True)
+    user = User(email=email, name=name.strip()[:200], password_hash=password_hash,
+                is_active=True)
     db.add(user)
     db.flush()
     return user
+
+
+def create_tenant_with_admin(db: Session, *, company_name: str, email: str, name: str,
+                             password: str | None) -> tuple[User, Tenant]:
+    """Đăng ký bằng form: tạo tài khoản và workspace đầu tiên, người đăng ký là owner."""
+    from .workspaces import create_workspace  # tránh import vòng: workspaces dùng module này
+
+    if not company_name.strip():
+        raise AccountError("thiếu tên công ty")
+    user = create_account(db, email=email, name=name, password=password)
+    return user, create_workspace(db, user, company_name).tenant
 
 
 def authenticate(db: Session, email: str, password: str) -> User | None:
