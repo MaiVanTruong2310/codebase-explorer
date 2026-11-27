@@ -8,9 +8,9 @@ import type { BillingCycle, PlanId } from "../auth/authStore";
  * chưa thu phí. Tính năng chưa có code được đánh dấu `planned`.
  *
  * Hạn mức theo gói (số repo, số file, độ sâu, tính năng phân tích) được backend áp thật trong
- * `backend/src/explorer/core/plans.py`; số ở đây phải khớp file đó. Số người (seat) chưa áp vì
- * chưa có đăng nhập. `TECH_LIMITS` là giới hạn kỹ thuật chung (`analysis/discover/limits.py`,
- * `store/queries/rows.py::MAX_DEPTH`).
+ * `backend/src/explorer/core/plans.py`; số ở đây phải khớp file đó. Số người (seat) chưa áp:
+ * mời thành viên chưa bị chặn theo gói. `TECH_LIMITS` là giới hạn kỹ thuật chung
+ * (`analysis/discover/limits.py`, `store/queries/rows.py::MAX_DEPTH`).
  */
 
 /** Giới hạn kỹ thuật chung; gói trả phí dùng tới mức này. */
@@ -23,8 +23,8 @@ export const TECH_LIMITS = {
 
 export const PLAN_LIMITS_NOTE =
   `Hạn mức theo gói được áp ở backend: số repo, số file mỗi repo, độ sâu đồ thị và tính năng ` +
-  `phân tích. Số người (seat) chưa áp vì chưa có đăng nhập. Bản Beta chưa thu phí: đổi gói ` +
-  `có hiệu lực ngay. Mọi gói dùng chung giới hạn kỹ thuật ${TECH_LIMITS.maxFileSize} mỗi file ` +
+  `phân tích. Số người (seat) chưa áp. Bản Beta chưa thu phí: admin đổi gói có hiệu lực ` +
+  `ngay. Mọi gói dùng chung giới hạn kỹ thuật ${TECH_LIMITS.maxFileSize} mỗi file ` +
   `và ${TECH_LIMITS.maxCodeLines} dòng mỗi lần đọc code.`;
 
 /** Tóm tắt một gói, dùng ở trang Đăng ký và Hồ sơ. */
@@ -295,7 +295,14 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
         enterprise: "Có + VPC riêng",
       },
       {
-        criterion: "Đăng nhập, MFA & phân quyền",
+        criterion: "Đăng nhập bằng mật khẩu, GitHub, Google",
+        starter: "Có",
+        pro: "Có",
+        teams: "Có",
+        enterprise: "Có",
+      },
+      {
+        criterion: "MFA & SSO doanh nghiệp",
         planned: true,
         starter: "Tùy chọn MFA",
         pro: "MFA",

@@ -1,0 +1,282 @@
+"""Đăng ký, đăng nhập, đăng xuất, đăng nhập GitHub / Google, và chấp nhận lời mời (không
+cần đăng nhập). Thiết kế: docs/design/auth-and-access.md mục 2."""
+
+from __future__ import annotations
+
+import secrets
+from typing import Annotated, Literal, Protocol
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+from ...auth.accounts import AccountError, authenticate, create_tenant_with_admin
+from ...auth.github import (
+    STATE_COOKIE,
+    STATE_TTL_SECONDS,
+    GitHubAuthError,
+    GitHubOAuth,
+    OAuthState,
+)
+from ...auth.google import GoogleAuthError, GoogleOAuth
+from ...auth.identity_login import (
+    ExternalIdentity,
+    IdentityLoginError,
+    Provider,
+    link_identity,
+    login_with_identity,
+)
+from ...auth.invites import accept_invite, find_pending
+from ...auth.passwords import WeakPasswordError
+from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
+from ...core.config import get_settings
+from ...core.errors import NotFoundError
+from ...store.models import Tenant, User
+from ..auth_schemas import InviteAcceptIn, InvitePreview, LoginIn, MeOut, RegisterIn
+from ..deps import LimiterDep, Principal, SessionDep
+from .me import me_out
+
+router = APIRouter(tags=["auth"])
+
+
+def _set_session_cookie(response: Response, raw: str, remember: bool) -> None:
+    settings = get_settings()
+    response.set_cookie(COOKIE_NAME, raw, httponly=True, samesite="lax",
+                        secure=settings.cookie_secure, path="/",
+                        max_age=settings.session_ttl_days * 86400 if remember else None)
+
+
+def _start_session(db: Session, request: Request, response: Response, user: User,
+                   remember: bool = True) -> MeOut:
+    raw, row = create_session(db, user, remember=remember,
+                              user_agent=request.headers.get("user-agent"))
+    db.commit()
+    _set_session_cookie(response, raw, remember)
+    tenant = db.get(Tenant, user.tenant_id)
+    assert tenant is not None
+    return me_out(db, Principal(user, tenant, row))
+
+
+def _account_error(exc: AccountError | WeakPasswordError) -> HTTPException:
+    code = (status.HTTP_409_CONFLICT if str(exc) == "email đã có tài khoản"
+            else status.HTTP_400_BAD_REQUEST)
+    return HTTPException(code, str(exc))
+
+
+@router.post("/auth/register", status_code=status.HTTP_201_CREATED)
+def register(body: RegisterIn, request: Request, response: Response,
+             session: SessionDep) -> MeOut:
+    """Tạo công ty mới; người đăng ký là admin đầu tiên."""
+    try:
+        user = create_tenant_with_admin(session, company_name=body.company_name,
+                                        email=body.email, name=body.name,
+                                        password=body.password)
+    except (AccountError, WeakPasswordError) as exc:
+        session.rollback()
+        raise _account_error(exc) from exc
+    return _start_session(session, request, response, user)
+
+
+@router.post("/auth/login")
+def login(body: LoginIn, request: Request, response: Response, session: SessionDep,
+          limiter: LimiterDep) -> MeOut:
+    email_key = f"email:{body.email.strip().lower()}"
+    ip_key = f"ip:{request.client.host if request.client else '-'}"
+    if limiter.blocked(email_key, ip_key):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đăng nhập sai quá nhiều lần, thử lại sau")
+    user = authenticate(session, body.email, body.password)
+    if user is None:
+        limiter.fail(email_key, ip_key)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "email hoặc mật khẩu không đúng")
+    limiter.reset(email_key)
+    return _start_session(session, request, response, user, body.remember)
+
+
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(request: Request, session: SessionDep) -> Response:
+    """Thu hồi phiên của cookie hiện tại (nếu có) và xoá cookie. Luôn thành công."""
+    raw = request.cookies.get(COOKIE_NAME)
+    if raw:
+        revoke_by_token(session, raw)
+        session.commit()
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response
+
+
+# --- Lời mời (công khai, xác định bằng token trong link) ---
+
+@router.get("/invites/{token}")
+def preview_invite(token: str, session: SessionDep) -> InvitePreview:
+    found = find_pending(session, token)
+    if found is None:
+        raise NotFoundError("invite")
+    inv, tenant = found
+    return InvitePreview(email=inv.email, name=inv.name, role=inv.role,
+                         tenant_name=tenant.name, expires_at=inv.expires_at)
+
+
+@router.post("/invites/{token}/accept", status_code=status.HTTP_201_CREATED)
+def accept(token: str, body: InviteAcceptIn, request: Request, response: Response,
+           session: SessionDep) -> MeOut:
+    found = find_pending(session, token)
+    if found is None:
+        raise NotFoundError("invite")
+    try:
+        user = accept_invite(session, found[0], name=body.name, password=body.password)
+    except (AccountError, WeakPasswordError) as exc:
+        session.rollback()
+        raise _account_error(exc) from exc
+    return _start_session(session, request, response, user)
+
+
+# --- Đăng nhập GitHub / Google (OAuth, dùng chung một luồng) ---
+
+class OAuthClient(Protocol):
+    def authorize_url(self, st: OAuthState) -> str: ...
+    def exchange_code(self, code: str, verifier: str) -> str: ...
+    def fetch_identity(self, token: str) -> ExternalIdentity: ...
+
+
+_PROVIDER_NAMES: dict[Provider, str] = {"github": "GitHub", "google": "Google"}
+_OAUTH_ERRORS = (GitHubAuthError, GoogleAuthError)
+
+
+def get_github() -> GitHubOAuth | None:
+    """Test thay dependency này để giả lập GitHub."""
+    settings = get_settings()
+    return GitHubOAuth(settings) if settings.github_enabled else None
+
+
+def get_google() -> GoogleOAuth | None:
+    """Test thay dependency này để giả lập Google."""
+    settings = get_settings()
+    return GoogleOAuth(settings) if settings.google_enabled else None
+
+
+GitHubDep = Annotated[GitHubOAuth | None, Depends(get_github)]
+GoogleDep = Annotated[GoogleOAuth | None, Depends(get_google)]
+ModeParam = Query(default="login")
+InviteParam = Query(default=None, max_length=200)
+CodeParam = Query(default=None, max_length=2000)
+StateParam = Query(default=None, max_length=200)
+ErrorParam = Query(default=None, max_length=100)
+
+
+@router.get("/auth/providers")
+def providers(github: GitHubDep, google: GoogleDep) -> dict[str, bool]:
+    """Cách đăng nhập đang bật, để giao diện chỉ hiện nút dùng được."""
+    return {"password": True, "github": github is not None, "google": google is not None}
+
+
+def _redirect(path: str, **query: str) -> RedirectResponse:
+    """Chỉ chuyển hướng về đường dẫn cố định trong ứng dụng, không nhận URL từ tham số."""
+    url = get_settings().app_base_url.rstrip("/") + path
+    if query:
+        url += "?" + urlencode(query)
+    return RedirectResponse(url, status.HTTP_302_FOUND)
+
+
+def _cookie_path(provider: Provider) -> str:
+    return f"/api/auth/{provider}"
+
+
+def _not_configured(provider: Provider) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND,
+                         f"chưa cấu hình đăng nhập {_PROVIDER_NAMES[provider]}")
+
+
+def _oauth_start(provider: Provider, client: OAuthClient | None, mode: str,
+                 invite: str | None) -> RedirectResponse:
+    if client is None:
+        raise _not_configured(provider)
+    st = OAuthState.new(mode, invite if mode == "login" else None)
+    response = RedirectResponse(client.authorize_url(st), status.HTTP_302_FOUND)
+    response.set_cookie(STATE_COOKIE, st.encode(), max_age=STATE_TTL_SECONDS, httponly=True,
+                        samesite="lax", secure=get_settings().cookie_secure,
+                        path=_cookie_path(provider))
+    return response
+
+
+def _oauth_callback(provider: Provider, client: OAuthClient | None, request: Request,
+                    db: Session, code: str | None, state: str | None,
+                    error: str | None) -> Response:
+    if client is None:
+        raise _not_configured(provider)
+    saved = OAuthState.decode(request.cookies.get(STATE_COOKIE, ""))
+    response = _oauth_result(provider, client, request, db, saved, code, state, error)
+    response.delete_cookie(STATE_COOKIE, path=_cookie_path(provider))
+    return response
+
+
+def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db: Session,
+                  saved: OAuthState | None, code: str | None, state: str | None,
+                  error: str | None) -> Response:
+    fail_path = "/login"
+    if saved is not None and saved.mode == "link":
+        fail_path = "/profile"
+    if saved is None or not state or not secrets.compare_digest(saved.state, state):
+        return _redirect(fail_path, error=f"{provider}_state")
+    if error or not code:
+        return _redirect(fail_path, error=f"{provider}_denied")
+    try:
+        identity = client.fetch_identity(client.exchange_code(code, saved.verifier))
+    except _OAUTH_ERRORS:
+        return _redirect(fail_path, error=f"{provider}_failed")
+
+    if saved.mode == "link":
+        raw = request.cookies.get(COOKIE_NAME)
+        active = resolve_session(db, raw) if raw else None
+        if active is None:
+            return _redirect("/login", error="login_required")
+        try:
+            link_identity(db, active.user, provider, identity)
+        except IdentityLoginError as exc:
+            db.rollback()
+            return _redirect("/profile", error=exc.code)
+        db.commit()
+        return _redirect("/profile", **{provider: "linked"})
+
+    try:
+        user = login_with_identity(db, provider, identity, invite_token=saved.invite)
+    except IdentityLoginError as exc:
+        db.rollback()
+        return _redirect(fail_path, error=exc.code)
+    except AccountError:
+        db.rollback()
+        return _redirect(fail_path, error="email_exists")
+    # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me.
+    response = _redirect("/app", login=provider)
+    raw_token, _row = create_session(db, user, remember=True,
+                                     user_agent=request.headers.get("user-agent"))
+    db.commit()
+    _set_session_cookie(response, raw_token, remember=True)
+    return response
+
+
+@router.get("/auth/github/start")
+def github_start(github: GitHubDep, mode: Literal["login", "link"] = ModeParam,
+                 invite: str | None = InviteParam) -> RedirectResponse:
+    return _oauth_start("github", github, mode, invite)
+
+
+@router.get("/auth/github/callback")
+def github_callback(request: Request, session: SessionDep, github: GitHubDep,
+                    code: str | None = CodeParam, state: str | None = StateParam,
+                    error: str | None = ErrorParam) -> Response:
+    return _oauth_callback("github", github, request, session, code, state, error)
+
+
+@router.get("/auth/google/start")
+def google_start(google: GoogleDep, mode: Literal["login", "link"] = ModeParam,
+                 invite: str | None = InviteParam) -> RedirectResponse:
+    return _oauth_start("google", google, mode, invite)
+
+
+@router.get("/auth/google/callback")
+def google_callback(request: Request, session: SessionDep, google: GoogleDep,
+                    code: str | None = CodeParam, state: str | None = StateParam,
+                    error: str | None = ErrorParam) -> Response:
+    return _oauth_callback("google", google, request, session, code, state, error)

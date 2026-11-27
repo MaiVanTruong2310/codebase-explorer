@@ -17,14 +17,6 @@ class _Out(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class MeOut(_Out):
-    id: uuid.UUID
-    email: str
-    role: str
-    tenant_id: uuid.UUID
-    auth: Literal["test-account"] = "test-account"
-
-
 class PlanOut(BaseModel):
     """Gói của workspace hiện tại và hạn mức đang áp (xem core.plans)."""
 
@@ -44,6 +36,7 @@ class PlanIn(BaseModel):
 class RepoOut(_Out):
     id: uuid.UUID
     name: str
+    access_mode: str = "tenant"  # tenant | manual | github, xem explorer.auth.rbac
     status: str
     error: str | None
     stats: dict[str, Any] | None

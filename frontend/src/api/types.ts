@@ -15,12 +15,14 @@ export type EdgeKind =
   | "OVERRIDES"
   | "REFERENCES";
 
+/** GET /api/me. Đầy đủ trường xem `RemoteMe` trong features/auth/authStore.ts. */
 export interface Me {
   id: string;
   email: string;
   role: string;
   tenant_id: string;
-  auth: "test-account";
+  /** session: đăng nhập thật bằng cookie; test-account: chạy dưới tài khoản test. */
+  auth: "session" | "test-account";
 }
 
 /** Khớp `core.plans.PlanId` ở backend. */

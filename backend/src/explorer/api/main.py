@@ -5,17 +5,35 @@ Mọi route nằm dưới `/api` (Vite chuyển tiếp `/api` tới backend khi 
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+import logging
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, Request, status
+from fastapi import APIRouter, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
+from ..auth.rate_limit import LoginLimiter
+from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..store.db import make_engine, make_session_factory
-from .routers import me, nodes, repos, tenant
+from .routers import admin_users, auth, me, nodes, repos, tenant
+
+log = logging.getLogger(__name__)
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+def origin_allowed(request: Request) -> bool:
+    """Chống CSRF cho request thay đổi dữ liệu. Trình duyệt luôn gửi `Origin` với POST, PUT,
+    PATCH, DELETE từ trang khác; request không phải từ trình duyệt (CLI, test) không có
+    `Origin` thì không bị CSRF và được cho qua."""
+    if request.method in _SAFE_METHODS:
+        return True
+    origin = request.headers.get("origin")
+    if origin is not None:
+        return origin.rstrip("/") in {o.rstrip("/") for o in get_settings().allowed_origins}
+    return request.headers.get("sec-fetch-site") != "cross-site"
 
 
 def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
@@ -33,6 +51,19 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         engine.dispose()
 
     app = FastAPI(title="Codebase Explorer", lifespan=lifespan)
+    settings = get_settings()
+    app.state.login_limiter = LoginLimiter(settings.login_max_failures,
+                                           settings.login_window_minutes * 60)
+    if settings.dev_auth_fallback:
+        log.warning("DEV_AUTH_FALLBACK đang bật: request không có cookie chạy dưới tài khoản "
+                    "test. Tắt khi triển khai.")
+
+    @app.middleware("http")
+    async def check_origin(request: Request,
+                           call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        if not origin_allowed(request):
+            return JSONResponse({"detail": "origin không được phép"}, status.HTTP_403_FORBIDDEN)
+        return await call_next(request)
 
     @app.exception_handler(NotFoundError)
     async def not_found(_request: Request, _exc: NotFoundError) -> JSONResponse:
@@ -58,7 +89,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (me, tenant, repos, nodes):
+    for module in (auth, me, tenant, admin_users, repos, nodes):
         api.include_router(module.router)
     app.include_router(api)
 

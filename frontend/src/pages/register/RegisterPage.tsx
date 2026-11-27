@@ -9,6 +9,7 @@ import {
   AlertCircleIcon,
   BuildingIcon,
   CheckIcon,
+  GitBranchIcon,
   InfoIcon,
   LockIcon,
   MailIcon,
@@ -26,6 +27,13 @@ import {
 import { AuthShowcase } from "../../features/auth/AuthShowcase";
 import { FormCardDecor } from "../../features/auth/FormCardDecor";
 import { CONSOLE_PATHS, resolvePostAuthTarget } from "../../features/console/consolePaths";
+import { ApiError } from "../../api/client";
+import {
+  authApi,
+  authErrorMessage,
+  oauthStartUrl,
+  useAuthProviders,
+} from "../../features/auth/remoteAuth";
 import { useSetTenantPlan } from "../../features/plan/plan";
 import { unitPriceOf, useLatestPrices } from "../../features/pricing/priceBook";
 import {
@@ -121,8 +129,9 @@ export function RegisterPage() {
   const storePlan = useAuthStore((s) => s.selectedPlan);
   const storeCycle = useAuthStore((s) => s.billingCycle);
   const setPlanInStore = useAuthStore((s) => s.setPlan);
-  const register = useAuthStore((s) => s.register);
+  const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
   const setWorkspacePlan = useSetTenantPlan();
+  const providers = useAuthProviders();
 
   const rawPlan = searchParams.get("plan");
   const rawCycle = searchParams.get("cycle");
@@ -237,41 +246,33 @@ export function RegisterPage() {
     setSubmitting(true);
     setPlanInStore(plan, cycle);
 
-    timerRef.current = window.setTimeout(() => {
-      setSubmitting(false);
-      const res = register({
-        name,
-        email,
-        companyName,
-        password,
-        plan,
-      });
-
-      if (!res.ok) {
-        if (res.error.toLowerCase().includes("email")) {
-          setErrors((prev) => ({ ...prev, email: res.error }));
+    authApi
+      .register({ companyName: companyName.trim(), name: name.trim(), email: email.trim(), password })
+      .then((me) => {
+        const s = applyRemoteSession(me, true);
+        toast.success("Khởi tạo Workspace thành công", `${s.tenantName} (@${s.tenantSlug})`);
+        // Workspace mới bắt đầu ở Starter; người đăng ký là admin nên áp được gói vừa chọn.
+        if (plan !== "starter") {
+          setWorkspacePlan.mutate(plan, {
+            onError: (err) => toast.warn("Chưa áp được gói cho workspace", err.message),
+          });
+        }
+        const target = resolveSafeReturnTo(searchParams.get("returnTo"));
+        setCompleted(true);
+        const go = () => navigate(target, { replace: true });
+        if (prefersReducedMotion()) go();
+        else timerRef.current = window.setTimeout(go, BACKDROP_COMPLETE_MS);
+      })
+      .catch((err: unknown) => {
+        const message = authErrorMessage(err);
+        if (err instanceof ApiError && err.status === 409) {
+          setErrors((prev) => ({ ...prev, email: message }));
           focusField("reg-email");
         } else {
-          setFormError(res.error);
+          setFormError(message);
         }
-        return;
-      }
-
-      toast.success(
-        "Khởi tạo Workspace thành công",
-        `${res.session.tenantName} (@${res.session.tenantSlug})`,
-      );
-      // Bản Beta backend chỉ có một workspace (tài khoản test): áp gói vừa chọn cho nó để
-      // quyền trong Explorer khớp gói người dùng chọn.
-      setWorkspacePlan.mutate(plan, {
-        onError: (err) => toast.warn("Chưa áp được gói cho workspace", err.message),
-      });
-      const target = resolveSafeReturnTo(searchParams.get("returnTo"));
-      setCompleted(true);
-      const go = () => navigate(target, { replace: true });
-      if (prefersReducedMotion()) go();
-      else timerRef.current = window.setTimeout(go, BACKDROP_COMPLETE_MS);
-    }, 40);
+      })
+      .finally(() => setSubmitting(false));
   }
 
   // Tiến độ cho nền: mỗi điều kiện đạt sáng thêm khoảng 1/6 đồ thị.
@@ -500,6 +501,40 @@ export function RegisterPage() {
                       {submitting ? "Đang tạo workspace..." : "Đăng ký & tạo workspace"}
                     </Button>
                   </form>
+
+                  {providers?.github || providers?.google ? (
+                    <>
+                      <div className="ce-auth-divider">hoặc đăng ký bằng</div>
+                      <div className="ce-sso-grid">
+                        {providers.github ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="md"
+                            leftIcon={<GitBranchIcon size={15} />}
+                            onClick={() => window.location.assign(oauthStartUrl("github"))}
+                          >
+                            GitHub
+                          </Button>
+                        ) : null}
+                        {providers.google ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="md"
+                            leftIcon={<MailIcon size={15} />}
+                            onClick={() => window.location.assign(oauthStartUrl("google"))}
+                          >
+                            Google
+                          </Button>
+                        ) : null}
+                      </div>
+                      <p className="ce-text-muted-sm">
+                        Tạo workspace mới ở gói Starter bằng email đã xác minh của tài khoản đó;
+                        đổi gói sau trong Explorer hoặc trang Bảng giá.
+                      </p>
+                    </>
+                  ) : null}
 
                   <div className="ce-auth-links">
                     <span>

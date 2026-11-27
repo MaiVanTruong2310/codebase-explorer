@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { ScanBloomViewport } from "../components/ui/ScanBloom";
 import { ToastViewport } from "../components/ui/Toast";
 import { useAuthStore } from "../features/auth/authStore";
+import { useRemoteSessionSync } from "../features/auth/remoteAuth";
 import { initTheme } from "../features/auth/themeStore";
 import { ErrorBoundary, RouterProvider, RouteSwitch } from "./router";
 import { APP_ROUTES } from "./routes";
@@ -17,11 +18,15 @@ const queryClient = new QueryClient({
   },
 });
 
-/** Gốc ứng dụng SPA gồm ErrorBoundary, QueryClient, Router, ToastViewport (không gọi /api/me hay syncWithHash toàn cục). */
+/**
+ * Gốc ứng dụng SPA gồm ErrorBoundary, QueryClient, Router, ToastViewport. Chỉ gọi /api/me khi
+ * đang có phiên đăng nhập thật hoặc vừa quay về từ OAuth (xem useRemoteSessionSync).
+ */
 export default function App() {
   useEffect(() => {
     initTheme();
   }, []);
+  useRemoteSessionSync();
 
   // Phiên mất hoặc đổi người dùng (đăng xuất, tự đăng xuất, đăng xuất ở tab khác): xoá bộ đệm
   // dữ liệu API trong bộ nhớ để người sau trên cùng máy không thấy dữ liệu của người trước.

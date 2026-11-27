@@ -29,6 +29,14 @@ import { FormCardDecor } from "../../features/auth/FormCardDecor";
 import { DemoQuickLogin } from "../../features/auth/DemoQuickLogin";
 import { CONSOLE_PATHS, resolvePostAuthTarget } from "../../features/console/consolePaths";
 import { useAuthStore } from "../../features/auth/authStore";
+import {
+  type OAuthProvider,
+  authApi,
+  authErrorMessage,
+  oauthErrorMessage,
+  oauthStartUrl,
+  useAuthProviders,
+} from "../../features/auth/remoteAuth";
 import { validateEmail, validateOtp } from "../../features/auth/validation";
 import "../../styles/pages-auth.css";
 
@@ -45,16 +53,21 @@ function resolveSafeReturnTo(raw: string | null): string {
   return resolvePostAuthTarget(raw);
 }
 
-/** Trang đăng nhập với validation phía client, MFA 6 số mô phỏng và Demo Quick Login. */
+/**
+ * Trang đăng nhập. Email + mật khẩu và GitHub / Google đi qua backend thật (cookie phiên
+ * HttpOnly). Bước MFA chỉ còn cho tài khoản demo trên trình duyệt (backend chưa có MFA).
+ */
 export function LoginPage() {
   const { navigate } = useRouter();
   const [searchParams] = useSearchParams();
   const safeReturnTo = resolveSafeReturnTo(searchParams.get("returnTo"));
   const resetSuccess = searchParams.get("reset") === "success";
+  const oauthError = searchParams.get("error");
 
   const session = useAuthStore((s) => s.session);
-  const login = useAuthStore((s) => s.login);
+  const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
   const completeMfaLogin = useAuthStore((s) => s.completeMfaLogin);
+  const providers = useAuthProviders();
 
   const [step, setStep] = useState<"credentials" | "mfa">("credentials");
   const [email, setEmail] = useState("");
@@ -95,10 +108,19 @@ export function LoginPage() {
     else timerRef.current = window.setTimeout(go, BACKDROP_COMPLETE_MS);
   }
 
-  function handleSsoClick(provider: "GitHub" | "Enterprise SSO") {
-    const message = `Đăng nhập bằng ${provider} đang được phát triển. Trong lúc chờ, dùng tài khoản mẫu admin@acme.vn / Demo@1234 hoặc nút đăng nhập nhanh bên dưới.`;
-    setSsoNotice(message);
-    toast.info(`${provider}: sắp có`, "Bản Beta chưa kết nối OAuth hay SAML.");
+  function handleOAuthClick(provider: OAuthProvider) {
+    const label = provider === "github" ? "GitHub" : "Google";
+    if (!providers?.[provider]) {
+      const envName = provider === "github" ? "GITHUB_CLIENT_ID/SECRET" : "GOOGLE_CLIENT_ID/SECRET";
+      setSsoNotice(
+        providers === null
+          ? `Không kết nối được backend nên chưa đăng nhập bằng ${label} được.`
+          : `Đăng nhập bằng ${label} chưa được cấu hình trên máy chủ (thiếu ${envName} trong .env).`,
+      );
+      return;
+    }
+    // Chuyển hẳn sang trang đồng ý của nhà cung cấp; backend đưa về /app khi xong.
+    window.location.assign(oauthStartUrl(provider));
   }
 
   function handleCredentialsSubmit(event: FormEvent<HTMLFormElement>) {
@@ -123,26 +145,18 @@ export function LoginPage() {
     setFormError(null);
     setSubmitting(true);
 
-    timerRef.current = window.setTimeout(() => {
-      setSubmitting(false);
-      const res = login(email, password, remember);
-      if (!res.ok) {
-        setFormError(res.error);
+    authApi
+      .login(email.trim(), password, remember)
+      .then((me) => {
+        const s = applyRemoteSession(me, remember);
+        toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
+        finishLogin();
+      })
+      .catch((err: unknown) => {
+        setFormError(authErrorMessage(err));
         focusField("login-email");
-        return;
-      }
-      if (res.mfaRequired) {
-        setStep("mfa");
-        setOtp("");
-        setFieldErrors({});
-        setFormError(null);
-        toast.info("Yêu cầu xác thực 2 lớp (MFA)", `Nhập mã OTP mô phỏng ${MOCK_MFA_CODE}.`);
-        focusField("login-otp");
-        return;
-      }
-      toast.success("Đăng nhập thành công", `Chào mừng ${res.session.name}`);
-      finishLogin();
-    }, 40);
+      })
+      .finally(() => setSubmitting(false));
   }
 
   function handleMfaSubmit(event: FormEvent<HTMLFormElement>) {
@@ -196,7 +210,7 @@ export function LoginPage() {
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
                 <Badge variant="accent" size="sm" dot>
-                  Beta · chạy trên trình duyệt
+                  Beta
                 </Badge>
                 {step === "mfa" ? (
                   <Badge variant="warn" size="sm">
@@ -216,6 +230,13 @@ export function LoginPage() {
 
             <CardContent>
               <div className="site-stack">
+                {oauthError && step === "credentials" ? (
+                  <div className="ce-callout ce-callout--danger" role="alert">
+                    <AlertCircleIcon size={17} />
+                    <span>{oauthErrorMessage(oauthError)}</span>
+                  </div>
+                ) : null}
+
                 {resetSuccess && step === "credentials" ? (
                   <div className="ce-callout ce-callout--success" role="status">
                     <CheckCircleIcon size={17} />
@@ -332,18 +353,20 @@ export function LoginPage() {
                         variant="secondary"
                         size="md"
                         leftIcon={<GitBranchIcon size={15} />}
-                        onClick={() => handleSsoClick("GitHub")}
+                        onClick={() => handleOAuthClick("github")}
+                        title={providers?.github ? undefined : "Chưa cấu hình trên máy chủ"}
                       >
-                        GitHub <PlannedTag />
+                        GitHub {providers?.github ? null : <PlannedTag />}
                       </Button>
                       <Button
                         type="button"
                         variant="secondary"
                         size="md"
-                        leftIcon={<ShieldCheckIcon size={15} />}
-                        onClick={() => handleSsoClick("Enterprise SSO")}
+                        leftIcon={<MailIcon size={15} />}
+                        onClick={() => handleOAuthClick("google")}
+                        title={providers?.google ? undefined : "Chưa cấu hình trên máy chủ"}
                       >
-                        SSO <PlannedTag />
+                        Google {providers?.google ? null : <PlannedTag />}
                       </Button>
                     </div>
 

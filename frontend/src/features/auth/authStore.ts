@@ -18,6 +18,25 @@ export interface AuthSession {
   jobTitle: string;
   remember: boolean;
   loggedInAt: string;
+  /** "api": phiên thật do backend cấp (cookie HttpOnly); thiếu: phiên demo trên trình duyệt. */
+  source?: "api";
+}
+
+/** GET /api/me khi đã đăng nhập thật (khớp `MeOut` ở backend/api/auth_schemas.py). */
+export interface RemoteMe {
+  id: string;
+  email: string;
+  name: string;
+  job_title: string | null;
+  role: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  plan: string;
+  has_password: boolean;
+  github_login: string | null;
+  google_email: string | null;
+  auth: "session" | "test-account";
 }
 
 export interface MockUser {
@@ -261,7 +280,8 @@ function isAuthSessionOrNull(value: unknown): value is AuthSession | null {
     (value.role === "admin" || value.role === "developer") &&
     typeof value.tenantId === "string" &&
     typeof value.tenantName === "string" &&
-    typeof value.tenantSlug === "string"
+    typeof value.tenantSlug === "string" &&
+    (value.source === undefined || value.source === "api")
   );
 }
 
@@ -385,6 +405,10 @@ interface AuthState {
   revokeSession: (id: string) => void;
   setPlan: (plan: PlanId, cycle?: BillingCycle) => void;
   logout: () => void;
+  /** Nhận phiên thật từ backend (sau đăng nhập, đăng ký, OAuth, hoặc khi mở lại trang). */
+  applyRemoteSession: (me: RemoteMe, remember?: boolean) => AuthSession;
+  /** Backend báo không còn phiên thật: xoá phiên "api" trên trình duyệt (phiên demo giữ nguyên). */
+  clearRemoteSession: () => void;
   /** userId -> id repo được xem (chỉ áp dụng cho developer). */
   repoAccess: Record<string, string[]>;
   /** Admin tạo tài khoản trong workspace của mình; trả mật khẩu tạm (hiện một lần). */
@@ -761,6 +785,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: () => {
+    if (get().session?.source === "api" && typeof window !== "undefined") {
+      // Thu hồi phiên và xoá cookie ở backend; lỗi mạng không chặn việc đăng xuất ở giao diện.
+      void window.fetch("/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    }
+    removeStorage(KEY_SESSION);
+    set({ session: null });
+  },
+
+  applyRemoteSession: (me, remember = true) => {
+    const role: UserRole = me.role === "admin" ? "admin" : "developer";
+    const existing = get().users.find((u) => u.id === me.id);
+    const user: MockUser = {
+      ...(existing ?? { mfaEnabled: false, recoveryCodes: [], createdAt: new Date().toISOString() }),
+      id: me.id,
+      email: me.email,
+      // Mật khẩu thật chỉ nằm ở backend (băm argon2id); bản ghi trên trình duyệt không giữ.
+      password: "",
+      name: me.name,
+      role,
+      tenantId: me.tenant_id,
+      tenantName: me.tenant_name,
+      tenantSlug: me.tenant_slug,
+      jobTitle: me.job_title ?? "",
+      isActive: true,
+    };
+    const users = existing
+      ? get().users.map((u) => (u.id === me.id ? user : u))
+      : [...get().users, user];
+    const session: AuthSession = { ...toSession(user, remember), source: "api" };
+    const plan = (["starter", "pro", "teams", "enterprise"] as const).find((p) => p === me.plan);
+    writeJson(KEY_USERS, users);
+    writeJson(KEY_SESSION, session);
+    set({ users, session, ...(plan ? { selectedPlan: plan } : {}) });
+    return session;
+  },
+
+  clearRemoteSession: () => {
+    if (get().session?.source !== "api") return;
     removeStorage(KEY_SESSION);
     set({ session: null });
   },

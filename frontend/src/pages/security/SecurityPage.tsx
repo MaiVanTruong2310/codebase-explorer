@@ -81,10 +81,15 @@ const SCAN_LIMITS_ROWS: LimitRow[] = [
   },
   {
     control: "Đăng nhập & phiên làm việc",
-    limit: "Chưa có trong bản Beta",
-    module: "auth/",
-    effect: "Hiện mọi request chạy dưới một tài khoản thử nghiệm dùng chung.",
-    planned: true,
+    limit: "Cookie HttpOnly, token lưu dạng SHA-256",
+    module: "auth/sessions.py",
+    effect: "Đăng xuất, đổi mật khẩu hay bị vô hiệu hoá có hiệu lực ngay ở request kế tiếp.",
+  },
+  {
+    control: "Đăng nhập sai nhiều lần",
+    limit: "10 lần / 15 phút",
+    module: "auth/rate_limit.py",
+    effect: "Đếm theo email và theo IP, trả 429 khi vượt ngưỡng.",
   },
   {
     control: "Che dữ liệu nhạy cảm trong log",
@@ -110,9 +115,8 @@ const ARCHITECTURE_TABS: TabItem[] = [
           <CardTitle as="h3">Khóa ghép (tenant_id, repo_id) và quy tắc 404</CardTitle>
           <CardDescription>
             Dữ liệu của workspace này không lọt sang workspace khác, ở cả tầng truy vấn lẫn mã
-            phản hồi HTTP. Bản Beta chưa có đăng nhập: mọi request chạy dưới một tài khoản thử
-            nghiệm, nên hiện cách ly được bảo đảm ở tầng truy vấn và kiểm chứng bằng bộ test
-            tenant_isolation, chưa phải theo người dùng đăng nhập.
+            phản hồi HTTP. Workspace lấy từ phiên đăng nhập của người gọi, và cách ly được kiểm
+            chứng bằng bộ test tenant_isolation.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -135,11 +139,10 @@ const ARCHITECTURE_TABS: TabItem[] = [
             </div>
             <div className="ce-sec-step">
               <span className="ce-sec-step-num">LỚP 03</span>
-              <strong>
-                Phân quyền theo repo <PlannedTag />
-              </strong>
+              <strong>Phân quyền theo repo</strong>
               <span className="ce-mkt-muted">
-                Admin cấp cho từng developer quyền xem những repo cụ thể.
+                Admin chọn repo mở cho cả workspace hoặc chỉ những developer được cấp; repo không
+                được xem trả 404.
               </span>
             </div>
             <div className="ce-sec-step">
@@ -277,7 +280,7 @@ export function SecurityPage() {
             </h1>
             <p className="site-lead">
               Chúng tôi không lưu nội dung code, cách ly từng workspace ở mọi bảng, và đặt giới
-              hạn cho mỗi lần quét và mỗi lần đọc. Bản Beta chưa có đăng nhập và phân quyền. Phần
+              hạn cho mỗi lần quét và mỗi lần đọc. Bản Beta chưa có MFA và SSO doanh nghiệp. Phần
               nào đang phát triển được ghi rõ là <PlannedTag />.
             </p>
           </div>

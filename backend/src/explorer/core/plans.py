@@ -2,7 +2,7 @@
 
 Hạn mức phải khớp mô tả trên trang Bảng giá
 (`frontend/src/features/pricing/pricingData.ts`, `PLAN_SUMMARY`); đổi một bên thì đổi cả
-bên kia. Số người (seat) chưa áp vì chưa có đăng nhập.
+bên kia. Số người (seat) chưa áp: mời thành viên chưa bị chặn theo gói.
 
 Router gọi các hàm `require_*` / `check_*`; vi phạm ném `PlanLimitError`, app trả 403.
 """

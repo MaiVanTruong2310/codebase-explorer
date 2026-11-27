@@ -30,9 +30,9 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       id: "terms-rbac",
       heading: "2. Tài khoản, Workspace (Tenant) & phân quyền",
       paragraphs: [
-        "Hiện có: mỗi doanh nghiệp là một workspace (tenant) riêng. Mọi bản ghi đồ thị gắn khóa ghép (tenant_id, repo_id); repo của workspace khác luôn trả 404 như repo không tồn tại.",
-        "Chưa có trong bản Beta: đăng nhập và đăng ký tài khoản thật, vai trò Admin / Developer, phân quyền theo từng kho mã, MFA và MCP API Token. Trong bản Beta, mọi thao tác chạy dưới một tài khoản thử nghiệm dùng chung; không đưa mã nguồn nhạy cảm vào bản Beta công khai.",
-        "Khi các tính năng trên phát hành: Quản trị viên (Admin) phân quyền thành viên (Developer) theo từng kho mã và quản lý vòng đời token; người dùng có trách nhiệm bảo mật thông tin đăng nhập, bật MFA khi được yêu cầu và thu hồi token khi thiết bị ngừng sử dụng.",
+        "Mỗi doanh nghiệp là một workspace (tenant) riêng. Mọi bản ghi đồ thị gắn khóa ghép (tenant_id, repo_id); repo của workspace khác luôn trả 404 như repo không tồn tại.",
+        "Đăng ký tạo workspace mới, người đăng ký là Quản trị viên (Admin). Đăng nhập bằng email và mật khẩu (băm argon2id) hoặc bằng tài khoản GitHub / Google có email đã xác minh; phiên lưu trong cookie HttpOnly và thu hồi được. Admin mời thành viên (Developer) và chọn repo mở cho cả workspace hay chỉ người được cấp.",
+        "Chưa có trong bản Beta: MFA, SSO doanh nghiệp và MCP API Token. Người dùng có trách nhiệm bảo mật thông tin đăng nhập và đăng xuất khỏi thiết bị không còn dùng.",
       ],
     },
     {
@@ -74,7 +74,7 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       heading: "1. Cơ chế đọc mã nguồn sandbox (code_reader.py)",
       paragraphs: [
         "Tệp nguồn chỉ được đọc khi người dùng mở một node, qua repo thuộc đúng workspace. Đường dẫn luôn được kiểm tra: từ chối đường dẫn tuyệt đối và '..', chặn mọi liên kết tượng trưng (symlink), tối đa 2.000 dòng mỗi lần.",
-        "Kiểm tra người dùng đã xác thực và quyền xem theo từng kho mã sẽ được thêm khi có đăng nhập; bản Beta chưa có hai lớp này.",
+        "Mỗi yêu cầu đọc mã đều kiểm tra phiên đăng nhập và quyền xem repo của người dùng; repo không được xem trả 404 như repo không tồn tại.",
       ],
     },
     {
@@ -180,7 +180,7 @@ export function LegalPage() {
             <h1 className="site-h1">Điều khoản sử dụng &amp; Chính sách bảo mật</h1>
             <p className="site-lead">
               Quy định minh bạch về xử lý metadata AST và cam kết Zero-Source-in-DB. Mục nào mô tả
-              tính năng chưa có trong bản Beta (đăng nhập, phân quyền, KMS BYOK) đều ghi rõ là đang
+              tính năng chưa có trong bản Beta (MFA, SSO, KMS BYOK) đều ghi rõ là đang
               phát triển.
             </p>
           </div>
