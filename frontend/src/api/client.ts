@@ -1,12 +1,36 @@
-import type { Code, Confidence, Graph, Impact, Me, NodeInfo, Repo } from "./types";
+import type {
+  ApiPlanId,
+  Architecture,
+  Changes,
+  ChangesRequest,
+  Code,
+  Confidence,
+  DeadCode,
+  FileNeighbors,
+  Graph,
+  Impact,
+  Me,
+  NodeInfo,
+  Repo,
+  TenantPlan,
+  TestsFor,
+  Trace,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** Mã lỗi máy đọc được, ví dụ "plan_limit" khi gói của workspace không cho phép. */
+    public readonly code?: string,
   ) {
     super(message);
   }
+}
+
+/** Lỗi do gói của workspace chặn (403 plan_limit): nên gợi ý nâng cấp gói. */
+export function isPlanLimitError(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === "plan_limit";
 }
 
 type Params = Record<string, string | number | boolean | undefined>;
@@ -25,15 +49,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, { ...init, headers });
   if (!res.ok) {
     let detail = res.statusText;
+    let code: string | undefined;
     try {
       const body: unknown = await res.json();
       const d = (body as { detail?: unknown }).detail;
       if (typeof d === "string") detail = d;
       else if (Array.isArray(d)) detail = d.map((x: { msg?: string }) => x.msg ?? "").join("; ");
+      const c = (body as { code?: unknown }).code;
+      if (typeof c === "string") code = c;
     } catch {
       // body không phải JSON: giữ statusText
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, code);
   }
   return (await res.json()) as T;
 }
@@ -50,8 +77,36 @@ export interface ImpactOptions {
   limit?: number;
 }
 
+export interface TestsForOptions {
+  depth?: number;
+  minConfidence?: Confidence;
+  limit?: number;
+}
+
+export interface FileNeighborsOptions {
+  minConfidence?: Confidence;
+}
+
+export interface TraceOptions {
+  depth?: number;
+  minConfidence?: Confidence;
+  kPaths?: number;
+}
+
+export interface ArchitectureOptions {
+  minConfidence?: Confidence;
+  limit?: number;
+}
+
+export interface DeadCodeOptions {
+  limit?: number;
+}
+
 export const api = {
   me: () => request<Me>("/me"),
+  tenantPlan: () => request<TenantPlan>("/tenant/plan"),
+  setTenantPlan: (plan: ApiPlanId) =>
+    request<TenantPlan>("/tenant/plan", { method: "PUT", body: JSON.stringify({ plan }) }),
   repos: () => request<Repo[]>("/repos"),
   repo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   addRepo: (path: string, name?: string) =>
@@ -71,5 +126,25 @@ export const api = {
     request<Impact>(
       `/repos/${repoId}/impact?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
     ),
+  testsFor: (repoId: string, node: string, o: TestsForOptions = {}) =>
+    request<TestsFor>(
+      `/repos/${repoId}/tests-for?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
+    ),
+  fileNeighbors: (repoId: string, node: string, o: FileNeighborsOptions = {}) =>
+    request<FileNeighbors>(
+      `/repos/${repoId}/file-neighbors?${query({ node, min_confidence: o.minConfidence })}`,
+    ),
+  trace: (repoId: string, source: string, target: string, o: TraceOptions = {}) =>
+    request<Trace>(
+      `/repos/${repoId}/trace?${query({ source, target, depth: o.depth, min_confidence: o.minConfidence, k_paths: o.kPaths })}`,
+    ),
+  architecture: (repoId: string, o: ArchitectureOptions = {}) =>
+    request<Architecture>(
+      `/repos/${repoId}/architecture?${query({ min_confidence: o.minConfidence, limit: o.limit })}`,
+    ),
+  deadCode: (repoId: string, o: DeadCodeOptions = {}) =>
+    request<DeadCode>(`/repos/${repoId}/dead-code?${query({ limit: o.limit })}`),
+  changes: (repoId: string, body: ChangesRequest) =>
+    request<Changes>(`/repos/${repoId}/changes`, { method: "POST", body: JSON.stringify(body) }),
   code: (repoId: string, node: string) => request<Code>(`/repos/${repoId}/code?${query({ node })}`),
 };

@@ -36,6 +36,8 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
     byDistance.set(item.distance, list);
   }
   const files = new Set((data?.affected ?? []).map((i) => i.node.path));
+  const affectedEntries = Object.entries(data?.affected_entries ?? {});
+  const affectedEntriesTotal = affectedEntries.reduce((sum, [, c]) => sum + c, 0);
 
   return (
     <section className="impact-pane" aria-label="Impact">
@@ -63,9 +65,25 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
         <div className="impact-body">
           <div className="stat-row">
             <Stat value={data.affected_total} label="node bị ảnh hưởng" strong />
+            <Stat value={data.affected_tests_total ?? 0} label="bài test bị ảnh hưởng" />
+            <Stat value={affectedEntriesTotal} label="điểm vào (entry)" />
             <Stat value={files.size} label="file" />
             <Stat value={data.changed_count} label={data.changed_count > 1 ? "node trong vùng sửa" : "node được sửa"} />
             <Stat value={data.possible_refs_total} label="lời gọi mơ hồ" />
+          </div>
+          <div className="impact-entries-bar" aria-label="Điểm vào theo decorator">
+            <span className="muted small">Điểm vào bị ảnh hưởng theo decorator:</span>
+            {affectedEntries.length === 0 ? (
+              <span className="muted small ce-empty-flake">Không có decorator điểm vào nào trong vùng ảnh hưởng.</span>
+            ) : (
+              <div className="chips">
+                {affectedEntries.map(([decorator, count]) => (
+                  <span key={decorator} className="chip chip-entry mono">
+                    @{decorator}: <strong>{count}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
           <p className="muted small">
             Ước lượng tĩnh: đi ngược cạnh gọi hàm tối đa {depth} bước, mức tin cậy từ{" "}
@@ -99,6 +117,8 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
                         <button className="row" onClick={() => open(n.id)} title={n.id}>
                           <KindBadge kind={n.kind} />
                           <span className="row-name">{displayName(n)}</span>
+                          {n.is_test && <span className="tag tag-test">test</span>}
+                          {n.entry_decorator && <span className="tag tag-entry mono">@{n.entry_decorator}</span>}
                           <span className="row-file">{baseName(n.path)}</span>
                         </button>
                       </li>

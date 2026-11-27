@@ -1,38 +1,55 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { showScanBloom } from "../../components/ui/ScanBloom";
 import { type FormEvent, useState } from "react";
 import { api } from "../../api/client";
+import { filesByLanguage } from "../../api/languages";
 import type { Repo } from "../../api/types";
 import { ErrorBox, Spinner } from "../../components/common";
 import { TopBar } from "../../components/TopBar";
+import { canViewRepo, currentUserOf, useAuthStore } from "../../features/auth/authStore";
 import { useExplorer } from "../../state/explorer";
 
+/**
+ * Danh sách repo trong console. Admin thấy mọi repo và thêm được repo mới; developer chỉ
+ * thấy repo admin đã cấp quyền (repoAccess) và không thêm hay quét repo.
+ */
 export function ReposPage() {
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
   const openRepo = useExplorer((s) => s.openRepo);
+  const session = useAuthStore((s) => s.session);
+  const users = useAuthStore((s) => s.users);
+  const repoAccess = useAuthStore((s) => s.repoAccess);
+  const isAdmin = currentUserOf({ session, users })?.role === "admin";
+  const visible = (repos.data ?? []).filter((r) => canViewRepo({ session, users, repoAccess }, r.id));
 
   return (
     <>
       <TopBar />
       <main className="page">
         <section className="page-intro">
-          <h1>Repo đã quét</h1>
+          <h1>Repo</h1>
           <p className="muted">
-            Chọn một repo để xem cây mã nguồn, đồ thị gọi hàm và impact. Thêm repo bằng đường dẫn thư mục trên máy chạy
-            backend.
+            {isAdmin
+              ? "Chọn một repo để xem cây mã nguồn, đồ thị gọi hàm và impact. Thêm repo bằng đường dẫn thư mục trên máy chạy backend."
+              : "Các repo admin đã cấp quyền cho bạn. Cần thêm repo? Liên hệ admin của workspace."}
           </p>
         </section>
 
-        <AddRepoForm onAdded={(repo) => openRepo(repo.id)} />
+        {isAdmin ? <AddRepoForm onAdded={(repo) => openRepo(repo.id)} /> : null}
 
         {repos.error ? (
           <ErrorBox error={repos.error} />
         ) : !repos.data ? (
           <Spinner />
-        ) : repos.data.length === 0 ? (
-          <div className="callout">Chưa có repo nào. Thêm một thư mục ở trên.</div>
+        ) : visible.length === 0 ? (
+          <div className="callout">
+            {isAdmin
+              ? "Chưa có repo nào. Thêm một thư mục ở trên."
+              : "Bạn chưa được cấp quyền xem repo nào. Liên hệ admin của workspace."}
+          </div>
         ) : (
           <ul className="repo-list">
-            {repos.data.map((r) => (
+            {visible.map((r) => (
               <li key={r.id}>
                 <RepoCard repo={r} onOpen={() => openRepo(r.id)} />
               </li>
@@ -62,15 +79,25 @@ function RepoCard({ repo, onOpen }: { repo: Repo; onOpen: () => void }) {
       )}
       {hasGraph && (
         <div className="repo-stats">
-          <Metric value={s.python_files} label="file .py" />
+          {filesByLanguage(s).map((l) => (
+            <Metric key={l.key} value={l.count} label={`file ${l.name}`} />
+          ))}
           <Metric value={s.nodes.class ?? 0} label="class" />
           <Metric value={(s.nodes.function ?? 0) + (s.nodes.method ?? 0)} label="hàm / method" />
           <Metric value={s.edges.CALLS ?? 0} label="cạnh gọi" />
           {s.parse_error_files.length > 0 && <Metric value={s.parse_error_files.length} label="file lỗi cú pháp" warn />}
         </div>
       )}
-      {repo.scanned_at && (
-        <div className="muted small">Quét lúc {new Date(repo.scanned_at).toLocaleString("vi-VN")}</div>
+      {(repo.scanned_at || repo.commit_sha) && (
+        <div className="muted small">
+          {repo.commit_sha && (
+            <>
+              Commit <code title={repo.commit_sha}>{repo.commit_sha.slice(0, 7)}</code>
+              {repo.scanned_at ? " · " : ""}
+            </>
+          )}
+          {repo.scanned_at && <>Quét lúc {new Date(repo.scanned_at).toLocaleString("vi-VN")}</>}
+        </div>
       )}
     </button>
   );
@@ -94,7 +121,10 @@ function AddRepoForm({ onAdded }: { onAdded: (repo: Repo) => void }) {
       void client.invalidateQueries({ queryKey: ["repos"] });
       setPath("");
       setName("");
-      if (repo.status === "ready") onAdded(repo);
+      if (repo.status === "ready") {
+        showScanBloom(repo);
+        onAdded(repo);
+      }
     },
   });
 

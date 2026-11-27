@@ -1,0 +1,174 @@
+/* ---------- Hệ thống Design Tokens (Light & Dark) ----------
+ * Phong cách lấy theo theme "devtool" của Magic UI (https://devtool-magicui.vercel.app/):
+ * nền gần đen ánh lam, màu chính tím lavender, viền mảnh, font Geist, bo góc nhỏ.
+ * Bảng màu đọc từ biến oklch của trang đó rồi đổi sang hex/rgb (cùng màu, trong gamut sRGB),
+ * vì test e2e và Cytoscape chỉ đọc được hex/rgb. Tên biến vẫn giữ theo dự án này.
+ * Các biến --vec-* được giữ tên để không phải sửa nơi dùng, nhưng giờ mang màu của theme mới.
+ */
+
+:root {
+  --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "Geist Mono", ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  /* Màu nền, bề mặt & chữ (Light) */
+  --bg: #f7f8fb;
+  --surface: #fdfdff;
+  --surface-2: #f0f2f4;
+  --surface-elevated: #ffffff;
+  --hover: #eceef3;
+  --border: #dee1e7;
+  --border-strong: #c7cbd1;
+  --text: #01020a;
+  --muted: #66696f;
+  --accent: #7e5de0;
+  --accent-hover: #6e47d0;
+  --accent-soft: #ebe8ff;
+  --on-accent: #f7f8fb;
+  --highlight: #e7e3ff;
+  --success: #05893e;
+  --success-soft: #dcf7e1;
+  --danger: #c92f33;
+  --danger-soft: #ffe7e4;
+  --warn: #c26f00;
+  --warn-soft: #feedc9;
+  --code-bg: #040406;
+  --code-text: #e2e5e9;
+  --code-border: #1e1f22;
+  --backdrop: rgb(1 2 10 / 50%);
+  --shadow: 0 1px 2px rgb(1 2 10 / 6%);
+  --shadow-lg: 0 10px 30px rgb(1 2 10 / 10%), 0 2px 8px rgb(1 2 10 / 6%);
+
+  /* Màu phụ cho gradient (tên --vec-* giữ lại để tương thích) */
+  --vec-gold: #009ea7;
+  --vec-gold-soft: rgb(0 158 167 / 10%);
+  --vec-glow: rgb(126 93 224 / 14%);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, rgb(126 93 224 / 12%), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, rgb(0 158 167 / 8%), transparent 68%);
+  --vec-gradient-border: linear-gradient(135deg, rgb(126 93 224 / 35%), rgb(0 158 167 / 35%));
+  --vec-card-sheen: linear-gradient(180deg, rgb(255 255 255 / 70%) 0%, rgb(255 255 255 / 0%) 100%);
+  --vec-transition: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Gradient chữ tiêu đề: tím → xanh trời → xanh ngọc */
+  --text-gradient: linear-gradient(
+    90deg,
+    #7e5de0 0%,
+    #0082d4 50%,
+    #00a081 100%
+  );
+
+  /* Gradient logo (BrandMark): bản nền sáng đậm hơn để đủ tương phản */
+  --brand-1: #7e5de0;
+  --brand-2: #2f7fe0;
+  --brand-3: #0fa58a;
+
+  /* Màu ngữ nghĩa AST & MCP */
+  --kind-directory: #a36e09;
+  --kind-directory-bg: #fbf1dc;
+  --kind-file: #636975;
+  --kind-file-bg: #eceef3;
+  --kind-class: #8b4ec4;
+  --kind-class-bg: #f4e9ff;
+  --kind-function: #008856;
+  --kind-function-bg: #d9f7e5;
+  --kind-method: #008192;
+  --kind-method-bg: #d9f5fa;
+  --kind-mcp: #c54476;
+  --kind-mcp-bg: #ffe7ed;
+
+  /* Độ tin cậy & cạnh đồ thị */
+  --conf-high: #008856;
+  --conf-medium: #c47d04;
+  --conf-low: #d33a3c;
+  --edge: #828690;
+  --edge-weak: #babec4;
+  --edge-in: #7e5de0;
+  --edge-out: #008856;
+
+  /* Kích thước & bo góc */
+  --radius: 8px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 9999px;
+  --header-h: 56px;
+  --container-max: 1200px;
+  --container-narrow: 760px;
+  --shadow-focus: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+  --grid-dot: color-mix(in srgb, var(--border-strong) 45%, transparent);
+
+  color-scheme: light;
+}
+
+/* Bộ màu tối, dùng chung cho data-theme="dark" và cho chế độ hệ thống tối. */
+:root[data-theme="dark"] {
+  --brand-1: #b8a8ff;
+  --brand-2: #6cb6ff;
+  --brand-3: #5ee6c4;
+  --bg: #0d0e12;
+  --surface: #111316;
+  --surface-2: #17181b;
+  --surface-elevated: #191b1d;
+  --hover: #1e1f22;
+  --border: #1e1f22;
+  --border-strong: #313337;
+  --text: #f7f8fb;
+  --muted: #a9abaf;
+  --accent: #b8a8ff;
+  --accent-hover: #cabfff;
+  --accent-soft: #2e2849;
+  --on-accent: #0e0f11;
+  --highlight: #2e2849;
+  --success: #5fd37f;
+  --success-soft: #15291a;
+  --danger: #f17074;
+  --danger-soft: #3f191a;
+  --warn: #eba941;
+  --warn-soft: #291d0b;
+  --code-bg: #040406;
+  --code-text: #e2e5e9;
+  --code-border: #1e1f22;
+  --backdrop: rgb(1 2 3 / 72%);
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-lg: 0 16px 40px rgb(0 0 0 / 45%), 0 4px 12px rgb(0 0 0 / 30%);
+
+  --vec-gold: #2ac4cc;
+  --vec-gold-soft: rgb(42 196 204 / 12%);
+  --vec-glow: rgb(184 168 255 / 18%);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, rgb(184 168 255 / 14%), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, rgb(42 196 204 / 9%), transparent 68%);
+  --vec-gradient-border: linear-gradient(135deg, rgb(184 168 255 / 40%), rgb(42 196 204 / 40%));
+  --vec-card-sheen: linear-gradient(180deg, rgb(255 255 255 / 4%) 0%, rgb(255 255 255 / 0%) 100%);
+
+  --text-gradient: linear-gradient(
+    90deg,
+    #b8a8ff 0%,
+    #2ba8f2 50%,
+    #2cdcaf 100%
+  );
+
+  --kind-directory: #e3b667;
+  --kind-directory-bg: #2d220f;
+  --kind-file: #acb1bb;
+  --kind-file-bg: #202226;
+  --kind-class: #cba1fa;
+  --kind-class-bg: #2c203a;
+  --kind-function: #68d7a1;
+  --kind-function-bg: #112a1d;
+  --kind-method: #65d0dc;
+  --kind-method-bg: #0b292c;
+  --kind-mcp: #f893bc;
+  --kind-mcp-bg: #391b28;
+
+  --conf-high: #68d7a1;
+  --conf-medium: #eeb154;
+  --conf-low: #f97770;
+  --edge: #7d8086;
+  --edge-weak: #45484c;
+  --edge-in: #b8a8ff;
+  --edge-out: #68d7a1;
+
+  color-scheme: dark;
+}

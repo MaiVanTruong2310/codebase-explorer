@@ -13,7 +13,10 @@ def ensure_dev_account(session: Session) -> User:
     settings = get_settings()
     tenant = session.scalar(select(Tenant).where(Tenant.slug == settings.dev_tenant_slug))
     if tenant is None:
-        tenant = Tenant(slug=settings.dev_tenant_slug, name="Tenant test (chưa có auth)")
+        # Workspace phát triển dùng gói Pro để mọi tính năng phân tích chạy được; đổi gói qua
+        # PUT /api/tenant/plan. Workspace khách tạo mới mặc định Starter (xem core.plans).
+        tenant = Tenant(slug=settings.dev_tenant_slug, name="Tenant test (chưa có auth)",
+                        plan="pro")
         session.add(tenant)
         session.flush()
     user = session.scalar(select(User).where(User.email == settings.dev_user_email))

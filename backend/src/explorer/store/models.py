@@ -38,6 +38,9 @@ class Tenant(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
+    # Gói dịch vụ, xem core.plans. Workspace mới bắt đầu ở Starter.
+    plan: Mapped[str] = mapped_column(String(20), default="starter",
+                                      server_default="starter")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 

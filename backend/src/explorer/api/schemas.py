@@ -8,6 +8,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..core.plans import PlanId
+
 Confidence = Literal["high", "medium", "low"]
 
 
@@ -21,6 +23,22 @@ class MeOut(_Out):
     role: str
     tenant_id: uuid.UUID
     auth: Literal["test-account"] = "test-account"
+
+
+class PlanOut(BaseModel):
+    """Gói của workspace hiện tại và hạn mức đang áp (xem core.plans)."""
+
+    plan: PlanId
+    name: str
+    max_repos: int | None  # None: không giới hạn
+    max_files: int
+    max_depth: int
+    features: list[str]  # tính năng phân tích nâng cao được dùng
+    repo_count: int
+
+
+class PlanIn(BaseModel):
+    plan: PlanId
 
 
 class RepoOut(_Out):

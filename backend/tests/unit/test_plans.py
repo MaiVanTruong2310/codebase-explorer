@@ -1,0 +1,77 @@
+"""Bảng hạn mức theo gói (core.plans)."""
+
+from __future__ import annotations
+
+import pytest
+
+from explorer.analysis.discover.limits import DEFAULT_MAX_FILES
+from explorer.core.errors import PlanLimitError
+from explorer.core.plans import (
+    ADVANCED_FEATURES,
+    DEFAULT_PLAN,
+    PLAN_IDS,
+    PLANS,
+    TECH_MAX_DEPTH,
+    TECH_MAX_FILES,
+    check_depth,
+    check_new_repo,
+    limits_of,
+    require_feature,
+)
+from explorer.store.queries import MAX_DEPTH
+
+
+def test_tech_limits_match_backend_constants() -> None:
+    assert TECH_MAX_FILES == DEFAULT_MAX_FILES
+    assert TECH_MAX_DEPTH == MAX_DEPTH
+    for limits in PLANS.values():
+        assert limits.max_files <= DEFAULT_MAX_FILES and limits.max_depth <= MAX_DEPTH
+
+
+def test_every_plan_is_defined_and_default_is_starter() -> None:
+    assert set(PLANS) == set(PLAN_IDS)
+    assert DEFAULT_PLAN == "starter"
+
+
+def test_unknown_plan_falls_back_to_least_privileged() -> None:
+    assert limits_of("gold") is PLANS["starter"]
+    assert limits_of("pro") is PLANS["pro"]
+
+
+def test_starter_matches_pricing_page() -> None:
+    starter = PLANS["starter"]
+    assert (starter.max_repos, starter.max_files, starter.max_depth) == (1, 500, 3)
+    assert starter.features == frozenset()
+    pro = PLANS["pro"]
+    assert (pro.max_repos, pro.max_files, pro.max_depth) == (10, 20_000, 10)
+    assert pro.features == ADVANCED_FEATURES
+    assert PLANS["teams"].max_repos is None and PLANS["enterprise"].max_repos is None
+
+
+def test_starter_blocks_advanced_features_and_deep_graph() -> None:
+    starter = PLANS["starter"]
+    for feature in ADVANCED_FEATURES:
+        with pytest.raises(PlanLimitError) as err:
+            require_feature(starter, feature)
+        assert err.value.plan == "starter"
+    check_depth(starter, 3)
+    with pytest.raises(PlanLimitError, match="độ sâu 3"):
+        check_depth(starter, 4)
+
+
+def test_repo_count_limit() -> None:
+    check_new_repo(PLANS["starter"], 0)
+    with pytest.raises(PlanLimitError, match="tối đa 1 repo"):
+        check_new_repo(PLANS["starter"], 1)
+    check_new_repo(PLANS["pro"], 9)
+    with pytest.raises(PlanLimitError):
+        check_new_repo(PLANS["pro"], 10)
+    check_new_repo(PLANS["teams"], 10_000)
+
+
+def test_paid_plans_allow_everything() -> None:
+    for plan in ("pro", "teams", "enterprise"):
+        limits = PLANS[plan]  # type: ignore[index]
+        for feature in ADVANCED_FEATURES:
+            require_feature(limits, feature)
+        check_depth(limits, MAX_DEPTH)

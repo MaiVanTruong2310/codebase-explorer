@@ -16,6 +16,8 @@ import {
   mcpLabel,
   splitId,
 } from "../../components/common";
+import { flakeSvg } from "../../components/ui/snowflake";
+import { useTenantPlan } from "../plan/plan";
 import { useExplorer } from "../../state/explorer";
 
 let dagreRegistered = false;
@@ -27,8 +29,13 @@ if (!dagreRegistered) {
 /** Quá ngưỡng này thì cảnh báo: dagre vẫn vẽ được nhưng khó đọc. */
 const LARGE_GRAPH = 250;
 
+/** Các mức độ sâu cho chọn trên giao diện. */
+const GRAPH_DEPTHS = [1, 2, 3, 4];
+
 export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) {
-  const depth = useExplorer((s) => s.graphDepth);
+  // Độ sâu bị kẹp theo gói của workspace (Starter ≤ 3); backend cũng chặn độ sâu vượt gói.
+  const maxDepth = Math.min(GRAPH_DEPTHS.length, useTenantPlan().data?.max_depth ?? GRAPH_DEPTHS.length);
+  const depth = Math.min(useExplorer((s) => s.graphDepth), maxDepth);
   const minConfidence = useExplorer((s) => s.graphMinConfidence);
   const imports = useExplorer((s) => s.graphImports);
   const setGraph = useExplorer((s) => s.setGraph);
@@ -54,7 +61,11 @@ export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) 
         <Segmented
           label="Độ sâu"
           value={depth}
-          options={[1, 2, 3, 4].map((d) => ({ value: d, label: String(d), title: `${d} bước gọi` }))}
+          options={GRAPH_DEPTHS.filter((d) => d <= maxDepth).map((d) => ({
+            value: d,
+            label: String(d),
+            title: `${d} bước gọi`,
+          }))}
           onChange={(d) => setGraph({ graphDepth: d })}
         />
         <Segmented
@@ -146,8 +157,28 @@ function Legend({ contains, mcp }: { contains: boolean; mcp: boolean }) {
   );
 }
 
+let colorProbe: CanvasRenderingContext2D | null | undefined;
+
+/** Đổi màu CSS bất kỳ (kể cả oklch) sang rgb/rgba, vì Cytoscape không hiểu oklch. */
+function toRgb(color: string): string {
+  if (!color || /^(#|rgb|hsl)/i.test(color)) return color;
+  if (colorProbe === undefined) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    colorProbe = canvas.getContext("2d", { willReadFrequently: true });
+  }
+  if (!colorProbe) return color;
+  colorProbe.clearRect(0, 0, 1, 1);
+  colorProbe.fillStyle = color;
+  colorProbe.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = colorProbe.getImageData(0, 0, 1, 1).data;
+  return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+}
+
 function cssVar(name: string): string {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return name === "--font" ? raw : toRgb(raw);
 }
 
 function buildStyle(): StylesheetJson {
@@ -191,6 +222,18 @@ function buildStyle(): StylesheetJson {
         color: v("--on-accent"),
         "font-weight": "bold",
         "border-width": 2,
+        // Nút đang chọn: bông tuyết chìm sau tên và vòng sáng mờ quanh nút.
+        "background-image": `data:image/svg+xml;utf8,${encodeURIComponent(flakeSvg(v("--on-accent")))}`,
+        // Cỡ cố định lớn hơn chiều cao nút: nhánh bông tuyết lộ ra như hoa văn sau tên hàm.
+        "background-image-opacity": 0.35,
+        "background-fit": "none",
+        "background-clip": "node",
+        "background-width": "56px",
+        "background-height": "56px",
+        "underlay-color": v("--accent"),
+        "underlay-padding": 7,
+        "underlay-opacity": 0.22,
+        "underlay-shape": "round-rectangle",
       },
     },
     { selector: "node.member", style: { "border-width": 2, "border-color": v("--accent") } },
@@ -371,10 +414,30 @@ function CytoscapeGraph({
   byIdRef.current = new Map(graph.nodes.map((n) => [n.id, n]));
 
   useEffect(() => {
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => setTheme((t) => t + 1);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+    media?.addEventListener?.("change", onChange);
+
+    const observer =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver((mutations) => {
+            if (mutations.some((m) => m.attributeName === "data-theme")) {
+              onChange();
+            }
+          })
+        : null;
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+
+    return () => {
+      media?.removeEventListener?.("change", onChange);
+      observer?.disconnect();
+    };
   }, []);
 
   useEffect(() => {

@@ -13,9 +13,9 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
-from ..core.errors import InvalidQueryError, NotFoundError
+from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..store.db import make_engine, make_session_factory
-from .routers import me, nodes, repos
+from .routers import me, nodes, repos, tenant
 
 
 def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
@@ -42,6 +42,12 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     async def invalid_query(_request: Request, exc: InvalidQueryError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_400_BAD_REQUEST)
 
+    @app.exception_handler(PlanLimitError)
+    async def plan_limit(_request: Request, exc: PlanLimitError) -> JSONResponse:
+        # `code` giúp giao diện phân biệt lỗi gói với 403 khác và hiện nút nâng cấp.
+        return JSONResponse({"detail": str(exc), "code": "plan_limit", "plan": exc.plan},
+                            status.HTTP_403_FORBIDDEN)
+
     @app.exception_handler(RepoTooLargeError)
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
@@ -52,7 +58,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (me, repos, nodes):
+    for module in (me, tenant, repos, nodes):
         api.include_router(module.router)
     app.include_router(api)
 

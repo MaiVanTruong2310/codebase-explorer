@@ -1,0 +1,281 @@
+/* Khu vực Operator (/ops): dùng lại khung console, thêm KPI, bảng và form giá. */
+
+.ce-ops-badge {
+  font-size: 12px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.ce-ops-note,
+.ce-ops-alert {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 0 0 20px;
+}
+.ce-ops-note {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.ce-ops-note svg,
+.ce-ops-alert svg {
+  flex: none;
+  margin-top: 2px;
+}
+.ce-ops-alert {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.ce-ops-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.ce-ops-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.ce-ops-kpi-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.ce-ops-kpi-value {
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.ce-ops-kpi-sub,
+.ce-ops-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ce-ops-sub {
+  display: block;
+}
+
+.ce-ops-grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.ce-ops-bars {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.ce-ops-bars li {
+  display: grid;
+  grid-template-columns: 110px 1fr 36px;
+  gap: 10px;
+  align-items: center;
+  font-size: 14px;
+}
+.ce-ops-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.ce-ops-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.ce-ops-bar-value {
+  text-align: right;
+}
+
+.ce-ops-dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+.ce-ops-dl dt {
+  color: var(--muted);
+}
+.ce-ops-dl dd {
+  margin: 0;
+}
+
+.ce-ops-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 360px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 16px;
+  color: var(--muted);
+}
+.ce-ops-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 9px 0;
+  font: inherit;
+  outline: none;
+}
+.ce-ops-search:focus-within {
+  border-color: var(--accent);
+}
+
+.ce-ops-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.ce-ops-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ce-ops-table th,
+.ce-ops-table td {
+  padding: 10px 14px;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.ce-ops-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ce-ops-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.ce-ops-table .is-num {
+  text-align: right;
+  white-space: nowrap;
+}
+.ce-ops-table tr.is-warn td {
+  color: var(--warn);
+}
+
+.ce-ops-price-grid {
+  display: grid;
+  grid-template-columns: 140px 1fr 1fr;
+  gap: 12px 16px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.ce-ops-price-row {
+  display: contents;
+}
+.ce-ops-price-head {
+  font-size: 12px;
+  color: var(--muted);
+}
+.ce-ops-price-plan {
+  font-weight: 600;
+  padding-top: 8px;
+}
+.ce-ops-price-input input,
+.ce-ops-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.ce-ops-price-input input:focus,
+.ce-ops-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.ce-ops-field {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-bottom: 16px;
+}
+.ce-ops-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .ce-ops-price-grid {
+    grid-template-columns: 1fr;
+  }
+  .ce-ops-price-grid > .ce-ops-price-head,
+  .ce-ops-price-grid > span:first-child {
+    display: none;
+  }
+  .ce-ops-badge {
+    display: none;
+  }
+}
+
+/* Đăng nhập Operator: trang trống, không header/footer marketing. */
+.ce-ops-login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: var(--bg);
+}
+.ce-ops-login-card {
+  width: 100%;
+  max-width: 400px;
+  display: grid;
+  gap: 16px;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.ce-ops-login-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.ce-ops-login-head h1 {
+  margin: 0;
+  font-size: 22px;
+}
+.ce-ops-login-head p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.ce-ops-login-card .ce-ops-alert {
+  margin: 0;
+}
+.ce-ops-login-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}

@@ -51,6 +51,16 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
       <header className="panel-head">
         <div className="panel-kind">
           <KindBadge kind={node.kind} /> {kindLabel(node.kind)}
+          {node.is_test && (
+            <span className="tag tag-test" title="Bài test theo quy ước pytest">
+              test
+            </span>
+          )}
+          {node.entry_decorator && (
+            <span className="tag tag-entry mono" title="Decorator điểm vào framework">
+              @{node.entry_decorator}
+            </span>
+          )}
           <button
             className="icon-btn panel-hide"
             onClick={onHide}
@@ -77,11 +87,18 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
             <span className="chip">gọi {distinct(callees, (e) => e.target)} hàm</span>
             {refs.length > 0 && <span className="chip chip-warn">{refs.length} lời gọi mơ hồ</span>}
             {selfCall && <span className="chip" title="Có cạnh từ node này tới chính nó">↻ tự gọi</span>}
-            {node.decorators.map((d) => (
-              <span key={d} className="chip mono" title="Decorator">
-                @{d}
+            {node.entry_decorator && (
+              <span className="chip chip-entry mono" title="Decorator điểm vào có thể được framework gọi">
+                Điểm vào: @{node.entry_decorator}
               </span>
-            ))}
+            )}
+            {node.decorators
+              .filter((d) => d !== node.entry_decorator)
+              .map((d) => (
+                <span key={d} className="chip mono" title="Decorator">
+                  @{d}
+                </span>
+              ))}
           </div>
         )}
         {!isDir && view !== "impact" && (
@@ -110,11 +127,12 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
             </p>
           )}
           <Section title={isContainer ? "Được gọi từ bên ngoài" : "Được gọi bởi"} count={callers.length} defaultOpen>
-            {callers.length === 0 && node.entry_decorator && (
+            {node.entry_decorator && (
               <div className="callout callout-info">
-                Có decorator <code>@{node.entry_decorator}</code>. Nếu decorator này đăng ký hàm với framework (MCP
-                tool, route API, task, fixture…), hàm được framework gọi theo tên hoặc qua mạng, nên lời gọi không hiện
-                trong đồ thị. 0 nơi gọi ở đây không có nghĩa là hàm không được dùng.
+                Có decorator điểm vào <code>@{node.entry_decorator}</code>. Nếu decorator này đăng ký hàm với framework
+                (MCP tool, route API, task, fixture…), hàm được framework gọi theo tên hoặc qua mạng, nên lời gọi từ
+                framework không hiện trong đồ thị
+                {callers.length === 0 ? ". 0 nơi gọi ở đây không có nghĩa là hàm không được dùng." : "."}
               </div>
             )}
             <EdgeList
@@ -230,7 +248,7 @@ function EdgeList({
   currentFile: string;
   onOpen: (id: string) => void;
 }) {
-  if (edges.length === 0) return <p className="muted small">Không có lời gọi nào trong repo.</p>;
+  if (edges.length === 0) return <p className="muted small ce-empty-flake">Không có lời gọi nào trong repo.</p>;
   const rank = { high: 0, medium: 1, low: 2 } as const;
   const sorted = [...edges].sort((a, b) => rank[a.confidence ?? "low"] - rank[b.confidence ?? "low"]);
   return (
@@ -289,7 +307,7 @@ function NodeCode({ repoId, node }: { repoId: string; node: NodeInfo }) {
     return (
       <section className="code-section">
         {head(`chỉ đoạn dòng ${own.data.start_line}–${own.data.end_line} (số dòng tính từ đầu đoạn)`)}
-        <CodeView text={own.data.text} />
+        <CodeView text={own.data.text} path={fileId} />
       </section>
     );
   }
@@ -304,7 +322,7 @@ function NodeCode({ repoId, node }: { repoId: string; node: NodeInfo }) {
             ? `dòng ${highlight[0]}–${highlight[1]} được tô`
             : `${file.data.end_line} dòng`,
       )}
-      <CodeView text={file.data.text} highlight={highlight} />
+      <CodeView text={file.data.text} highlight={highlight} path={fileId} />
     </section>
   );
 }

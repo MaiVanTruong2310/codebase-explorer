@@ -2,6 +2,10 @@
 
 ID node có `/` và `::` (ví dụ `app/core.py::Engine.run`) và chỉ duy nhất trong một repo,
 nên được truyền qua query `node`, dưới `/repos/{repo_id}`.
+
+Quyền theo gói (core.plans): call graph, cây, tìm kiếm, file lân cận và code mở cho mọi gói
+nhưng độ sâu bị giới hạn; impact, tests-for, trace, changes, architecture và dead-code cần
+gói có tính năng tương ứng. Kiểm tra gói chạy trước truy vấn để không tốn công khi bị chặn.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from ...analysis.discover.code_reader import read_lines
 from ...analysis.graph import CALL_KINDS, DIRECTORY, IMPORTS, INHERITS, MCP
+from ...core.plans import check_depth, require_feature
 from ...store.queries import (
     MAX_DEPTH,
     MAX_PATHS,
@@ -29,7 +34,7 @@ from ...store.queries import (
     tests_for,
     trace,
 )
-from ..deps import ScopeDep
+from ..deps import PlanDep, ScopeDep
 from ..schemas import (
     ArchitectureOut,
     ChangesIn,
@@ -68,7 +73,7 @@ def node_info(scope: ScopeDep, node: str = NodeParam) -> NodeOut:
 
 
 @router.get("/graph")
-def graph(scope: ScopeDep, node: str = NodeParam,
+def graph(scope: ScopeDep, plan: PlanDep, node: str = NodeParam,
           depth: int = Query(default=1, ge=1, le=MAX_DEPTH),
           min_confidence: Confidence = "low",
           imports: bool = Query(default=False, description="kèm cạnh IMPORTS"),
@@ -76,6 +81,7 @@ def graph(scope: ScopeDep, node: str = NodeParam,
           members: bool = Query(default=True,
                                 description="class/file: tính cả method, hàm bên trong")) -> GraphOut:
     """Thư mục không có cạnh (chỉ chứa node con), nên trả 400 thay vì đồ thị rỗng."""
+    check_depth(plan, depth)
     if get_node(scope, node).kind == DIRECTORY:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "thư mục không có cạnh: chọn file, class hoặc hàm")
@@ -88,13 +94,15 @@ def graph(scope: ScopeDep, node: str = NodeParam,
 
 
 @router.get("/impact")
-def impact_of(scope: ScopeDep, node: str = NodeParam,
+def impact_of(scope: ScopeDep, plan: PlanDep, node: str = NodeParam,
               depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
               min_confidence: Confidence = "medium",
               limit: int = Query(default=200, ge=1, le=MAX_LIMIT),
               follow_overrides: bool = Query(
                   default=True, description="đi qua method ghi đè (OVERRIDES) tới nơi gọi "
                                             "method của interface hoặc lớp cha")) -> ImpactOut:
+    require_feature(plan, "impact")
+    check_depth(plan, depth)
     result = impact(scope, node, depth, min_confidence, follow_overrides)
     affected = result.affected[:limit]
     refs = result.possible_refs[:limit]
@@ -120,7 +128,7 @@ def file_neighbors_of(scope: ScopeDep, node: str = NodeParam,
 
 
 @router.get("/tests-for")
-def tests_for_node(scope: ScopeDep, node: str = NodeParam,
+def tests_for_node(scope: ScopeDep, plan: PlanDep, node: str = NodeParam,
                    depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
                    min_confidence: Confidence = "medium",
                    limit: int = Query(default=200, ge=1, le=MAX_LIMIT),
@@ -130,6 +138,8 @@ def tests_for_node(scope: ScopeDep, node: str = NodeParam,
                    ) -> TestsForOut:
     """Bài test đi tới `node` (và mọi node bên trong) qua cạnh gọi. Liên kết tĩnh, không
     phải độ phủ khi chạy: xem `limitations` trong kết quả."""
+    require_feature(plan, "tests_for")
+    check_depth(plan, depth)
     result = tests_for(scope, node, depth, min_confidence, follow_overrides)
     tests = result.tests[:limit]
     return TestsForOut(
@@ -140,7 +150,7 @@ def tests_for_node(scope: ScopeDep, node: str = NodeParam,
 
 
 @router.get("/trace")
-def trace_path(scope: ScopeDep,
+def trace_path(scope: ScopeDep, plan: PlanDep,
                source: str = Query(min_length=1, description="id node nguồn"),
                target: str = Query(min_length=1, description="id node đích"),
                depth: int = Query(default=5, ge=1, le=MAX_DEPTH),
@@ -151,22 +161,26 @@ def trace_path(scope: ScopeDep,
                                              "method ghi đè nó")) -> TraceOut:
     """Tối đa `k_paths` đường gọi ngắn nhất từ `source` tới `target`. Thư mục, hoặc nguồn
     và đích chứa nhau, trả 400."""
+    require_feature(plan, "trace")
+    check_depth(plan, depth)
     return TraceOut.model_validate(trace(scope, source, target, depth, min_confidence, k_paths,
                                          follow_overrides))
 
 
 @router.get("/architecture")
-def architecture_of(scope: ScopeDep, min_confidence: Confidence = "medium",
+def architecture_of(scope: ScopeDep, plan: PlanDep, min_confidence: Confidence = "medium",
                     limit: int = Query(default=20, ge=1, le=200)) -> ArchitectureOut:
     """Tổng quan repo: số node và cạnh, điểm nóng theo fan-in, vòng import, điểm vào."""
+    require_feature(plan, "architecture")
     return ArchitectureOut.model_validate(architecture(scope, min_confidence, limit))
 
 
 @router.get("/dead-code")
-def dead_code_of(scope: ScopeDep,
+def dead_code_of(scope: ScopeDep, plan: PlanDep,
                  limit: int = Query(default=200, ge=1, le=MAX_LIMIT)) -> DeadCodeOut:
     """Hàm và method không có lời gọi nào tới trong đồ thị. Chỉ là ứng viên để xem lại:
     đọc `limitations` trước khi xóa gì."""
+    require_feature(plan, "dead_code")
     result = dead_code(scope)
     shown = result.candidates[:limit]
     return DeadCodeOut(total=result.total,
@@ -176,9 +190,11 @@ def dead_code_of(scope: ScopeDep,
 
 
 @router.post("/changes")
-def changes_of(scope: ScopeDep, body: ChangesIn) -> ChangesOut:
+def changes_of(scope: ScopeDep, plan: PlanDep, body: ChangesIn) -> ChangesOut:
     """Từ các dòng đã sửa (ví dụ lấy từ `git diff --unified=0`) tới node bị sửa, vùng ảnh
     hưởng và bài test liên quan. Số dòng phải khớp với phiên bản đã quét."""
+    require_feature(plan, "impact")
+    check_depth(plan, body.depth)
     result = changes(scope, [FileChange(f.path, tuple(f.lines)) for f in body.files],
                      body.depth, body.min_confidence)
     affected = result.affected[:body.limit]

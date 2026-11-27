@@ -1,0 +1,101 @@
+"""Gói dịch vụ của workspace (tenant) và quyền tương ứng.
+
+Hạn mức phải khớp mô tả trên trang Bảng giá
+(`frontend/src/features/pricing/pricingData.ts`, `PLAN_SUMMARY`); đổi một bên thì đổi cả
+bên kia. Số người (seat) chưa áp vì chưa có đăng nhập.
+
+Router gọi các hàm `require_*` / `check_*`; vi phạm ném `PlanLimitError`, app trả 403.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, get_args
+
+from .errors import PlanLimitError
+
+PlanId = Literal["starter", "pro", "teams", "enterprise"]
+PLAN_IDS: tuple[PlanId, ...] = get_args(PlanId)
+
+# Workspace tạo mới (khách tự đăng ký) bắt đầu ở Starter.
+DEFAULT_PLAN: PlanId = "starter"
+
+# Tính năng phân tích nâng cao; call graph, cây, tìm kiếm, file lân cận và xem code thì gói
+# nào cũng có.
+Feature = Literal["impact", "tests_for", "trace", "architecture", "dead_code"]
+ADVANCED_FEATURES: frozenset[Feature] = frozenset(get_args(Feature))
+
+# Giới hạn kỹ thuật chung, phải bằng `analysis/discover/limits.py::DEFAULT_MAX_FILES` và
+# `store/queries/rows.py::MAX_DEPTH` (có test kiểm tra). Không import trực tiếp để `core`
+# không phụ thuộc `analysis` và `store`.
+TECH_MAX_FILES = 20_000
+TECH_MAX_DEPTH = 10
+
+PLAN_NAMES: dict[PlanId, str] = {
+    "starter": "Starter (Free)",
+    "pro": "Pro",
+    "teams": "Teams",
+    "enterprise": "Enterprise BYOK",
+}
+
+FEATURE_NAMES: dict[Feature, str] = {
+    "impact": "phân tích ảnh hưởng (impact)",
+    "tests_for": "tìm bài test liên quan (tests-for)",
+    "trace": "truy vết đường gọi (trace)",
+    "architecture": "tổng quan kiến trúc",
+    "dead_code": "tìm code chết (dead-code)",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PlanLimits:
+    plan: PlanId
+    max_repos: int | None  # None: không giới hạn
+    max_files: int  # số file mã nguồn mỗi repo
+    max_depth: int  # độ sâu duyệt đồ thị
+    features: frozenset[Feature]
+
+    @property
+    def name(self) -> str:
+        return PLAN_NAMES[self.plan]
+
+
+PLANS: dict[PlanId, PlanLimits] = {
+    "starter": PlanLimits("starter", max_repos=1, max_files=500, max_depth=3,
+                          features=frozenset()),
+    "pro": PlanLimits("pro", max_repos=10, max_files=TECH_MAX_FILES,
+                      max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+    "teams": PlanLimits("teams", max_repos=None, max_files=TECH_MAX_FILES,
+                        max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+    # Bảng giá ghi "tùy chỉnh theo hợp đồng"; tới khi có hợp đồng thì dùng giới hạn kỹ thuật.
+    "enterprise": PlanLimits("enterprise", max_repos=None, max_files=TECH_MAX_FILES,
+                             max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+}
+
+
+def limits_of(plan: str) -> PlanLimits:
+    """Giá trị lạ trong DB rơi về gói mặc định (ít quyền nhất), không mở rộng quyền."""
+    for limits in PLANS.values():
+        if limits.plan == plan:
+            return limits
+    return PLANS[DEFAULT_PLAN]
+
+
+def require_feature(limits: PlanLimits, feature: Feature) -> None:
+    if feature not in limits.features:
+        raise PlanLimitError(
+            f"Gói {limits.name} chưa có {FEATURE_NAMES[feature]}. Nâng cấp lên Pro để dùng; "
+            "có thể dùng thử trong Demo Sandbox.", limits.plan)
+
+
+def check_depth(limits: PlanLimits, depth: int) -> None:
+    if depth > limits.max_depth:
+        raise PlanLimitError(
+            f"Gói {limits.name} chỉ duyệt đồ thị tới độ sâu {limits.max_depth}.", limits.plan)
+
+
+def check_new_repo(limits: PlanLimits, current_repos: int) -> None:
+    if limits.max_repos is not None and current_repos >= limits.max_repos:
+        raise PlanLimitError(
+            f"Gói {limits.name} cho tối đa {limits.max_repos} repo; workspace đã có "
+            f"{current_repos}. Xóa bớt repo hoặc nâng cấp gói.", limits.plan)
