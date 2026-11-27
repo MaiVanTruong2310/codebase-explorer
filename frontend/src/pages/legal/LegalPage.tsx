@@ -81,7 +81,7 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       heading: "5. Dữ liệu nhận từ Google và GitHub",
       paragraphs: [
         "Khi bạn chọn đăng nhập bằng Google, ứng dụng chỉ xin các quyền openid, email và profile. Khi bạn chọn đăng nhập bằng GitHub, ứng dụng chỉ xin quyền đọc địa chỉ email của bạn. Thông tin này chỉ dùng để xác minh bạn là ai, tạo hoặc đăng nhập đúng tài khoản, hiển thị tên và email trong ứng dụng, và liên kết nhiều cách đăng nhập vào cùng một tài khoản khi email đã xác minh trùng khớp.",
-        "Việc Codebase Explorer sử dụng và chuyển giao thông tin nhận từ các API của Google tuân thủ Chính sách Dữ liệu Người dùng của Google API Services (Google API Services User Data Policy), bao gồm các yêu cầu Sử dụng Hạn chế (Limited Use). Hiện tại chúng tôi không dùng dữ liệu này để quảng cáo, không bán, và không chuyển cho bên thứ ba ngoài các nhà cung cấp hạ tầng nêu ở mục 6.",
+        "Việc Codebase Explorer sử dụng và chuyển giao thông tin nhận từ các API của Google tuân thủ Chính sách Dữ liệu Người dùng của Google API Services (Google API Services User Data Policy), bao gồm các yêu cầu Sử dụng Hạn chế (Limited Use). ZeroSalary cam kết không bán và không làm lộ thông tin của bạn. Chúng tôi không dùng dữ liệu này để quảng cáo, không dùng vào mục đích đánh cắp thông tin hoặc khi chưa có sự cho phép của bạn, và không chuyển cho bên thứ ba ngoài các nhà cung cấp hạ tầng nêu ở mục 6.",
       ],
     },
     {
@@ -89,6 +89,7 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       heading: "6. Nhà cung cấp hạ tầng",
       paragraphs: [
         "Để vận hành dịch vụ, dữ liệu tài khoản được xử lý bởi Vercel (lưu trữ giao diện web), Railway (máy chủ ứng dụng, khu vực Singapore) và Supabase (cơ sở dữ liệu PostgreSQL, khu vực Singapore). Dữ liệu tài khoản vì vậy được lưu và xử lý bên ngoài Việt Nam.",
+        "Chúng tôi chỉ chuyển dữ liệu ra nước ngoài để vận hành dịch vụ. Khi bạn đăng ký và đồng ý Điều khoản dịch vụ, hoặc đăng nhập và tiếp tục sử dụng dịch vụ, bạn đồng ý để dữ liệu tài khoản của mình được xử lý ở nước ngoài như nêu trên. Chúng tôi hướng tới tuân thủ quy định của pháp luật Việt Nam về bảo vệ dữ liệu cá nhân, bao gồm Nghị định 13/2023/NĐ-CP.",
       ],
     },
     {
@@ -104,14 +105,15 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       heading: "8. Thời gian lưu giữ và quyền của bạn",
       paragraphs: [
         "Bạn có thể xem và thu hồi các phiên đăng nhập đang hoạt động, đổi mật khẩu, và gỡ liên kết GitHub hoặc Google khỏi tài khoản ngay trong ứng dụng. Lời mời hết hạn sau 7 ngày nếu không được chấp nhận.",
-        "Bản Beta chưa có chức năng tự xóa tài khoản. Để yêu cầu xóa tài khoản và dữ liệu liên quan, hãy gửi yêu cầu qua trang Liên hệ. Trong giai đoạn Beta, chúng tôi chưa cam kết một thời hạn xử lý cụ thể nhưng sẽ xử lý trong thời gian hợp lý. Dữ liệu tài khoản được giữ trong thời gian tài khoản còn hoạt động.",
+        "Hiện chưa có chức năng tự xóa tài khoản trong ứng dụng. Để yêu cầu xóa tài khoản và dữ liệu liên quan, hãy gửi email tới maitruong23102005@gmail.com. Trong giai đoạn Beta, chúng tôi chưa cam kết một thời hạn xử lý cụ thể nhưng sẽ xử lý trong thời gian hợp lý.",
+        "Dữ liệu tài khoản được giữ trong thời gian tài khoản còn hoạt động. Sau khi bạn xóa tài khoản hoặc ngừng sử dụng dịch vụ, chúng tôi giữ dữ liệu trong tối đa 6 tháng rồi xóa.",
       ],
     },
     {
       id: "privacy-contact",
       heading: "9. Liên hệ và cập nhật",
       paragraphs: [
-        "Dịch vụ đang ở giai đoạn Beta và do nhóm phát triển Codebase Explorer vận hành. Mọi câu hỏi về quyền riêng tư vui lòng gửi qua trang Liên hệ của ứng dụng. Chúng tôi sẽ cập nhật trang này khi cách xử lý dữ liệu thay đổi. Cập nhật lần cuối: 27/11/2026.",
+        "Codebase Explorer đang ở giai đoạn Beta và do ZeroSalary vận hành. Mọi câu hỏi về quyền riêng tư vui lòng gửi tới maitruong23102005@gmail.com hoặc qua trang Liên hệ của ứng dụng. Chúng tôi sẽ cập nhật trang này khi cách xử lý dữ liệu thay đổi. Áp dụng từ ngày 27/11/2026.",
       ],
     },
   ],
