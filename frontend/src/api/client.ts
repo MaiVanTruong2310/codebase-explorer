@@ -111,6 +111,12 @@ export const api = {
   repo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   addRepo: (path: string, name?: string) =>
     request<Repo>("/repos", { method: "POST", body: JSON.stringify({ path, name: name || undefined }) }),
+  /** Quét repo GitHub công khai (POST /repos/github, khớp `RepoGitHubCreate`). */
+  addGitHubRepo: (url: string, name?: string, ref?: string) =>
+    request<Repo>("/repos/github", {
+      method: "POST",
+      body: JSON.stringify({ url, name: name || undefined, ref: ref || undefined }),
+    }),
   rescan: (repoId: string) => request<Repo>(`/repos/${repoId}/scan`, { method: "POST" }),
   tree: (repoId: string, parent: string) =>
     request<NodeInfo[]>(`/repos/${repoId}/tree?${query({ parent })}`),

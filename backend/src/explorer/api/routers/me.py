@@ -7,58 +7,112 @@ import uuid
 from fastapi import APIRouter, HTTPException, Response, status
 
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
+from ...auth.onboarding import OnboardingError, complete_onboarding, onboarding_step
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
 from ...auth.sessions import list_sessions, revoke_all, revoke_session
+from ...auth.workspaces import active_membership
 from ...core.errors import NotFoundError
 from ...store.models import User
-from ..auth_schemas import MeOut, PasswordChangeIn, ProfileIn, SessionOut
-from ..deps import Principal, PrincipalDep, SessionDep
+from ..auth_schemas import (
+    MeOut,
+    OnboardingIn,
+    OnboardingStep,
+    PasswordChangeIn,
+    ProfileIn,
+    SessionOut,
+    workspace_role,
+)
+from ..deps import Account, AccountDep, Principal, SessionDep
 
 router = APIRouter(prefix="/me", tags=["me"])
 
 
-def me_out(session: SessionDep, principal: Principal) -> MeOut:
-    user, tenant = principal.user, principal.tenant
+def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
+    """Hồ sơ tài khoản và workspace đang chọn (các trường tenant_* là None khi chưa có)."""
+    user, tenant, membership = who.user, who.tenant, who.membership
     github = identity_of(session, user, "github")
     google = identity_of(session, user, "google")
+    step = onboarding_step(user, has_workspace=tenant is not None)
     return MeOut(id=user.id, email=user.email, name=user.name, job_title=user.job_title,
-                 role=user.role, tenant_id=tenant.id, tenant_name=tenant.name,
-                 tenant_slug=tenant.slug, plan=tenant.plan,
+                 role=workspace_role(membership.role) if membership else None,
+                 tenant_id=tenant.id if tenant else None,
+                 tenant_name=tenant.name if tenant else None,
+                 tenant_slug=tenant.slug if tenant else None,
+                 plan=tenant.plan if tenant else None,
                  has_password=user.password_hash is not None,
                  github_login=github.login if github else None,
                  google_email=google.login if google else None,
-                 auth="session" if principal.session is not None else "test-account")
+                 auth="session" if who.session is not None else "test-account",
+                 onboarding=_onboarding_step(step))
 
 
-def _require_session(principal: Principal) -> uuid.UUID:
-    if principal.session is None:
+def _onboarding_step(value: str | None) -> OnboardingStep | None:
+    if value == "workspace":
+        return "workspace"
+    if value == "profile":
+        return "profile"
+    return None
+
+
+def _require_session(who: Account | Principal) -> uuid.UUID:
+    if who.session is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "tài khoản test không có phiên đăng nhập")
-    return principal.session.id
+    return who.session.id
 
 
 @router.get("")
-def me(session: SessionDep, principal: PrincipalDep) -> MeOut:
-    return me_out(session, principal)
+def me(session: SessionDep, account: AccountDep) -> MeOut:
+    return me_out(session, account)
 
 
 @router.patch("")
-def update_profile(body: ProfileIn, session: SessionDep, principal: PrincipalDep) -> MeOut:
-    user = principal.user
+def update_profile(body: ProfileIn, session: SessionDep, account: AccountDep) -> MeOut:
+    user = account.user
     if body.name is not None:
         user.name = body.name.strip()
     if "job_title" in body.model_fields_set:
         user.job_title = (body.job_title or "").strip() or None
     session.commit()
-    return me_out(session, principal)
+    return me_out(session, account)
+
+
+@router.post("/onboarding")
+def onboarding(body: OnboardingIn, session: SessionDep, account: AccountDep) -> MeOut:
+    """Hoàn tất hồ sơ sau lần đăng nhập đầu bằng GitHub/Google (auth/onboarding.py). Bước
+    `workspace` tạo workspace mới (người dùng là owner) và chuyển phiên sang đó.
+
+    409 khi tài khoản không còn bước nào cần làm; 400 khi thiếu dữ liệu hoặc chưa đồng ý
+    điều khoản."""
+    user = account.user
+    has_workspace = account.tenant is not None
+    if onboarding_step(user, has_workspace=has_workspace) is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "tài khoản đã hoàn tất hồ sơ")
+    try:
+        created = complete_onboarding(session, user, has_workspace=has_workspace,
+                                      name=body.name, job_title=body.job_title,
+                                      company_name=body.company_name,
+                                      accepted_terms=body.accept_terms)
+    except OnboardingError as exc:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    tenant, membership = account.tenant, account.membership
+    if created is not None:
+        if account.session is not None:
+            account.session.tenant_id = created
+        row = active_membership(session, created, user.id)
+        assert row is not None
+        tenant, membership = row.tenant, row.membership
+    session.commit()
+    return me_out(session, Account(user, account.session, tenant, membership))
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(body: PasswordChangeIn, session: SessionDep,
-                    principal: PrincipalDep) -> Response:
+                    account: AccountDep) -> Response:
     """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại)."""
-    current = _require_session(principal)
-    user: User = principal.user
+    current = _require_session(account)
+    user: User = account.user
     if not verify_password(user.password_hash, body.current_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "mật khẩu hiện tại không đúng")
     try:
@@ -71,25 +125,25 @@ def change_password(body: PasswordChangeIn, session: SessionDep,
 
 
 @router.get("/sessions")
-def sessions(session: SessionDep, principal: PrincipalDep) -> list[SessionOut]:
-    current = principal.session.id if principal.session else None
+def sessions(session: SessionDep, account: AccountDep) -> list[SessionOut]:
+    current = account.session.id if account.session else None
     return [SessionOut.model_validate(s).model_copy(update={"current": s.id == current})
-            for s in list_sessions(session, principal.user.id)]
+            for s in list_sessions(session, account.user.id)]
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
-def revoke(session_id: uuid.UUID, session: SessionDep, principal: PrincipalDep) -> Response:
-    if not revoke_session(session, principal.user.id, session_id):
+def revoke(session_id: uuid.UUID, session: SessionDep, account: AccountDep) -> Response:
+    if not revoke_session(session, account.user.id, session_id):
         raise NotFoundError("session")
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/identities/{provider}", status_code=status.HTTP_204_NO_CONTENT)
-def unlink(provider: Provider, session: SessionDep, principal: PrincipalDep) -> Response:
+def unlink(provider: Provider, session: SessionDep, account: AccountDep) -> Response:
     """Gỡ liên kết GitHub hoặc Google; từ chối nếu đó là cách đăng nhập cuối cùng."""
     try:
-        removed = unlink_identity(session, principal.user, provider)
+        removed = unlink_identity(session, account.user, provider)
     except IdentityLoginError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "cần đặt mật khẩu hoặc liên kết cách đăng nhập khác trước khi "

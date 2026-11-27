@@ -1,7 +1,8 @@
 """Workspace hiện tại: xem và đổi gói dịch vụ.
 
-Bản Beta chưa có thanh toán nên đổi gói có hiệu lực ngay; chỉ admin của workspace được đổi.
-Khi có thanh toán, đổi lên gói trả phí phải đi qua bước thanh toán.
+Bản Beta chưa có thanh toán nên đổi gói có hiệu lực ngay; chỉ owner của workspace được đổi
+(như mục Billing của Supabase). Khi có thanh toán, đổi lên gói trả phí phải đi qua bước
+thanh toán.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from fastapi import APIRouter
 
 from ...core.plans import PlanLimits, limits_of
 from ...tenancy import count_repos
-from ..deps import AdminDep, ContextDep, SessionDep, TenantDep
+from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep
 from ..schemas import PlanIn, PlanOut
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
@@ -28,7 +29,7 @@ def get_plan(tenant: TenantDep, session: SessionDep, ctx: ContextDep) -> PlanOut
 
 
 @router.put("/plan")
-def set_plan(body: PlanIn, admin: AdminDep, session: SessionDep) -> PlanOut:
+def set_plan(body: PlanIn, admin: OwnerDep, session: SessionDep) -> PlanOut:
     """Hạ gói không xóa repo: repo vượt hạn mức vẫn xem được call graph trong giới hạn gói
     mới, nhưng không thêm được repo mới cho tới khi số repo nằm trong hạn mức."""
     admin.tenant.plan = body.plan

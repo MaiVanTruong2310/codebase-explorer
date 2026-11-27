@@ -13,42 +13,22 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import Engine
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from explorer.api.main import create_app
 from explorer.api.routers import auth as auth_router
 from explorer.auth.github import GitHubOAuth
 from explorer.auth.google import GoogleOAuth
 from explorer.auth.sessions import COOKIE_NAME
 from explorer.core.config import Settings, get_settings
-from explorer.store.db import make_session_factory
+from explorer.store.models import User
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]
 PASSWORD = "mat-khau-du-dai-1"
 ORIGIN = {"Origin": "http://localhost:5173"}
 
 
-@pytest.fixture()
-def app_factory(engine: Engine, session: Session) -> Iterator[Callable[[], TestClient]]:
-    """Mỗi lần gọi tạo một client riêng (một trình duyệt riêng, kho cookie riêng)."""
-    app = create_app(make_session_factory(engine))
-    clients: list[TestClient] = []
-
-    def make() -> TestClient:
-        c = TestClient(app, follow_redirects=False)
-        c.__enter__()
-        clients.append(c)
-        return c
-
-    yield make
-    for c in clients:
-        c.__exit__(None, None, None)
-
-
-@pytest.fixture()
-def no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "dev_auth_fallback", False)
+# Fixture `app_factory` và `no_fallback` nằm ở tests/conftest.py.
 
 
 def register(c: TestClient, email: str = "admin@acme.vn",
@@ -74,7 +54,7 @@ def invite_and_accept(admin: TestClient, member: TestClient, email: str,
 def test_register_login_logout(app_factory: Callable[[], TestClient], no_fallback: None) -> None:
     c = app_factory()
     me = register(c, email="Admin@Acme.VN")
-    assert me["auth"] == "session" and me["role"] == "admin"
+    assert me["auth"] == "session" and me["role"] == "owner"  # người tạo workspace là owner
     assert me["email"] == "admin@acme.vn" and me["tenant_name"] == "Acme Việt Nam"
     assert me["tenant_slug"] == "acme-viet-nam" and me["has_password"] is True
     assert c.cookies.get(COOKIE_NAME)
@@ -192,7 +172,7 @@ def test_invite_reissue_and_revoke(app_factory: Callable[[], TestClient],
     assert statuses == ["revoked", "revoked"]
 
 
-def test_last_admin_and_deactivate(app_factory: Callable[[], TestClient],
+def test_last_owner_and_deactivate(app_factory: Callable[[], TestClient],
                                    no_fallback: None) -> None:
     admin = app_factory()
     me = register(admin)
@@ -200,20 +180,31 @@ def test_last_admin_and_deactivate(app_factory: Callable[[], TestClient],
                        json={"role": "developer"}).status_code == 409
     assert admin.patch(f"/api/admin/users/{me['id']}",
                        json={"is_active": False}).status_code == 409
+    assert admin.delete(f"/api/admin/users/{me['id']}").status_code == 409
 
     member = app_factory()
     dev = invite_and_accept(admin, member, "dev@acme.vn")
-    assert member.get("/api/me").status_code == 200
+    assert member.get("/api/repos").status_code == 200
     res = admin.patch(f"/api/admin/users/{dev['id']}", json={"is_active": False})
     assert res.status_code == 200 and res.json()["is_active"] is False
-    assert member.get("/api/me").status_code == 401  # phiên bị thu hồi ngay
+    # Khoá trong workspace, không khoá tài khoản: vẫn đăng nhập, nhưng không còn workspace.
+    me_dev = member.get("/api/me").json()
+    assert me_dev["tenant_id"] is None and me_dev["onboarding"] == "workspace"
+    assert member.get("/api/repos").status_code == 409
     assert member.post("/api/auth/login", json={"email": "dev@acme.vn",
-                                                "password": PASSWORD}).status_code == 401
+                                                "password": PASSWORD}).status_code == 200
 
     promoted = admin.patch(f"/api/admin/users/{dev['id']}",
                            json={"role": "admin", "is_active": True})
-    assert promoted.json()["role"] == "admin"
-    # Đã có hai admin, giờ hạ quyền một người được.
+    assert promoted.json()["role"] == "admin" and promoted.json()["is_active"] is True
+    # Admin không đụng được owner, cũng không tự trao vai trò owner.
+    assert member.patch(f"/api/admin/users/{me['id']}",
+                        json={"role": "developer"}).status_code == 403
+    assert member.patch(f"/api/admin/users/{dev['id']}",
+                        json={"role": "owner"}).status_code == 403
+    # Owner trao owner cho người khác, rồi mới tự hạ quyền được.
+    assert admin.patch(f"/api/admin/users/{dev['id']}",
+                       json={"role": "owner"}).status_code == 200
     assert admin.patch(f"/api/admin/users/{me['id']}",
                        json={"role": "developer"}).status_code == 200
 
@@ -341,10 +332,12 @@ def test_github_signup_login_and_conflicts(app_factory: Callable[[], TestClient]
     github.add("c1", 1001, "an-dev", [("An@Example.com", True)])
     c = app_factory()
     loc = _location(github_flow(c, "c1"))
-    assert loc.path == "/app"
+    assert loc.path == "/welcome"  # tài khoản mới phải hoàn tất hồ sơ trước
     me = c.get("/api/me").json()
     assert me["github_login"] == "an-dev" and me["has_password"] is False
-    assert me["role"] == "admin" and me["email"] == "an@example.com"
+    # Không tự tạo workspace: tài khoản mới chưa có vai trò, phải tự tạo workspace.
+    assert me["role"] is None and me["tenant_id"] is None and me["email"] == "an@example.com"
+    assert me["onboarding"] == "workspace"
 
     again = app_factory()
     _location(github_flow(again, "c1"))
@@ -383,7 +376,7 @@ def test_github_invite_requires_matching_email(app_factory: Callable[[], TestCli
 
     github.add("right", 2002, "dev", [("ca-nhan@example.com", True), ("dev@acme.vn", True)])
     member = app_factory()
-    assert _location(github_flow(member, "right", invite=token)).path == "/app"
+    assert _location(github_flow(member, "right", invite=token)).path == "/welcome"
     me = member.get("/api/me").json()
     assert me["role"] == "developer" and me["tenant_id"] == admin.get("/api/me").json()[
         "tenant_id"]
@@ -400,7 +393,7 @@ def test_github_link_and_unlink(app_factory: Callable[[], TestClient], github: F
     assert c.get("/api/me").json()["github_login"] == "admin-gh"
 
     other = app_factory()
-    register(other, email="b@b.vn", company="B")
+    register(other, email="b@b.vn", company="Bê")
     loc = _location(github_flow(other, "l1", mode="link"))
     assert loc.params["error"] == "github_linked_elsewhere"
 
@@ -466,10 +459,10 @@ def test_google_signup_login_and_rules(app_factory: Callable[[], TestClient],
                                        google: FakeGoogle, no_fallback: None) -> None:
     google.add("g1", "sub-1", "Lan@Gmail.com")
     c = app_factory()
-    assert _location(google_flow(c, "g1")).path == "/app"
+    assert _location(google_flow(c, "g1")).path == "/welcome"
     me = c.get("/api/me").json()
     assert me["google_email"] == "lan@gmail.com" and me["email"] == "lan@gmail.com"
-    assert me["role"] == "admin" and me["has_password"] is False and me["plan"] == "starter"
+    assert me["role"] is None and me["has_password"] is False and me["plan"] is None
 
     again = app_factory()
     _location(google_flow(again, "g1"))
@@ -512,7 +505,7 @@ def test_google_link_alongside_github(app_factory: Callable[[], TestClient],
     assert c.delete("/api/me/identities/github").status_code == 204
     assert c.delete("/api/me/identities/google").status_code == 409
     other = app_factory()
-    assert _location(google_flow(other, "k1")).path == "/app"
+    assert _location(google_flow(other, "k1")).path == "/welcome"
     assert other.get("/api/me").json()["id"] == me["id"]
 
 
@@ -523,3 +516,86 @@ def test_providers_reflect_configuration(app_factory: Callable[[], TestClient],
                                                    "google": True}
     c.app.dependency_overrides.clear()  # type: ignore[attr-defined]
     assert c.get("/api/auth/google/start").status_code == 404
+
+
+# --- Hoàn tất hồ sơ sau lần đầu đăng nhập bằng GitHub/Google ---
+
+def _db_user(session: Session, email: str) -> User:
+    session.expire_all()
+    user = session.scalar(select(User).where(User.email == email))
+    assert user is not None
+    return user
+
+
+def test_onboarding_after_github_signup(app_factory: Callable[[], TestClient],
+                                        github: FakeGitHub, session: Session,
+                                        no_fallback: None) -> None:
+    github.add("o1", 4001, "an-dev", [("an@example.com", True)])
+    c = app_factory()
+    assert _location(github_flow(c, "o1")).path == "/welcome"
+    me = c.get("/api/me").json()
+    assert me["onboarding"] == "workspace" and me["tenant_name"] is None
+    assert c.get("/api/repos").status_code == 409  # chưa có workspace
+    assert c.get("/api/workspaces").json() == []
+    assert _db_user(session, "an@example.com").terms_accepted_at is None
+
+    body = {"name": "Nguyễn Văn An", "company_name": "Công ty Ánh Dương",
+            "job_title": "  Backend Lead ", "accept_terms": False}
+    res = c.post("/api/me/onboarding", json=body)
+    assert res.status_code == 400  # chưa đồng ý điều khoản
+    res = c.post("/api/me/onboarding", json={**body, "company_name": " a ",
+                                              "accept_terms": True})
+    assert res.status_code == 400  # tên workspace quá ngắn
+    assert c.get("/api/me").json()["onboarding"] == "workspace"  # không lưu gì
+
+    res = c.post("/api/me/onboarding", json={**body, "accept_terms": True})
+    assert res.status_code == 200, res.text
+    done = res.json()
+    assert done["onboarding"] is None and done["name"] == "Nguyễn Văn An"
+    assert done["tenant_name"] == "Công ty Ánh Dương"
+    assert done["tenant_slug"] == "cong-ty-anh-duong" and done["job_title"] == "Backend Lead"
+    assert done["role"] == "owner"
+    assert c.get("/api/repos").status_code == 200  # phiên đã chuyển sang workspace mới
+    assert _db_user(session, "an@example.com").terms_accepted_at is not None
+
+    # Làm lần nữa thì 409. Đăng nhập lại vẫn về /welcome (trang tự chuyển vào console), và
+    # /api/me không còn bước nào cần làm.
+    assert c.post("/api/me/onboarding", json={**body, "accept_terms": True}).status_code == 409
+    again = app_factory()
+    assert _location(github_flow(again, "o1")).path == "/welcome"
+    assert again.get("/api/me").json()["onboarding"] is None
+
+
+def test_onboarding_invited_via_google_keeps_workspace(
+        app_factory: Callable[[], TestClient], google: FakeGoogle, session: Session,
+        no_fallback: None) -> None:
+    admin = app_factory()
+    register(admin)
+    link = admin.post("/api/admin/invites", json={"email": "lan@gmail.com"}).json()["link"]
+    google.add("i1", "sub-inv", "lan@gmail.com")
+    member = app_factory()
+    loc = _location(google_flow(member, "i1", invite=link.rsplit("/", 1)[1]))
+    assert loc.path == "/welcome"
+    assert member.get("/api/me").json()["onboarding"] == "profile"
+
+    # Bước `profile` bỏ qua tên workspace, không đổi được tên workspace có sẵn.
+    res = member.post("/api/me/onboarding", json={"name": "Trần Lan", "accept_terms": True,
+                                                  "company_name": "Đổi tên"})
+    assert res.status_code == 200, res.text
+    assert res.json()["tenant_name"] == "Acme Việt Nam" and res.json()["onboarding"] is None
+    assert _db_user(session, "lan@gmail.com").terms_accepted_at is not None
+
+
+def test_password_accounts_skip_onboarding(app_factory: Callable[[], TestClient],
+                                           session: Session) -> None:
+    c = app_factory()
+    res = c.post("/api/auth/register", json={"company_name": "Acme", "name": "Quản trị",
+                                             "email": "terms@acme.vn", "password": PASSWORD,
+                                             "accept_terms": True})
+    assert res.status_code == 201, res.text
+    assert res.json()["onboarding"] is None
+    assert _db_user(session, "terms@acme.vn").terms_accepted_at is not None
+    assert c.post("/api/me/onboarding",
+                  json={"name": "X Y", "accept_terms": True}).status_code == 409
+    register(app_factory(), email="old@acme.vn", company="Old")  # không gửi accept_terms
+    assert _db_user(session, "old@acme.vn").terms_accepted_at is None

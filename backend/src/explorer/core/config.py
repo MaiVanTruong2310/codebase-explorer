@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +27,16 @@ class Settings(BaseSettings):
     # Cho phép API quét một thư mục trên máy chạy backend. Chỉ dùng khi phát triển cục bộ;
     # tắt khi triển khai (khi đó repo đến từ GitHub App).
     local_scan_enabled: bool = True
+    # Cho phép thêm repo GitHub công khai theo URL (tải tarball vào thư mục tạm rồi quét).
+    # Tạm thời cho tới khi có GitHub App; chỉ đọc repo công khai, không dùng token.
+    github_scan_enabled: bool = True
+    # Giới hạn dung lượng tarball tải về (byte, đã nén). Vượt thì dừng và báo lỗi.
+    github_max_tarball_bytes: int = 200_000_000
+    # Chặn truy cập tạm thời bằng HTTP Basic cho mọi route /api (trừ /api/health) khi
+    # triển khai công khai mà chưa có auth. Để trống mật khẩu thì tắt. Không ghi giá trị
+    # này vào code hay log; đặt qua biến môi trường (Secrets Manager khi chạy trên AWS).
+    basic_auth_user: str = "explorer"
+    basic_auth_password: str = ""
 
     # Auth (docs/design/auth-and-access.md).
     # Địa chỉ giao diện: dùng để tạo link mời và chuyển hướng sau khi đăng nhập GitHub.
@@ -35,6 +46,9 @@ class Settings(BaseSettings):
                                   "http://localhost:8000", "http://127.0.0.1:8000"]
     # Cookie chỉ gửi qua HTTPS. Bật khi triển khai.
     cookie_secure: bool = False
+    # Trang tài liệu API (/docs, /openapi.json). Để trống: chỉ bật khi app_base_url là máy
+    # cục bộ, nên bản triển khai tự tắt (không lộ danh sách endpoint). Đặt true/false để ép.
+    api_docs_enabled: bool | None = None
     session_ttl_days: int = 30
     # Phiên khi người dùng bỏ chọn "ghi nhớ đăng nhập": cookie mất khi đóng trình duyệt.
     session_short_ttl_hours: int = 12
@@ -73,6 +87,14 @@ class Settings(BaseSettings):
     def google_redirect_url(self) -> str:
         return (self.google_oauth_redirect_url
                 or f"{self.app_base_url.rstrip('/')}/api/auth/google/callback")
+
+    @property
+    def docs_enabled(self) -> bool:
+        """Có mở /docs và /openapi.json không (xem `api_docs_enabled`)."""
+        if self.api_docs_enabled is not None:
+            return self.api_docs_enabled
+        host = urlsplit(self.app_base_url).hostname or ""
+        return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
 
 
 @lru_cache(maxsize=1)

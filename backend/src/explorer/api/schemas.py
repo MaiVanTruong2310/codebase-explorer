@@ -43,11 +43,22 @@ class RepoOut(_Out):
     scanned_at: datetime | None
     commit_sha: str | None = None  # commit mà đồ thị hiện có được dựng từ đó
     pipeline_version: str | None = None
+    # Repo quét từ GitHub: URL (không chứa thông tin đăng nhập) và nhánh/tag đã chọn.
+    source_url: str | None = None
+    source_ref: str | None = None
     created_at: datetime
 
 
 class RepoCreate(BaseModel):
     path: str = Field(min_length=1, description="thư mục repo trên máy chạy backend")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class RepoGitHubCreate(BaseModel):
+    url: str = Field(min_length=1, max_length=300,
+                     description="https://github.com/<owner>/<repo>, repo công khai")
+    ref: str | None = Field(default=None, min_length=1, max_length=200,
+                            description="nhánh hoặc tag; bỏ trống là nhánh mặc định")
     name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
@@ -188,6 +199,8 @@ class ChangesIn(BaseModel):
     depth: int = Field(default=5, ge=1, le=10)
     min_confidence: Confidence = "medium"
     limit: int = Field(default=200, ge=1, le=2000)
+    # Như tham số follow_overrides của /impact.
+    follow_overrides: bool = True
 
 
 class ChangesOut(BaseModel):

@@ -13,11 +13,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..auth.rate_limit import LoginLimiter
-from ..auth.rbac import is_admin
+from ..auth.rbac import is_admin, is_owner
 from ..auth.sessions import COOKIE_NAME, resolve_session
 from ..core.config import get_settings
 from ..core.plans import PlanLimits, limits_of
-from ..store.models import AuthSession, Tenant, User
+from ..store.models import AuthSession, Membership, Tenant, User
 from ..tenancy import RepoScope, TenantContext, dev_context, open_repo
 
 
@@ -31,23 +31,40 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 
 @dataclass(frozen=True, slots=True)
+class Account:
+    """Người đã đăng nhập, có thể chưa thuộc workspace nào (`tenant`, `membership` là None).
+    `session` là None khi chạy dưới tài khoản test (không có cookie)."""
+
+    user: User
+    session: AuthSession | None
+    tenant: Tenant | None
+    membership: Membership | None
+
+
+@dataclass(frozen=True, slots=True)
 class Principal:
-    """Người đang gọi API. `session` là None khi chạy dưới tài khoản test (không có cookie)."""
+    """Người đang gọi API trong workspace đang chọn; vai trò lấy từ membership của workspace
+    đó. `session` là None khi chạy dưới tài khoản test (không có cookie)."""
 
     user: User
     tenant: Tenant
     session: AuthSession | None
+    membership: Membership
+
+    @property
+    def role(self) -> str:
+        return self.membership.role
 
     @property
     def context(self) -> TenantContext:
-        return TenantContext.of(self.user)
+        return TenantContext.of(self.membership)
 
 
 def _unauthorized() -> HTTPException:
     return HTTPException(status.HTTP_401_UNAUTHORIZED, "chưa đăng nhập")
 
 
-def get_principal(request: Request, session: SessionDep) -> Principal:
+def get_account(request: Request, session: SessionDep) -> Account:
     raw = request.cookies.get(COOKIE_NAME)
     if raw:
         # Cookie sai hoặc hết hạn thì trả 401, không lùi về tài khoản test: giao diện cần
@@ -55,14 +72,25 @@ def get_principal(request: Request, session: SessionDep) -> Principal:
         active = resolve_session(session, raw)
         if active is None:
             raise _unauthorized()
-        return Principal(active.user, active.tenant, active.session)
+        return Account(active.user, active.session, active.tenant, active.membership)
     if not get_settings().dev_auth_fallback:
         raise _unauthorized()
     ctx = dev_context(session)
     user = session.get(User, ctx.user_id)
     tenant = session.scalar(select(Tenant).where(Tenant.id == ctx.tenant_id))
-    assert user is not None and tenant is not None
-    return Principal(user, tenant, None)
+    membership = session.get(Membership, (ctx.tenant_id, ctx.user_id))
+    assert user is not None and tenant is not None and membership is not None
+    return Account(user, None, tenant, membership)
+
+
+AccountDep = Annotated[Account, Depends(get_account)]
+
+
+def get_principal(account: AccountDep) -> Principal:
+    if account.tenant is None or account.membership is None:
+        # Mã ổn định để giao diện đưa người dùng tới trang tạo workspace.
+        raise HTTPException(status.HTTP_409_CONFLICT, "no_workspace")
+    return Principal(account.user, account.tenant, account.session, account.membership)
 
 
 PrincipalDep = Annotated[Principal, Depends(get_principal)]
@@ -91,12 +119,22 @@ PlanDep = Annotated[PlanLimits, Depends(get_plan)]
 
 
 def require_admin(principal: PrincipalDep) -> Principal:
+    """Owner hoặc admin của workspace đang chọn."""
     if not is_admin(principal.context):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "cần quyền admin")
     return principal
 
 
 AdminDep = Annotated[Principal, Depends(require_admin)]
+
+
+def require_owner(principal: PrincipalDep) -> Principal:
+    if not is_owner(principal.context):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "cần quyền owner")
+    return principal
+
+
+OwnerDep = Annotated[Principal, Depends(require_owner)]
 
 
 def get_scope(repo_id: uuid.UUID, session: SessionDep, ctx: ContextDep) -> RepoScope:

@@ -60,7 +60,8 @@ REFERENCES = "REFERENCES"
 CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # Tăng khi thay đổi làm đồ thị của cùng một mã nguồn khác đi; lưu theo từng lần quét.
 # 4: thêm Java (node, cạnh OVERRIDES). Đồ thị của mã nguồn Python không đổi so với 3.
-PIPELINE_VERSION = "4"
+# 5: Java giữ tham số generic (thêm cạnh qua `List<T>.get`, Optional...), `Foo::new`.
+PIPELINE_VERSION = "5"
 
 PYTHON = "python"
 JAVA = "java"

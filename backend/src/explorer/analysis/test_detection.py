@@ -27,8 +27,10 @@ TEST_LIMITATIONS = (
      "fixture của plugin không được nối."),
     "Class test lồng trong class hoặc hàm khác bị bỏ sót.",
     ("Java: bài test là method có annotation @Test, @ParameterizedTest, @RepeatedTest, "
-     "@TestFactory hoặc @TestTemplate (JUnit 4/5, TestNG). Test JUnit 3 (kế thừa TestCase, "
-     "method test* không annotation) và test chạy qua runner tự viết bị bỏ sót."),
+     "@TestFactory hoặc @TestTemplate (JUnit 4/5, TestNG), hoặc annotation tự định nghĩa "
+     "trong repo được gắn một trong các annotation đó. Test JUnit 3 (kế thừa TestCase, method "
+     "test* không annotation), annotation test định nghĩa ngoài repo và test chạy qua runner "
+     "tự viết bị bỏ sót."),
 )
 
 UNITTEST_BASE_SUFFIX = "TestCase"
@@ -36,9 +38,27 @@ JAVA_TEST_ANNOTATIONS = frozenset({"Test", "ParameterizedTest", "RepeatedTest", 
                                    "TestTemplate"})
 
 
-def is_java_test(annotations: list[str]) -> bool:
-    """Method Java là bài test nếu có annotation test (so phần cuối tên: `org.junit.Test`)."""
-    return any(a.rsplit(".", 1)[-1] in JAVA_TEST_ANNOTATIONS for a in annotations)
+def is_java_test(annotations: list[str],
+                 test_annotations: frozenset[str] = JAVA_TEST_ANNOTATIONS) -> bool:
+    """Method Java là bài test nếu có annotation test (so phần cuối tên: `org.junit.Test`).
+    `test_annotations` có thể gồm thêm annotation tự định nghĩa trong repo, xem
+    `java_test_annotations`."""
+    return any(a.rsplit(".", 1)[-1] in test_annotations for a in annotations)
+
+
+def java_test_annotations(annotation_types: dict[str, list[str]]) -> frozenset[str]:
+    """Annotation test của JUnit cộng annotation tự định nghĩa (composed annotation) được gắn
+    một annotation test, kể cả qua nhiều lớp: `@interface MultiLocaleTest` có
+    `@ParameterizedTest`. `annotation_types`: tên annotation type -> annotation gắn trên nó."""
+    found = set(JAVA_TEST_ANNOTATIONS)
+    changed = True
+    while changed:
+        changed = False
+        for name, meta in annotation_types.items():
+            if name not in found and any(m.rsplit(".", 1)[-1] in found for m in meta):
+                found.add(name)
+                changed = True
+    return frozenset(found)
 
 
 def _file_name(path: str) -> str | None:

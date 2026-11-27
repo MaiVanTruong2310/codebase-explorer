@@ -1,6 +1,54 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
-import { type RemoteMe, useAuthStore } from "./authStore";
+import { type RemoteMe, type WorkspaceRole, useAuthStore } from "./authStore";
+
+/** Lời mời không trao được owner (backend store.models.INVITE_ROLES). */
+export type InviteRole = Exclude<WorkspaceRole, "owner">;
+
+/** GET /api/workspaces (khớp `WorkspaceOut`). */
+export interface RemoteWorkspace {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  role: WorkspaceRole;
+  current: boolean;
+}
+
+/** Thành viên của workspace (khớp `UserOut`): role/is_active là của workspace này. */
+export interface RemoteMember {
+  id: string;
+  email: string;
+  name: string;
+  job_title: string | null;
+  role: WorkspaceRole;
+  is_active: boolean;
+  has_password: boolean;
+  github_login: string | null;
+  created_at: string;
+  last_login_at: string | null;
+  joined_at: string | null;
+}
+
+export interface RemoteInvite {
+  id: string;
+  email: string;
+  name: string;
+  role: InviteRole;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  created_at: string;
+  expires_at: string;
+  invited_by: string | null;
+}
+
+export interface InvitePreview {
+  email: string;
+  name: string;
+  role: InviteRole;
+  tenant_name: string;
+  expires_at: string;
+  has_account: boolean;
+}
 
 /**
  * Đăng nhập thật qua backend (docs/design/auth-and-access.md): phiên nằm trong cookie HttpOnly
@@ -43,7 +91,13 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ email, password, remember }),
     }),
-  register: (input: { companyName: string; name: string; email: string; password: string }) =>
+  register: (input: {
+    companyName: string;
+    name: string;
+    email: string;
+    password: string;
+    acceptTerms: boolean;
+  }) =>
     call<RemoteMe>("/auth/register", {
       method: "POST",
       body: JSON.stringify({
@@ -51,13 +105,98 @@ export const authApi = {
         name: input.name,
         email: input.email,
         password: input.password,
+        accept_terms: input.acceptTerms,
+      }),
+    }),
+  // --- Workspace (backend api/routers/workspaces.py) ---
+  workspaces: () => call<RemoteWorkspace[]>("/workspaces"),
+  createWorkspace: (name: string) =>
+    call<RemoteMe>("/workspaces", { method: "POST", body: JSON.stringify({ name }) }),
+  switchWorkspace: (id: string) =>
+    call<RemoteMe>(`/workspaces/${encodeURIComponent(id)}/switch`, { method: "POST" }),
+  renameWorkspace: (name: string) =>
+    call<RemoteMe>("/workspace", { method: "PATCH", body: JSON.stringify({ name }) }),
+  leaveWorkspace: () => call<RemoteMe>("/workspace/leave", { method: "POST" }),
+  deleteWorkspace: (confirmName: string) =>
+    call<void>("/workspace", {
+      method: "DELETE",
+      body: JSON.stringify({ confirm_name: confirmName }),
+    }),
+
+  // --- Thành viên và lời mời (owner/admin, backend api/routers/admin_users.py) ---
+  members: () => call<RemoteMember[]>("/admin/users"),
+  updateMember: (id: string, patch: { role?: WorkspaceRole; is_active?: boolean }) =>
+    call<RemoteMember>(`/admin/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  removeMember: (id: string) =>
+    call<void>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  invites: () => call<RemoteInvite[]>("/admin/invites"),
+  createInvite: (input: { email: string; role: InviteRole; name?: string }) =>
+    call<RemoteInvite & { link: string }>("/admin/invites", {
+      method: "POST",
+      body: JSON.stringify({ email: input.email, role: input.role, name: input.name ?? "" }),
+    }),
+  revokeInvite: (id: string) =>
+    call<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // --- Nhận lời mời (trang /invite/:token) ---
+  previewInvite: (token: string) =>
+    call<InvitePreview>(`/invites/${encodeURIComponent(token)}`),
+  acceptInvite: (
+    token: string,
+    input: { name?: string; password: string; acceptTerms: boolean },
+  ) =>
+    call<RemoteMe>(`/invites/${encodeURIComponent(token)}/accept`, {
+      method: "POST",
+      body: JSON.stringify({
+        name: input.name || undefined,
+        password: input.password,
+        accept_terms: input.acceptTerms,
+      }),
+    }),
+  joinInvite: (token: string) =>
+    call<RemoteMe>(`/invites/${encodeURIComponent(token)}/join`, { method: "POST" }),
+
+  /** Hoàn tất hồ sơ sau lần đăng nhập đầu bằng GitHub/Google (backend auth/onboarding.py). */
+  completeOnboarding: (input: {
+    name: string;
+    jobTitle: string;
+    companyName: string | null;
+    acceptTerms: boolean;
+  }) =>
+    call<RemoteMe>("/me/onboarding", {
+      method: "POST",
+      body: JSON.stringify({
+        name: input.name,
+        job_title: input.jobTitle || null,
+        company_name: input.companyName,
+        accept_terms: input.acceptTerms,
       }),
     }),
 };
 
 /** Đường dẫn bắt đầu đăng nhập OAuth; trình duyệt chuyển hẳn sang trang của nhà cung cấp. */
-export function oauthStartUrl(provider: OAuthProvider, mode: "login" | "link" = "login"): string {
-  return `/api/auth/${provider}/start?mode=${mode}`;
+export function oauthStartUrl(
+  provider: OAuthProvider,
+  mode: "login" | "link" = "login",
+  invite?: string,
+): string {
+  const query = new URLSearchParams({ mode });
+  // Token lời mời đi qua cookie state của backend; email đã xác minh phải trùng lời mời.
+  if (invite && mode === "login") query.set("invite", invite);
+  return `/api/auth/${provider}/start?${query.toString()}`;
+}
+
+/** Thông điệp cho lỗi API thường gặp ở trang thành viên và workspace. */
+export function apiErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return "Bạn không có quyền làm thao tác này.";
+    if (error.status >= 500) return "Máy chủ đang lỗi. Thử lại sau.";
+    return error.message;
+  }
+  return "Không kết nối được máy chủ.";
 }
 
 const OAUTH_ERRORS: Record<string, string> = {

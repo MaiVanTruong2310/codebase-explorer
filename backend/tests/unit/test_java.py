@@ -299,7 +299,8 @@ def test_unknown_external_and_generated() -> None:
     assert by_name["trim"] == {(UNRESOLVED, "", UNKNOWN_RECEIVER)}
     # List là kiểu ngoài repo, chuỗi gọi trên nó cũng là ngoài.
     assert (EXTERNAL, "annotation", "java.util.List") in by_name["forEach"]
-    assert by_name["map"] == {(EXTERNAL, "annotation", "java.util.List")}
+    # `skus.stream()` trả về Stream (java_library), nên receiver của `map` là Stream.
+    assert by_name["map"] == {(EXTERNAL, "annotation", "java.util.stream.Stream")}
     # Accessor của record do compiler sinh.
     assert by_name["sku"] == {(UNRESOLVED, "annotation", GENERATED_MEMBER)}
     # values() của enum, toString() của Long: ngoài repo.
@@ -322,6 +323,90 @@ class A {
     assert [r.kind for r in res] == [AMBIGUOUS]
     assert confidence(res[0]) == "low"
     assert res[0].candidates == ["p/A.java::A.f(Integer)", "p/A.java::A.f(String)"]
+
+
+GENERIC_SRC = """
+package p;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import static org.mockito.Mockito.verify;
+
+class Pet { String getName() { return ""; } }
+class Owner { List<Pet> getPets() { return null; } }
+interface OwnerRepository
+    extends org.springframework.data.jpa.repository.JpaRepository<Owner, Integer> {}
+
+class Use {
+    private List<Pet> pets;
+    private Map<String, Owner> byName;
+    private OwnerRepository owners;
+
+    void run(Optional<Pet> maybe) {
+        pets.get(0).getName();
+        byName.get("a").getPets();
+        maybe.orElseThrow().getName();
+        owners.findById(1).orElseThrow().getPets();
+        for (Map.Entry<String, Owner> e : byName.entrySet()) { e.getValue().getPets(); }
+        pets.stream().filter(x -> true).findFirst().get().getName();
+        owners.getPets();
+        pets.stream().map(x -> x).count();
+    }
+}
+"""
+
+
+def test_type_arguments() -> None:
+    from explorer.analysis.parsing.java.extractor import type_arguments
+
+    assert type_arguments("Map<String, List<Pet>>") == ("String", "List")
+    assert type_arguments("List<? extends Pet>") == ("Pet",)
+    assert type_arguments("Class<?>") == ("",)
+    assert type_arguments("String") == ()
+
+
+def test_generic_return_types_reach_repo_methods() -> None:
+    jf = extract_source(GENERIC_SRC, "p/Use.java")
+    resolver = JavaResolver(JavaIndex([jf]))
+    res = [(c.line, c.name, r) for c in jf.calls if (r := resolver.resolve(c, jf))]
+    by_line = {(line, name): r for line, name, r in res}
+    base = 20  # dòng của `pets.get(0).getName();`
+    pet_name = "p/Use.java::Pet.getName()"
+    owner_pets = "p/Use.java::Owner.getPets()"
+    assert by_line[(base, "getName")].callee_id == pet_name          # List<Pet>.get
+    assert by_line[(base + 1, "getPets")].callee_id == owner_pets    # Map<_, Owner>.get
+    assert by_line[(base + 2, "getName")].callee_id == pet_name      # Optional<Pet>
+    assert by_line[(base + 3, "getPets")].callee_id == owner_pets    # Spring Data findById
+    assert by_line[(base + 4, "getPets")].callee_id == owner_pets    # Map.Entry.getValue
+    assert by_line[(base + 5, "getName")].callee_id == pet_name      # Stream.findFirst
+    # `owners.getPets()`: OwnerRepository không có getPets, lớp cha ngoài repo.
+    assert by_line[(base + 6, "getPets")].kind == EXTERNAL
+    # Stream.map đổi kiểu, không có trong bảng: external nhưng đánh dấu không chắc.
+    count = by_line[(base + 7, "count")]
+    assert (count.kind, count.via) == (EXTERNAL, "external_chain")
+    # Receiver ngoài repo: external_root là kiểu của receiver, không phải gốc của chuỗi.
+    assert by_line[(base + 5, "findFirst")].external_root == "java.util.stream.Stream"
+
+
+def test_composed_test_annotation(tmp_path: Path) -> None:
+    """`@interface MultiLocaleTest` gắn `@ParameterizedTest`: method dùng nó là bài test
+    (composed annotation của JUnit 5), kể cả qua hai lớp annotation."""
+    root = _write(tmp_path, {
+        "src/test/java/t/MultiLocaleTest.java":
+            "package t;\n@ParameterizedTest\npublic @interface MultiLocaleTest {}\n",
+        "src/test/java/t/Slow.java": "package t;\n@MultiLocaleTest\npublic @interface Slow {}\n",
+        "src/test/java/t/ATest.java": """
+package t;
+class ATest {
+    @MultiLocaleTest void a() {}
+    @Slow void b() {}
+    @Override void c() {}
+}
+""",
+    })
+    tests = {n.qualname for n in analyze(root).nodes if n.is_test}
+    assert tests == {"ATest.a()", "ATest.b()"}
 
 
 def test_constructor_reference() -> None:

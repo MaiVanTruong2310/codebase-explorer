@@ -300,13 +300,18 @@ export function ProtectedRoute({
   const session = useAuthStore((s) => s.session);
   const { fullPath, navigate } = useRouter();
 
+  const needsOnboarding = session?.source === "api" && session.onboarding !== undefined;
+
   useEffect(() => {
     if (!session) {
       navigate(`${redirectTo}?returnTo=${encodeURIComponent(fullPath)}`, { replace: true });
+    } else if (needsOnboarding) {
+      // Tài khoản mới qua GitHub/Google chưa hoàn tất hồ sơ: hoàn tất trước khi vào console.
+      navigate(`/welcome?returnTo=${encodeURIComponent(fullPath)}`, { replace: true });
     }
-  }, [session, redirectTo, fullPath, navigate]);
+  }, [session, needsOnboarding, redirectTo, fullPath, navigate]);
 
-  if (!session) {
+  if (!session || needsOnboarding) {
     return null;
   }
 

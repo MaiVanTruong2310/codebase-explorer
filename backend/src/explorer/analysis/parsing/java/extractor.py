@@ -68,6 +68,37 @@ def erase(type_text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
+def type_arguments(type_text: str) -> tuple[str, ...]:
+    """Tham số generic cấp đầu, đã `erase`: `Map<String, List<Pet>>` -> ("String", "List").
+    `? extends Foo` và `? super Foo` -> "Foo"; `?` -> "". Kiểu không có generic -> ()."""
+    text = re.sub(r"@[\w.]+(\([^)]*\))?\s*", "", type_text)
+    start = text.find("<")
+    if start < 0:
+        return ()
+    depth = 0
+    parts: list[str] = []
+    current: list[str] = []
+    for ch in text[start + 1:]:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            if depth == 0:
+                break
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(ch)
+    parts.append("".join(current))
+    out = []
+    for p in parts:
+        p = p.strip()
+        p = re.sub(r"^\?\s*(extends|super)\s+", "", p)
+        out.append("" if p == "?" else erase(p))
+    return tuple(out)
+
+
 def short_type(type_text: str) -> str:
     """Kiểu dùng trong chữ ký method: bỏ tên package, `java.util.List[]` -> `List[]`."""
     erased = erase(type_text)
@@ -168,20 +199,25 @@ class _Extractor:
                       type_params=type_params)
         superclass = node.child_by_field_name("superclass")
         if superclass is not None and superclass.named_children:
-            jt.superclass = erase(_text(superclass.named_children[0], self.data))
+            sup = superclass.named_children[0]
+            jt.superclass = erase(_text(sup, self.data))
+            jt.super_args[jt.superclass] = self._args(sup, type_params)
         for child in node.children:
             if child.type in ("super_interfaces", "extends_interfaces"):
                 for lst in child.named_children:
                     for t in lst.named_children:
-                        jt.interfaces.append(erase(_text(t, self.data)))
+                        iface = erase(_text(t, self.data))
+                        jt.interfaces.append(iface)
+                        jt.super_args[iface] = self._args(t, type_params)
         if node.type == "record_declaration":
             params = node.child_by_field_name("parameters")
             for p in params.named_children if params is not None else []:
                 pname = _text(p.child_by_field_name("name"), self.data)
                 if pname:
                     jt.record_components.append(pname)
-                    jt.fields[pname] = self._local_type(p.child_by_field_name("type"),
-                                                        type_params)
+                    local = self._local(p.child_by_field_name("type"), type_params)
+                    jt.fields[pname] = local.type
+                    jt.field_args[pname] = local.args
         self.out.types.append(jt)
         body = node.child_by_field_name("body")
         if body is not None:
@@ -208,11 +244,12 @@ class _Extractor:
                           "compact_constructor_declaration"):
                 self._method(member, jt)
             elif kind in ("field_declaration", "constant_declaration"):
-                ftype = self._local_type(member.child_by_field_name("type"), jt.type_params)
+                flocal = self._local(member.child_by_field_name("type"), jt.type_params)
                 for decl in member.children_by_field_name("declarator"):
                     fname = _text(decl.child_by_field_name("name"), self.data)
                     if fname:
-                        jt.fields[fname] = ftype
+                        jt.fields[fname] = flocal.type
+                        jt.field_args[fname] = flocal.args
                     self._walk(decl.child_by_field_name("value"), jt.qualname, {})
             elif kind in ("static_initializer", "block"):
                 self._walk(member, jt.qualname, {})
@@ -230,6 +267,18 @@ class _Extractor:
         if not t or t == "var" or t.split("[", 1)[0] in type_params:
             return None
         return t
+
+    def _args(self, type_node: ts.Node | None, type_params: frozenset[str]) -> tuple[str, ...]:
+        """Tham số generic của kiểu; tham số là type parameter (`T`) thành "" (không biết)."""
+        if type_node is None:
+            return ()
+        return tuple("" if a.split("[", 1)[0] in type_params else a
+                     for a in type_arguments(_text(type_node, self.data)))
+
+    def _local(self, type_node: ts.Node | None, type_params: frozenset[str],
+               via: str = ANNOTATION) -> Local:
+        t = self._local_type(type_node, type_params)
+        return Local(t, via, self._args(type_node, type_params) if t else ())
 
     # --- method ---
 
@@ -250,7 +299,7 @@ class _Extractor:
             # Constructor rút gọn của record nhận đúng các thành phần của record.
             method.params = [short_type(jt.fields[c] or "Object") for c in jt.record_components]
             for c in jt.record_components:
-                method.locals[c] = Local(jt.fields[c], ANNOTATION)
+                method.locals[c] = Local(jt.fields[c], ANNOTATION, jt.field_args.get(c, ()))
         params = node.child_by_field_name("parameters")
         for p in params.named_children if params is not None else []:
             if p.type == "formal_parameter":
@@ -274,10 +323,10 @@ class _Extractor:
             else:
                 continue
             if pname:
-                method.locals[pname] = Local(self._local_type(ptype, type_params), ANNOTATION)
+                method.locals[pname] = self._local(ptype, type_params)
         if not is_ctor:
-            method.return_type = self._local_type(node.child_by_field_name("type"),
-                                                  type_params)
+            ret = self._local(node.child_by_field_name("type"), type_params)
+            method.return_type, method.return_args = ret.type, ret.args
         method.qualname = f"{jt.qualname}.{name}({','.join(method.params)})"
         self.out.methods.append(method)
         self._walk(node.child_by_field_name("body"), method.qualname, method.locals,
@@ -308,8 +357,8 @@ class _Extractor:
                 self._local_declaration(n, locals_, type_params)
             elif kind in ("enhanced_for_statement", "resource"):
                 name = _text(n.child_by_field_name("name"), self.data)
-                self._declare(locals_, name, Local(
-                    self._local_type(n.child_by_field_name("type"), type_params), ANNOTATION))
+                self._declare(locals_, name,
+                              self._local(n.child_by_field_name("type"), type_params))
             elif kind == "catch_formal_parameter":
                 catch_type = next((c for c in n.named_children if c.type == "catch_type"), None)
                 types = catch_type.named_children if catch_type is not None else []
@@ -355,14 +404,14 @@ class _Extractor:
                 # Tham số của method trong class ẩn danh hoặc class cục bộ.
                 pname = _text(n.child_by_field_name("name"), self.data)
                 if pname:
-                    self._declare(locals_, pname, Local(self._local_type(
-                        n.child_by_field_name("type"), type_params), ANNOTATION))
+                    self._declare(locals_, pname,
+                                  self._local(n.child_by_field_name("type"), type_params))
             stack.extend((c, anonymous) for c in reversed(n.named_children))
 
     def _local_declaration(self, n: ts.Node, locals_: dict[str, Local],
                            type_params: frozenset[str]) -> None:
         type_node = n.child_by_field_name("type")
-        declared = self._local_type(type_node, type_params)
+        declared = self._local(type_node, type_params)
         is_var = _text(type_node, self.data) == "var"
         for decl in n.children_by_field_name("declarator"):
             name = _text(decl.child_by_field_name("name"), self.data)
@@ -370,12 +419,14 @@ class _Extractor:
             if is_var:
                 if (value is not None and value.type == "object_creation_expression"
                         and not any(c.type == "class_body" for c in value.named_children)):
-                    vtype = erase(_text(value.child_by_field_name("type"), self.data))
-                    self._declare(locals_, name, Local(vtype or None, ASSIGNED))
+                    vtype_node = value.child_by_field_name("type")
+                    vtype = erase(_text(vtype_node, self.data))
+                    self._declare(locals_, name, Local(vtype or None, ASSIGNED,
+                                                       self._args(vtype_node, type_params)))
                 else:
                     self._declare(locals_, name, Local(None, ASSIGNED))
             else:
-                self._declare(locals_, name, Local(declared, ANNOTATION))
+                self._declare(locals_, name, declared)
 
     def _lambda_params(self, params: ts.Node | None, locals_: dict[str, Local]) -> None:
         if params is None:

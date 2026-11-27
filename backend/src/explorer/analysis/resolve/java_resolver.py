@@ -8,7 +8,12 @@ Khác resolver Python:
 - **Không đoán theo tên** khi không biết kiểu của receiver: lời gọi thành `unresolved_internal`
   với `reason="unknown_receiver"`, không thành cạnh. Ưu tiên ít cạnh sai hơn đủ cạnh.
 - Chọn overload theo **số đối số** (có tính varargs). Còn nhiều hơn một thì ambiguous.
-- Chuỗi gọi qua kiểu ngoài repo (`list.stream().map(...)`) là external.
+- Giữ tham số generic của kiểu khai báo. Kiểu trả về của một số method thư viện hay gặp
+  (`List<Pet>.get` -> `Pet`, `Optional`, `Map`, `Stream`, Spring Data, Mockito `verify`) lấy
+  từ `java_library.py`, để lời gọi tiếp theo nối được vào repo.
+- Lời gọi trên kết quả của lời gọi ra ngoài repo mà không biết kiểu trả về
+  (`list.stream().map(...).count()`) là external với `via="external_chain"`: ước lượng, vì kết
+  quả có thể là kiểu trong repo.
 
 `via` dùng chung danh sách với Python (`confidence.py`): `self`, `super`, `import`, `scope`
 (cùng package hoặc type lồng), `star_import`, `annotation` (kiểu khai báo của biến, field,
@@ -39,6 +44,13 @@ from ..parsing.java.model import (
     JavaType,
 )
 from .call_resolver import AMBIGUOUS, EXTERNAL, RESOLVED, UNRESOLVED, Resolution
+from .java_library import (
+    RETURNS,
+    RETURNS_FIRST_ARG,
+    SPRING_DATA_REPOSITORIES,
+    SPRING_DATA_RETURNS,
+    Spec,
+)
 
 # Type của java.lang dùng không cần import (danh sách thường gặp, không đầy đủ).
 JAVA_LANG = frozenset({
@@ -84,6 +96,16 @@ class TypeRef:
     fqn: str
     in_repo: bool
     via: str
+    # Tham số generic đã resolve (None nếu không biết), ví dụ List<Pet> -> (TypeRef(Pet),).
+    args: tuple[TypeRef | None, ...] = ()
+
+    def with_via(self, via: str) -> TypeRef:
+        return TypeRef(self.fqn, self.in_repo, via, self.args)
+
+
+# Lời gọi trên kết quả của một lời gọi ra ngoài repo mà không biết kiểu trả về (không có trong
+# `java_library`): tính là external nhưng không chắc, vì kết quả có thể là kiểu trong repo.
+EXTERNAL_CHAIN = "external_chain"
 
 
 @dataclass(slots=True)
@@ -257,6 +279,16 @@ class JavaIndex:
             return TypeRef(f"{external_star[0]}.{name}", False, "star_import")
         return None
 
+    def resolve_generic(self, name: str | None, args: tuple[str, ...], file: JavaFile,
+                        context: TypeInfo | None, via: str) -> TypeRef | None:
+        """Như `resolve_type`, kèm tham số generic (`args` là tên đã bỏ generic; "" là không
+        biết) và gán `via`."""
+        ref = self.resolve_type(name, file, context)
+        if ref is None:
+            return None
+        resolved = tuple(self.resolve_type(a, file, context) if a else None for a in args)
+        return TypeRef(ref.fqn, ref.in_repo, via, resolved)
+
     def _outer(self, t: TypeInfo) -> TypeInfo | None:
         if t.type.outer is None:
             return None
@@ -329,11 +361,9 @@ class JavaIndex:
         while current is not None:
             for a in self.ancestors(current):
                 if name in a.type.fields:
-                    ftype = a.type.fields[name]
-                    if ftype is None:
-                        return None
-                    ref = self.resolve_type(ftype, a.file, a)
-                    return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "annotation")
+                    return self.resolve_generic(a.type.fields[name],
+                                                a.type.field_args.get(name, ()), a.file, a,
+                                                "annotation")
             current = self._outer(current)
         return False
 
@@ -394,8 +424,7 @@ class JavaResolver:
                 return TypeRef(nested, True, base.via) if nested in ix.types else None
             if not isinstance(ftype, TypeRef):
                 return None
-            return TypeRef(ftype.fqn, ftype.in_repo, base.via if base.via != "self"
-                           else "annotation")
+            return ftype.with_via(base.via if base.via != "self" else "annotation")
         if expr.kind == NEW:
             ref = ix.resolve_type(expr.name, file, owner)
             return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "assigned")
@@ -410,14 +439,59 @@ class JavaResolver:
             finally:
                 self._args = saved
             if res.kind == EXTERNAL:
-                return res
+                known = self._library_return(expr, file, owner, method)
+                if known is not None:
+                    return known
+                return Resolution(EXTERNAL, EXTERNAL_CHAIN, external_root=res.external_root)
             if res.kind != RESOLVED or res.callee_id is None:
                 return None
             mi = self.method_by_id.get(res.callee_id)
             if mi is None or mi.method.return_type is None:
                 return None
-            ref = ix.resolve_type(mi.method.return_type, mi.owner.file, mi.owner)
-            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, "annotation")
+            return ix.resolve_generic(mi.method.return_type, mi.method.return_args,
+                                      mi.owner.file, mi.owner, "annotation")
+        return None
+
+    def _library_return(self, expr: Expr, file: JavaFile, owner: TypeInfo,
+                        method: JavaMethod | None) -> TypeRef | None:
+        """Kiểu trả về của lời gọi ra ngoài repo, nếu `java_library` biết (theo tham số
+        generic của receiver). None nếu không biết."""
+        ix = self.index
+        if expr.target is None:
+            # `verify(mock)`, `requireNonNull(x)`: trả về kiểu của đối số đầu.
+            cls = file.static_imports.get(expr.name)
+            classes = [cls] if cls else list(file.static_star_imports)
+            if expr.args and any((c.rsplit(".", 1)[-1], expr.name) in RETURNS_FIRST_ARG
+                                 for c in classes):
+                first = self.type_of(expr.args[0], file, owner, method)
+                return first if isinstance(first, TypeRef) else None
+            return None
+        recv = self.type_of(expr.target, file, owner, method)
+        if not isinstance(recv, TypeRef):
+            return None
+        if recv.in_repo and recv.fqn in ix.types:
+            return self._spring_data_return(ix.types[recv.fqn], expr.name)
+        if (recv.fqn.rsplit(".", 1)[-1], expr.name) in RETURNS_FIRST_ARG and expr.args:
+            first = self.type_of(expr.args[0], file, owner, method)
+            return first if isinstance(first, TypeRef) else None
+        simple = recv.fqn.rsplit(".", 1)[-1]
+        spec = RETURNS.get((simple, expr.name))
+        if spec is None and "." in recv.fqn:
+            spec = RETURNS.get((".".join(recv.fqn.rsplit(".", 2)[-2:]), expr.name))
+        return _apply(spec, recv.args, recv) if spec is not None else None
+
+    def _spring_data_return(self, t: TypeInfo, name: str) -> TypeRef | None:
+        """Method thừa kế từ repository của Spring Data (`OwnerRepository extends
+        JpaRepository<Owner, Integer>`): `findById` -> `Optional<Owner>`..."""
+        spec = SPRING_DATA_RETURNS.get(name)
+        if spec is None:
+            return None
+        for a in self.index.ancestors(t):
+            for sup, sup_args in a.type.super_args.items():
+                if sup.rsplit(".", 1)[-1] in SPRING_DATA_REPOSITORIES and sup_args:
+                    args = tuple(self.index.resolve_type(x, a.file, a) if x else None
+                                 for x in sup_args)
+                    return _apply(spec, args, None)
         return None
 
     def _name_type(self, name: str, file: JavaFile, owner: TypeInfo,
@@ -428,8 +502,7 @@ class JavaResolver:
         if local is not None:
             if local.type is None:
                 return None
-            ref = ix.resolve_type(local.type, file, owner)
-            return None if ref is None else TypeRef(ref.fqn, ref.in_repo, local.via)
+            return ix.resolve_generic(local.type, local.args, file, owner, local.via)
         ftype = ix.field_type(owner, name)
         if ftype is not False:
             return ftype if isinstance(ftype, TypeRef) else None
@@ -673,6 +746,23 @@ class JavaResolver:
             return ctors[0].node_id if len(ctors) == 1 else None
         methods = self.index.methods_named(info, name)
         return methods[0].node_id if len(methods) == 1 else None
+
+
+def _apply(spec: Spec, args: tuple[TypeRef | None, ...],
+           receiver: TypeRef | None) -> TypeRef | None:
+    """Kiểu trả về theo `spec` của `java_library`. via là "annotation": kiểu suy từ tham số
+    generic đã khai báo."""
+    if spec[0] == "self":
+        return receiver.with_via("annotation") if receiver is not None else None
+    if spec[0] == "arg":
+        i = int(spec[1])
+        arg = args[i] if i < len(args) else None
+        return arg.with_via("annotation") if arg is not None else None
+    if spec[0] == "wrap":
+        i = int(spec[2])
+        arg = args[i] if i < len(args) else None
+        return TypeRef(str(spec[1]), False, "annotation", (arg,))
+    return None
 
 
 def _dotted(expr: Expr) -> str | None:

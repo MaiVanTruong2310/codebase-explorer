@@ -1,0 +1,330 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type FormEvent, useState } from "react";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
+import { CopyIcon, MailIcon, UserIcon } from "../../components/ui/Icons";
+import { InputField, SelectField } from "../../components/ui/InputField";
+import { toast } from "../../components/ui/Toast";
+import {
+  WORKSPACE_ROLE_LABEL,
+  type WorkspaceRole,
+  useAuthStore,
+} from "../auth/authStore";
+import {
+  type InviteRole,
+  type RemoteMember,
+  apiErrorMessage,
+  authApi,
+} from "../auth/remoteAuth";
+import { validateEmail } from "../auth/validation";
+
+/**
+ * Thành viên của workspace đang chọn, dữ liệu thật từ backend (/api/admin/users, /invites),
+ * theo mô hình tổ chức của Supabase:
+ *
+ * - Mời bằng email, kể cả người đã có tài khoản (họ đăng nhập rồi bấm tham gia). Link mời
+ *   chỉ hiện một lần; chưa có dịch vụ email nên admin tự gửi link.
+ * - Vai trò owner / admin / developer / read-only. Chỉ owner trao hay đổi vai trò owner;
+ *   workspace luôn còn ít nhất một owner (backend chặn, trang này chỉ báo lỗi).
+ * - Khoá hay gỡ chỉ áp cho workspace này; tài khoản của người đó vẫn dùng ở nơi khác.
+ */
+
+const INVITE_ROLES: InviteRole[] = ["developer", "read_only", "admin"];
+const ALL_ROLES: WorkspaceRole[] = ["owner", "admin", "developer", "read_only"];
+
+const ROLE_HELP: Record<WorkspaceRole, string> = {
+  owner: "Toàn quyền, gồm gói dịch vụ và xoá workspace",
+  admin: "Quản lý thành viên, lời mời, repo và cài đặt",
+  developer: "Xem repo theo quyền được cấp",
+  read_only: "Chỉ xem",
+};
+
+function initials(name: string, email: string): string {
+  const parts = (name || email).trim().split(/[\s@.]+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+}
+
+async function copyLink(link: string) {
+  try {
+    await navigator.clipboard.writeText(link);
+    toast.success("Đã sao chép link mời");
+  } catch {
+    toast.warn("Không sao chép tự động được", "Hãy chọn và sao chép thủ công.");
+  }
+}
+
+function formatDate(value: string | null): string {
+  if (!value) return "chưa đăng nhập";
+  return new Date(value).toLocaleDateString("vi-VN");
+}
+
+export function RemoteMembersPage() {
+  const session = useAuthStore((s) => s.session);
+  const client = useQueryClient();
+  const myRole = session?.workspaceRole;
+  const iAmOwner = myRole === "owner";
+
+  const members = useQuery({ queryKey: ["members", session?.tenantId], queryFn: authApi.members });
+  const invites = useQuery({ queryKey: ["invites", session?.tenantId], queryFn: authApi.invites });
+
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<InviteRole>("developer");
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [createdLink, setCreatedLink] = useState<{ email: string; link: string } | null>(null);
+
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["members"] });
+    void client.invalidateQueries({ queryKey: ["invites"] });
+  };
+
+  const invite = useMutation({
+    mutationFn: () => authApi.createInvite({ email: email.trim(), role }),
+    onSuccess: (res) => {
+      setCreatedLink({ email: res.email, link: res.link });
+      setEmail("");
+      refresh();
+    },
+    onError: (err) => setEmailError(apiErrorMessage(err)),
+  });
+
+  const update = useMutation({
+    mutationFn: (v: { id: string; patch: { role?: WorkspaceRole; is_active?: boolean } }) =>
+      authApi.updateMember(v.id, v.patch),
+    onSuccess: () => {
+      toast.success("Đã cập nhật thành viên");
+      refresh();
+    },
+    onError: (err) => toast.error("Không cập nhật được", apiErrorMessage(err)),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => authApi.removeMember(id),
+    onSuccess: () => {
+      toast.success("Đã gỡ khỏi workspace");
+      refresh();
+    },
+    onError: (err) => toast.error("Không gỡ được", apiErrorMessage(err)),
+  });
+
+  const revoke = useMutation({
+    mutationFn: (id: string) => authApi.revokeInvite(id),
+    onSuccess: () => refresh(),
+    onError: (err) => toast.error("Không thu hồi được", apiErrorMessage(err)),
+  });
+
+  function handleInvite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const err = validateEmail(email);
+    setEmailError(err);
+    if (err) return;
+    setCreatedLink(null);
+    invite.mutate();
+  }
+
+  // Admin không đụng được owner; chỉ owner trao vai trò owner.
+  const canManage = (m: RemoteMember) => iAmOwner || m.role !== "owner";
+  const roleOptions = ALL_ROLES.filter((r) => iAmOwner || r !== "owner");
+  const pending = (invites.data ?? []).filter((i) => i.status === "pending");
+
+  return (
+    <div className="ce-console-page">
+      <div className="ce-console-hero">
+        <div>
+          <h1 className="ce-console-h1">Thành viên</h1>
+          <p className="ce-console-lead">
+            Mời người vào <strong>{session?.tenantName}</strong> và đặt vai trò cho từng người.
+            Một tài khoản có thể thuộc nhiều workspace; vai trò tính riêng ở mỗi nơi.
+          </p>
+        </div>
+      </div>
+
+      <Card variant="default" padding="md">
+        <CardHeader>
+          <CardTitle>Mời thành viên</CardTitle>
+          <CardDescription>
+            Người chưa có tài khoản tạo tài khoản qua link; người đã có tài khoản đăng nhập rồi
+            bấm tham gia. Link hết hạn sau vài ngày và chỉ hiện một lần.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="ce-members-invite" onSubmit={handleInvite} noValidate>
+            <InputField
+              id="inv-email"
+              label="Email"
+              type="email"
+              autoComplete="off"
+              placeholder="dev@congty.vn"
+              leftIcon={<MailIcon size={16} />}
+              value={email}
+              error={emailError}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (emailError) setEmailError(null);
+              }}
+            />
+            <SelectField
+              id="inv-role"
+              label="Vai trò"
+              value={role}
+              onChange={(e) => setRole(e.target.value as InviteRole)}
+              options={INVITE_ROLES.map((r) => ({
+                value: r,
+                label: `${WORKSPACE_ROLE_LABEL[r]} — ${ROLE_HELP[r]}`,
+              }))}
+            />
+            <div className="ce-members-invite-submit">
+              <Button type="submit" variant="primary" disabled={invite.isPending}>
+                {invite.isPending ? "Đang tạo..." : "Tạo link mời"}
+              </Button>
+            </div>
+          </form>
+
+          {createdLink ? (
+            <div className="ce-profile-secret-box" role="status">
+              <p className="ce-text-sm">
+                Link mời cho <strong>{createdLink.email}</strong> (chỉ hiện lần này):
+              </p>
+              <div className="ce-profile-secret-value site-mono">{createdLink.link}</div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                leftIcon={<CopyIcon size={14} />}
+                onClick={() => void copyLink(createdLink.link)}
+              >
+                Sao chép link
+              </Button>
+            </div>
+          ) : null}
+
+          {pending.length > 0 ? (
+            <div className="site-stack site-stack--sm" style={{ marginTop: 16 }}>
+              <strong className="ce-text-sm">Lời mời đang chờ</strong>
+              <ul className="ce-members-list">
+                {pending.map((i) => (
+                  <li key={i.id} className="ce-members-row">
+                    <div className="ce-members-main">
+                      <div className="ce-members-who">
+                        <strong>{i.email}</strong>
+                        <span className="ce-text-muted-sm">
+                          {WORKSPACE_ROLE_LABEL[i.role]} · hết hạn {formatDate(i.expires_at)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="ce-members-actions">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={revoke.isPending}
+                        onClick={() => revoke.mutate(i.id)}
+                      >
+                        Thu hồi
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card variant="default" padding="md">
+        <CardHeader>
+          <CardTitle>Danh sách thành viên</CardTitle>
+          <CardDescription>
+            Khoá: người đó tạm không vào được workspace này. Gỡ: xoá khỏi workspace và mất quyền
+            repo ở đây; muốn quay lại phải được mời lại.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {members.isLoading ? <p className="ce-text-muted-sm">Đang tải...</p> : null}
+          {members.isError ? (
+            <p className="ce-field-error" role="alert">
+              {apiErrorMessage(members.error)}
+            </p>
+          ) : null}
+          <ul className="ce-members-list">
+            {(members.data ?? []).map((m) => {
+              const isMe = m.id === session?.userId;
+              const locked = !canManage(m) || update.isPending || remove.isPending;
+              return (
+                <li key={m.id} className={`ce-members-row${m.is_active ? "" : " is-inactive"}`}>
+                  <div className="ce-members-main">
+                    <span className="ce-profile-member-avatar" aria-hidden="true">
+                      {initials(m.name, m.email)}
+                    </span>
+                    <div className="ce-members-who">
+                      <strong>
+                        {m.name || m.email}
+                        {isMe ? " (bạn)" : ""}
+                      </strong>
+                      <span className="ce-text-muted-sm">
+                        {m.email}
+                        {m.github_login ? ` · GitHub @${m.github_login}` : ""} · đăng nhập{" "}
+                        {formatDate(m.last_login_at)}
+                      </span>
+                    </div>
+                    {!m.is_active ? (
+                      <Badge variant="warn" size="sm">
+                        Đã khoá
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className="ce-members-actions">
+                    <select
+                      className="ce-select ce-members-role"
+                      aria-label={`Vai trò của ${m.email}`}
+                      value={m.role}
+                      disabled={locked}
+                      onChange={(e) =>
+                        update.mutate({ id: m.id, patch: { role: e.target.value as WorkspaceRole } })
+                      }
+                    >
+                      {(canManage(m) ? roleOptions : ALL_ROLES).map((r) => (
+                        <option key={r} value={r}>
+                          {WORKSPACE_ROLE_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={locked}
+                      onClick={() => update.mutate({ id: m.id, patch: { is_active: !m.is_active } })}
+                    >
+                      {m.is_active ? "Khoá" : "Mở khoá"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      size="sm"
+                      disabled={locked}
+                      onClick={() => {
+                        const who = isMe ? "chính bạn" : m.email;
+                        if (window.confirm(`Gỡ ${who} khỏi ${session?.tenantName}?`)) {
+                          remove.mutate(m.id);
+                        }
+                      }}
+                    >
+                      Gỡ
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="ce-text-muted-sm" style={{ marginTop: 12 }}>
+            <UserIcon size={13} /> Quyền xem từng repo (chế độ "manual") hiện mới có API, chưa có
+            giao diện cho workspace thật.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

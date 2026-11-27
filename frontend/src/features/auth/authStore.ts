@@ -20,6 +20,29 @@ export interface AuthSession {
   loggedInAt: string;
   /** "api": phiên thật do backend cấp (cookie HttpOnly); thiếu: phiên demo trên trình duyệt. */
   source?: "api";
+  /** Bước hoàn tất hồ sơ còn thiếu (trang /welcome); thiếu khi không cần làm gì. */
+  onboarding?: OnboardingStep;
+  /**
+   * Vai trò thật trong workspace đang chọn (chỉ phiên "api"). `role` ở trên là bản rút gọn
+   * cho phần demo: owner/admin thành "admin", developer/read_only thành "developer".
+   */
+  workspaceRole?: WorkspaceRole;
+}
+
+export type OnboardingStep = "workspace" | "profile";
+/** Vai trò trong workspace (backend store.models.ROLES), theo mô hình tổ chức của Supabase. */
+export type WorkspaceRole = "owner" | "admin" | "developer" | "read_only";
+
+export const WORKSPACE_ROLE_LABEL: Record<WorkspaceRole, string> = {
+  owner: "Owner",
+  admin: "Admin",
+  developer: "Developer",
+  read_only: "Read-only",
+};
+
+/** Owner hoặc admin: quản lý thành viên, repo và cài đặt workspace. */
+export function isWorkspaceManager(role: WorkspaceRole | undefined | null): boolean {
+  return role === "owner" || role === "admin";
 }
 
 /** GET /api/me khi đã đăng nhập thật (khớp `MeOut` ở backend/api/auth_schemas.py). */
@@ -28,15 +51,17 @@ export interface RemoteMe {
   email: string;
   name: string;
   job_title: string | null;
-  role: string;
-  tenant_id: string;
-  tenant_name: string;
-  tenant_slug: string;
-  plan: string;
+  /** Vai trò trong workspace đang chọn; null khi tài khoản chưa thuộc workspace nào. */
+  role: WorkspaceRole | null;
+  tenant_id: string | null;
+  tenant_name: string | null;
+  tenant_slug: string | null;
+  plan: string | null;
   has_password: boolean;
   github_login: string | null;
   google_email: string | null;
   auth: "session" | "test-account";
+  onboarding?: OnboardingStep | null;
 }
 
 export interface MockUser {
@@ -281,7 +306,10 @@ function isAuthSessionOrNull(value: unknown): value is AuthSession | null {
     typeof value.tenantId === "string" &&
     typeof value.tenantName === "string" &&
     typeof value.tenantSlug === "string" &&
-    (value.source === undefined || value.source === "api")
+    (value.source === undefined || value.source === "api") &&
+    (value.onboarding === undefined ||
+      value.onboarding === "workspace" ||
+      value.onboarding === "profile")
   );
 }
 
@@ -794,7 +822,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   applyRemoteSession: (me, remember = true) => {
-    const role: UserRole = me.role === "admin" ? "admin" : "developer";
+    const role: UserRole = isWorkspaceManager(me.role) ? "admin" : "developer";
     const existing = get().users.find((u) => u.id === me.id);
     const user: MockUser = {
       ...(existing ?? { mfaEnabled: false, recoveryCodes: [], createdAt: new Date().toISOString() }),
@@ -804,16 +832,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       password: "",
       name: me.name,
       role,
-      tenantId: me.tenant_id,
-      tenantName: me.tenant_name,
-      tenantSlug: me.tenant_slug,
+      // Chưa có workspace: chuỗi rỗng; ProtectedRoute đưa người dùng tới /welcome để tạo.
+      tenantId: me.tenant_id ?? "",
+      tenantName: me.tenant_name ?? "",
+      tenantSlug: me.tenant_slug ?? "",
       jobTitle: me.job_title ?? "",
       isActive: true,
     };
     const users = existing
       ? get().users.map((u) => (u.id === me.id ? user : u))
       : [...get().users, user];
-    const session: AuthSession = { ...toSession(user, remember), source: "api" };
+    const session: AuthSession = {
+      ...toSession(user, remember),
+      source: "api",
+      ...(me.onboarding ? { onboarding: me.onboarding } : {}),
+      ...(me.role ? { workspaceRole: me.role } : {}),
+    };
     const plan = (["starter", "pro", "teams", "enterprise"] as const).find((p) => p === me.plan);
     writeJson(KEY_USERS, users);
     writeJson(KEY_SESSION, session);

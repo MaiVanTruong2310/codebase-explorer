@@ -247,7 +247,13 @@ export function RegisterPage() {
     setPlanInStore(plan, cycle);
 
     authApi
-      .register({ companyName: companyName.trim(), name: name.trim(), email: email.trim(), password })
+      .register({
+        companyName: companyName.trim(),
+        name: name.trim(),
+        email: email.trim(),
+        password,
+        acceptTerms: agreed,
+      })
       .then((me) => {
         const s = applyRemoteSession(me, true);
         toast.success("Khởi tạo Workspace thành công", `${s.tenantName} (@${s.tenantSlug})`);

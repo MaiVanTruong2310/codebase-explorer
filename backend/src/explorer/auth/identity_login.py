@@ -1,13 +1,16 @@
-"""Ánh xạ danh tính bên ngoài (GitHub, Google) sang user của hệ thống
+"""Ánh xạ danh tính bên ngoài (GitHub, Google) sang tài khoản của hệ thống
 (docs/design/auth-and-access.md mục 2.5).
 
-| Trường hợp | Xử lý |
-|---|---|
-| Đã liên kết | Đăng nhập |
-| Chưa liên kết, có lời mời | Email đã xác minh phải trùng email lời mời; tạo user trong tenant |
-| Chưa liên kết, không có lời mời | Đăng ký công ty mới, người này là admin |
-| Email trùng tài khoản đã có | Không tự liên kết (chống chiếm tài khoản); báo lỗi |
-| `link` khi đã đăng nhập | Gắn vào user hiện tại nếu danh tính chưa thuộc ai |
+- Đã liên kết: đăng nhập; có lời mời thì tham gia workspace đó (email đã xác minh phải trùng).
+- Chưa liên kết, có lời mời: email đã xác minh phải trùng email lời mời; tạo tài khoản và
+  thêm vào workspace.
+- Chưa liên kết, không có lời mời: tạo tài khoản **chưa có workspace**; người dùng tự tạo
+  workspace ở trang hoàn tất hồ sơ.
+- Email trùng tài khoản đã có: không tự liên kết (chống chiếm tài khoản); báo lỗi.
+- `link` khi đã đăng nhập: gắn vào user hiện tại nếu danh tính chưa thuộc ai.
+
+Không tự tạo workspace khi đăng nhập lần đầu (giống Supabase): người dùng chưa chắc muốn lập
+công ty mới, có thể họ đang chờ được mời vào workspace có sẵn.
 
 Mỗi user có tối đa một danh tính cho mỗi nhà cung cấp. Mã lỗi riêng của nhà cung cấp có dạng
 `<provider>_...` (ví dụ `github_no_verified_email`) để giao diện hiện đúng thông điệp.
@@ -15,15 +18,18 @@ Mỗi user có tối đa một danh tính cho mỗi nhà cung cấp. Mã lỗi r
 
 from __future__ import annotations
 
+import uuid
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..store.models import User, UserIdentity
-from .accounts import create_tenant_with_admin, find_user_by_email
-from .invites import accept_invite, find_pending
+from .accounts import AccountError, create_account, find_user_by_email
+from .invites import accept_invite, find_pending, join_invite
 from .sessions import now
+from .workspaces import membership_of
 
 Provider = Literal["github", "google"]
 PROVIDERS: tuple[Provider, ...] = ("github", "google")
@@ -53,6 +59,13 @@ class IdentityLoginError(Exception):
         self.code = code
 
 
+@dataclass(frozen=True, slots=True)
+class IdentityLogin:
+    user: User
+    # Workspace mở sẵn sau khi đăng nhập (vừa tham gia qua lời mời); None: mặc định.
+    tenant_id: uuid.UUID | None = None
+
+
 def find_identity(db: Session, provider: Provider, ext: ExternalIdentity) -> UserIdentity | None:
     return db.get(UserIdentity, (provider, ext.id))
 
@@ -63,13 +76,27 @@ def identity_of(db: Session, user: User, provider: Provider) -> UserIdentity | N
 
 
 def _attach(db: Session, user: User, provider: Provider, ext: ExternalIdentity) -> None:
-    db.add(UserIdentity(provider=provider, provider_user_id=ext.id, tenant_id=user.tenant_id,
-                        user_id=user.id, login=ext.login[:100], last_login_at=now()))
+    db.add(UserIdentity(provider=provider, provider_user_id=ext.id, user_id=user.id,
+                        login=ext.login[:100], last_login_at=now()))
     db.flush()
 
 
+def _join_with_invite(db: Session, user: User, ext: ExternalIdentity,
+                      invite_token: str) -> uuid.UUID:
+    """Tài khoản đã có nhận lời mời khi đăng nhập qua link mời."""
+    found = find_pending(db, invite_token)
+    if found is None:
+        raise IdentityLoginError("invite_invalid")
+    inv, _tenant = found
+    if inv.email not in ext.verified_emails or inv.email != user.email.lower():
+        raise IdentityLoginError("invite_email_mismatch")
+    if membership_of(db, inv.tenant_id, user.id) is None:
+        join_invite(db, inv, user)
+    return inv.tenant_id
+
+
 def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, *,
-                        invite_token: str | None) -> User:
+                        invite_token: str | None) -> IdentityLogin:
     linked = find_identity(db, provider, ext)
     if linked is not None:
         user = db.get(User, linked.user_id)
@@ -77,7 +104,9 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
             raise IdentityLoginError("account_disabled")
         linked.login = ext.login[:100]
         linked.last_login_at = now()
-        return user
+        if invite_token:
+            return IdentityLogin(user, _join_with_invite(db, user, ext, invite_token))
+        return IdentityLogin(user)
 
     if invite_token:
         found = find_pending(db, invite_token)
@@ -86,20 +115,28 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
         inv, _tenant = found
         if inv.email not in ext.verified_emails:
             raise IdentityLoginError("invite_email_mismatch")
+        if find_user_by_email(db, inv.email) is not None:
+            # Email đã có tài khoản nhưng chưa liên kết nhà cung cấp này: đăng nhập tài khoản
+            # đó trước rồi nhận lời mời, không tự liên kết.
+            raise IdentityLoginError("email_exists")
         user = accept_invite(db, inv, name=ext.name or None, password=None)
+        user.onboarding = "profile"  # xác nhận họ tên và đồng ý điều khoản (onboarding.py)
         _attach(db, user, provider, ext)
-        return user
+        return IdentityLogin(user, inv.tenant_id)
 
     if not ext.verified_emails:
         raise IdentityLoginError(f"{provider}_no_verified_email")
     if any(find_user_by_email(db, e) is not None for e in ext.verified_emails):
         raise IdentityLoginError("email_exists")
     email = ext.verified_emails[0]
-    company = ext.login if provider == "github" else (ext.name or email.split("@")[0])
-    user = create_tenant_with_admin(db, company_name=company or email, email=email,
-                                    name=ext.name or email, password=None)
+    try:
+        user = create_account(db, email=email, name=ext.name or email, password=None)
+    except AccountError as exc:
+        raise IdentityLoginError("email_exists") from exc
+    # Chưa có workspace: trang hoàn tất hồ sơ hỏi tên workspace (onboarding.py).
+    user.onboarding = "workspace"
     _attach(db, user, provider, ext)
-    return user
+    return IdentityLogin(user)
 
 
 def link_identity(db: Session, user: User, provider: Provider, ext: ExternalIdentity) -> None:

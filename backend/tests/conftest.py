@@ -13,10 +13,13 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from explorer.api.main import create_app
+from explorer.core.config import get_settings
 from explorer.store.db import make_engine, make_session_factory, normalize_url
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -48,9 +51,34 @@ def engine() -> Iterator[Engine]:
 @pytest.fixture()
 def session(engine: Engine) -> Iterator[Session]:
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE tenants CASCADE"))
+        # Tài khoản không thuộc tenant nào (memberships), nên phải xoá riêng bảng users.
+        conn.execute(text("TRUNCATE tenants, users CASCADE"))
     with make_session_factory(engine)() as s:
         yield s
+
+
+@pytest.fixture()
+def app_factory(engine: Engine, session: Session) -> Iterator[Callable[[], TestClient]]:
+    """Mỗi lần gọi tạo một client riêng (một trình duyệt riêng, kho cookie riêng). Dùng cho
+    test API có đăng nhập (test_auth_api.py, test_workspaces_api.py)."""
+    app = create_app(make_session_factory(engine))
+    clients: list[TestClient] = []
+
+    def make() -> TestClient:
+        c = TestClient(app, follow_redirects=False)
+        c.__enter__()
+        clients.append(c)
+        return c
+
+    yield make
+    for c in clients:
+        c.__exit__(None, None, None)
+
+
+@pytest.fixture()
+def no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tắt chế độ chạy dưới tài khoản test khi không có cookie."""
+    monkeypatch.setattr(get_settings(), "dev_auth_fallback", False)
 
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]

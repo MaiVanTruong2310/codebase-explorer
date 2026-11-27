@@ -115,8 +115,14 @@ function AddRepoForm({ onAdded }: { onAdded: (repo: Repo) => void }) {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const client = useQueryClient();
+  // URL GitHub công khai thì quét từ GitHub (dùng được trên cloud); còn lại là thư mục trên
+  // máy chạy backend (chỉ khi chạy cục bộ).
+  const isGitHub = /^https:\/\/github\.com\//i.test(path.trim());
   const add = useMutation({
-    mutationFn: () => api.addRepo(path.trim(), name.trim() || undefined),
+    mutationFn: () =>
+      isGitHub
+        ? api.addGitHubRepo(path.trim(), name.trim() || undefined)
+        : api.addRepo(path.trim(), name.trim() || undefined),
     onSuccess: (repo) => {
       void client.invalidateQueries({ queryKey: ["repos"] });
       setPath("");
@@ -136,11 +142,11 @@ function AddRepoForm({ onAdded }: { onAdded: (repo: Repo) => void }) {
   return (
     <form className="card add-repo" onSubmit={submit}>
       <label className="field field-wide">
-        <span>Thư mục repo</span>
+        <span>URL GitHub hoặc thư mục repo</span>
         <input
           value={path}
           onChange={(e) => setPath(e.target.value)}
-          placeholder="D:\code\my-repo"
+          placeholder="https://github.com/owner/repo hoặc D:\code\my-repo"
           required
           disabled={add.isPending}
         />
@@ -150,7 +156,7 @@ function AddRepoForm({ onAdded }: { onAdded: (repo: Repo) => void }) {
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="mặc định: tên thư mục"
+          placeholder={isGitHub ? "mặc định: tên repo" : "mặc định: tên thư mục"}
           disabled={add.isPending}
         />
       </label>

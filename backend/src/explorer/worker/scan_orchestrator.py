@@ -1,7 +1,8 @@
 """Điều phối một lần quét: phân tích thư mục rồi ghi đồ thị, cập nhật trạng thái repo.
 
-Core quét đồng bộ trên thư mục cục bộ. Hàng đợi, tải tarball từ GitHub và cập nhật gia
-tăng làm sau.
+Quét đồng bộ. Nguồn là thư mục cục bộ (`source_path`) hoặc repo GitHub công khai
+(`source_url`): khi đó tải tarball của commit hiện tại của `source_ref` vào thư mục tạm,
+quét, rồi xoá. Hàng đợi, GitHub App và cập nhật gia tăng làm sau.
 """
 
 from __future__ import annotations
@@ -15,11 +16,29 @@ from ..analysis import PIPELINE_VERSION, Graph, analyze
 from ..analysis.discover import RepoTooLargeError, ScanLimits
 from ..analysis.discover.git_head import read_head_commit
 from ..analysis.graph_buffer import write_graph
+from ..core.config import get_settings
+from ..github.tarball import GitHubSourceError, fetch_snapshot
+from ..store.models import Repo
 from ..tenancy import RepoScope
 
 READY = "ready"
 FAILED = "failed"
 SCANNING = "scanning"
+
+
+def _analyze_source(repo: Repo, limits: ScanLimits | None) -> tuple[Graph, str | None]:
+    """(đồ thị, commit đã quét) của nguồn của `repo`."""
+    if repo.source_url:
+        with fetch_snapshot(repo.source_url, repo.source_ref,
+                            get_settings().github_max_tarball_bytes) as snapshot:
+            return analyze(snapshot.root, repo.name, limits), snapshot.commit_sha
+    if not repo.source_path:
+        raise NotADirectoryError("repo chưa có nguồn")
+    root = Path(repo.source_path)
+    # Đọc commit trước khi phân tích: nếu người dùng đổi nhánh giữa chừng, commit ghi
+    # lại là commit lúc bắt đầu quét.
+    commit = read_head_commit(root)
+    return analyze(root, repo.name, limits), commit
 
 
 def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = None) -> Graph:
@@ -31,13 +50,9 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
     repo.status, repo.error = SCANNING, None
     session.commit()
     try:
-        root = Path(repo.source_path)
-        # Đọc commit trước khi phân tích: nếu người dùng đổi nhánh giữa chừng, commit ghi
-        # lại là commit lúc bắt đầu quét.
-        commit = read_head_commit(root)
-        graph = analyze(root, repo.name, limits)
+        graph, commit = _analyze_source(repo, limits)
         write_graph(scope, graph)
-    except (NotADirectoryError, RepoTooLargeError) as exc:
+    except (NotADirectoryError, RepoTooLargeError, GitHubSourceError) as exc:
         session.rollback()
         repo.status, repo.error = FAILED, str(exc)
         session.commit()

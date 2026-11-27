@@ -71,6 +71,122 @@
   font-size: 11.5px;
 }
 
+/* Bộ chọn workspace (WorkspaceSwitcher), kiểu bộ chọn tổ chức của Supabase. */
+.ce-ws-switcher {
+  position: relative;
+  min-width: 0;
+}
+
+.ce-ws-trigger {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.ce-ws-trigger:hover,
+.ce-ws-trigger[aria-expanded="true"] {
+  border-color: var(--border-strong);
+}
+
+.ce-ws-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ce-ws-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 80;
+  width: min(320px, calc(100vw - 32px));
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.ce-ws-menu-title {
+  margin: 4px 8px 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ce-ws-menu-note {
+  margin: 4px 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.ce-ws-menu-sep {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--border);
+}
+
+.ce-ws-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ce-ws-item:hover:not(:disabled),
+.ce-ws-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.ce-ws-item:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.ce-ws-item[aria-selected="true"] svg {
+  color: var(--accent);
+}
+
+.ce-ws-item-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ce-ws-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.ce-ws-item-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ce-ws-item--action {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.ce-danger-zone {
+  border-color: color-mix(in srgb, var(--danger, #d14343) 45%, var(--border));
+}
+
 .ce-console-spacer {
   flex: 1;
 }
