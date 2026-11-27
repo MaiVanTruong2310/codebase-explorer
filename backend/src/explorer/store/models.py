@@ -93,8 +93,8 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Thời điểm người dùng tự tay đồng ý Điều khoản dịch vụ và Chính sách bảo mật.
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Bước hoàn tất hồ sơ còn thiếu sau khi tạo tài khoản qua GitHub/Google, xem
-    # auth/onboarding.py. None: không cần làm gì thêm.
+    # Ghi nhận lúc tạo tài khoản qua GitHub/Google (workspace/profile). Không còn quyết định
+    # việc hỏi lại: auth/onboarding.py tính các mục còn thiếu từ dữ liệu thật mỗi lần đăng nhập.
     onboarding: Mapped[str | None] = mapped_column(String(16))
 
 

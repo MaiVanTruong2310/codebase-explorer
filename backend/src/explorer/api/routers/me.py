@@ -7,7 +7,12 @@ import uuid
 from fastapi import APIRouter, HTTPException, Response, status
 
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
-from ...auth.onboarding import OnboardingError, complete_onboarding, onboarding_step
+from ...auth.onboarding import (
+    OnboardingError,
+    complete_onboarding,
+    onboarding_step,
+    profile_gaps,
+)
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
 from ...auth.sessions import list_sessions, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
@@ -32,7 +37,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
     user, tenant, membership = who.user, who.tenant, who.membership
     github = identity_of(session, user, "github")
     google = identity_of(session, user, "google")
-    step = onboarding_step(user, has_workspace=tenant is not None)
+    has_workspace = tenant is not None
+    step = onboarding_step(user, has_workspace=has_workspace)
     return MeOut(id=user.id, email=user.email, name=user.name, job_title=user.job_title,
                  role=workspace_role(membership.role) if membership else None,
                  tenant_id=tenant.id if tenant else None,
@@ -43,7 +49,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  github_login=github.login if github else None,
                  google_email=google.login if google else None,
                  auth="session" if who.session is not None else "test-account",
-                 onboarding=_onboarding_step(step))
+                 onboarding=_onboarding_step(step),
+                 profile_missing=profile_gaps(user, has_workspace=has_workspace))
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:

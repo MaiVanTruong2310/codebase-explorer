@@ -30,6 +30,7 @@ def invite_role(value: str) -> InviteRole:
 RepoRole = Literal["viewer", "maintainer"]
 AccessMode = Literal["tenant", "manual"]  # "github" đặt được khi làm cách C
 OnboardingStep = Literal["workspace", "profile"]  # khớp store.models.ONBOARDING_STEPS
+ProfileGap = Literal["workspace", "name", "terms"]  # khớp auth.onboarding.ProfileGap
 
 
 class _Out(BaseModel):
@@ -54,8 +55,10 @@ class MeOut(BaseModel):
     google_email: str | None
     # session: đăng nhập thật; test-account: không có cookie, chạy dưới tài khoản test.
     auth: Literal["session", "test-account"]
-    # Bước hoàn tất hồ sơ còn thiếu (auth/onboarding.py); None khi không cần.
+    # Bước hoàn tất hồ sơ còn thiếu (auth/onboarding.py); None khi hồ sơ đã đủ.
     onboarding: OnboardingStep | None = None
+    # Các mục bắt buộc còn thiếu, để trang /welcome nói rõ cần bổ sung gì.
+    profile_missing: list[ProfileGap] = Field(default_factory=list)
 
 
 class RegisterIn(BaseModel):

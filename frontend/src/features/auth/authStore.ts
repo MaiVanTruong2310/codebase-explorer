@@ -62,7 +62,11 @@ export interface RemoteMe {
   google_email: string | null;
   auth: "session" | "test-account";
   onboarding?: OnboardingStep | null;
+  /** Mục bắt buộc còn thiếu (backend auth/onboarding.py profile_gaps). */
+  profile_missing?: ProfileGap[];
 }
+
+export type ProfileGap = "workspace" | "name" | "terms";
 
 export interface MockUser {
   id: string;

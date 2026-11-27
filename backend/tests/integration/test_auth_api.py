@@ -31,10 +31,12 @@ ORIGIN = {"Origin": "http://localhost:5173"}
 # Fixture `app_factory` và `no_fallback` nằm ở tests/conftest.py.
 
 
-def register(c: TestClient, email: str = "admin@acme.vn",
-             company: str = "Acme Việt Nam") -> dict[str, Any]:
+def register(c: TestClient, email: str = "admin@acme.vn", company: str = "Acme Việt Nam",
+             accept_terms: bool = True) -> dict[str, Any]:
+    """Đăng ký như form thật (form bắt tick ô điều khoản nên mặc định gửi accept_terms)."""
     res = c.post("/api/auth/register", json={"company_name": company, "name": "Quản trị",
-                                             "email": email, "password": PASSWORD})
+                                             "email": email, "password": PASSWORD,
+                                             "accept_terms": accept_terms})
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
     return body
@@ -597,5 +599,40 @@ def test_password_accounts_skip_onboarding(app_factory: Callable[[], TestClient]
     assert _db_user(session, "terms@acme.vn").terms_accepted_at is not None
     assert c.post("/api/me/onboarding",
                   json={"name": "X Y", "accept_terms": True}).status_code == 409
-    register(app_factory(), email="old@acme.vn", company="Old")  # không gửi accept_terms
+    old = app_factory()
+    register(old, email="old@acme.vn", company="Old", accept_terms=False)
     assert _db_user(session, "old@acme.vn").terms_accepted_at is None
+    # Thiếu đồng ý điều khoản thì lần đăng nhập nào cũng bị hỏi lại cho tới khi đồng ý.
+    me = old.get("/api/me").json()
+    assert me["onboarding"] == "profile" and me["profile_missing"] == ["terms"]
+
+
+def test_missing_profile_info_is_asked_again_on_login(
+        app_factory: Callable[[], TestClient], session: Session, no_fallback: None) -> None:
+    """Tài khoản cũ thiếu họ tên hoặc chưa đồng ý điều khoản: đăng nhập bằng mật khẩu vẫn bị
+    đưa về bước hoàn tất hồ sơ, và chỉ hết khi đã bổ sung đủ."""
+    register(app_factory(), email="cu@acme.vn", company="Công ty Cũ")
+    user = _db_user(session, "cu@acme.vn")
+    user.name = "cu@acme.vn"  # giống tài khoản GitHub không có tên
+    user.terms_accepted_at = None
+    session.commit()
+
+    c = app_factory()
+    res = c.post("/api/auth/login", json={"email": "cu@acme.vn", "password": PASSWORD})
+    assert res.status_code == 200, res.text
+    assert res.json()["onboarding"] == "profile"
+    assert res.json()["profile_missing"] == ["name", "terms"]
+    assert res.json()["tenant_name"] == "Công ty Cũ"  # vẫn ở workspace cũ, không bắt tạo mới
+
+    # Họ tên là email hoặc quá ngắn thì không được nhận.
+    for bad in ("cu@acme.vn", "A"):
+        res = c.post("/api/me/onboarding", json={"name": bad, "accept_terms": True})
+        assert res.status_code == 400, bad
+    res = c.post("/api/me/onboarding", json={"name": "Lê Văn Cũ", "accept_terms": True})
+    assert res.status_code == 200, res.text
+    assert res.json()["onboarding"] is None and res.json()["profile_missing"] == []
+    assert res.json()["tenant_name"] == "Công ty Cũ"
+
+    again = app_factory()
+    res = again.post("/api/auth/login", json={"email": "cu@acme.vn", "password": PASSWORD})
+    assert res.json()["onboarding"] is None

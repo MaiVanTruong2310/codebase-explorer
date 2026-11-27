@@ -9,7 +9,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { AlertCircleIcon, BuildingIcon, UserIcon } from "../../components/ui/Icons";
 import { InputField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
-import { type OnboardingStep, type RemoteMe, useAuthStore } from "../../features/auth/authStore";
+import {
+  type OnboardingStep,
+  type ProfileGap,
+  type RemoteMe,
+  useAuthStore,
+} from "../../features/auth/authStore";
 import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { slugifyTenant, validateRequiredText } from "../../features/auth/validation";
 import { resolvePostAuthTarget } from "../../features/console/consolePaths";
@@ -21,6 +26,13 @@ interface WelcomeErrors {
 }
 
 const PROVIDER_LABEL: Record<string, string> = { github: "GitHub", google: "Google" };
+
+/** Tên hiển thị của mục còn thiếu (backend auth/onboarding.py profile_gaps). */
+const MISSING_LABEL: Record<ProfileGap, string> = {
+  workspace: "workspace",
+  name: "họ tên",
+  terms: "đồng ý Điều khoản dịch vụ",
+};
 
 /**
  * Hoàn tất hồ sơ ở lần đầu đăng nhập bằng GitHub/Google (backend auth/onboarding.py).
@@ -86,6 +98,7 @@ export function WelcomePage() {
   }, []);
 
   const isWorkspace = step === "workspace";
+  const missingLabels = (me?.profile_missing ?? []).map((gap) => MISSING_LABEL[gap]);
   const tenantSlug = slugifyTenant(companyName);
   const provider = me?.github_login ? "github" : me?.google_email ? "google" : null;
 
@@ -191,6 +204,15 @@ export function WelcomePage() {
                 </p>
               ) : (
                 <form className="ce-auth-form" onSubmit={handleSubmit} noValidate>
+                  {missingLabels.length > 0 ? (
+                    <div className="ce-callout ce-callout--info" role="status">
+                      <AlertCircleIcon size={17} />
+                      <div>
+                        Hồ sơ còn thiếu: <strong>{missingLabels.join(", ")}</strong>. Bổ sung để
+                        tiếp tục dùng Codebase Explorer.
+                      </div>
+                    </div>
+                  ) : null}
                   {formError ? (
                     <div className="ce-callout ce-callout--danger" role="alert">
                       <AlertCircleIcon size={17} />
