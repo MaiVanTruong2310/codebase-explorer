@@ -37,7 +37,8 @@ def verify_password(password_hash: str | None, password: str) -> bool:
         return False
     try:
         ok = _hasher.verify(password_hash or _DUMMY_HASH, password)
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
+    except (VerifyMismatchError, VerificationError, InvalidHashError, UnicodeError):
+        # UnicodeError: hash hỏng có ký tự ngoài ASCII (argon2 mã hoá hash bằng ASCII).
         return False
     return ok and password_hash is not None
 

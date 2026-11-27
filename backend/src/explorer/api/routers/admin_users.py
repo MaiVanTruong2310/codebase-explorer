@@ -52,9 +52,11 @@ def _active_admins(db: Session, tenant_id: uuid.UUID) -> int:
 @router.get("/users")
 def users(session: SessionDep, admin: AdminDep) -> list[UserOut]:
     t = admin.tenant.id
-    logins = dict(session.execute(select(UserIdentity.user_id, UserIdentity.login)
-                                  .where(UserIdentity.tenant_id == t,
-                                         UserIdentity.provider == "github")).tuples())
+    # Không dùng Result.tuples(): SQLAlchemy 2.1 bỏ nó và dict() không đọc được kết quả.
+    pairs = session.execute(select(UserIdentity.user_id, UserIdentity.login)
+                            .where(UserIdentity.tenant_id == t,
+                                   UserIdentity.provider == "github")).all()
+    logins = {user_id: login for user_id, login in pairs}
     rows = session.scalars(select(User).where(User.tenant_id == t).order_by(User.created_at))
     return [_user_out(u, logins.get(u.id)) for u in rows]
 
