@@ -1,0 +1,98 @@
+"""Phiên đăng nhập web lưu phía server.
+
+Cookie chứa token gốc; bảng `sessions` chỉ lưu SHA-256 của token. Thu hồi phiên (đăng xuất,
+đổi mật khẩu, admin vô hiệu hoá user) có hiệu lực ngay ở request kế tiếp.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from ..core.config import get_settings
+from ..store.models import AuthSession, Tenant, User
+from .tokens import hash_token, new_token
+
+COOKIE_NAME = "cbx_session"
+# Ghi `last_seen_at` tối đa một lần mỗi khoảng này, để không ghi DB ở mọi request.
+_TOUCH_EVERY = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveSession:
+    session: AuthSession
+    user: User
+    tenant: Tenant
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def create_session(db: Session, user: User, *, remember: bool,
+                   user_agent: str | None) -> tuple[str, AuthSession]:
+    """Tạo phiên mới (luôn mới sau khi đăng nhập, chống session fixation)."""
+    settings = get_settings()
+    ttl = (timedelta(days=settings.session_ttl_days) if remember
+           else timedelta(hours=settings.session_short_ttl_hours))
+    raw, digest = new_token()
+    row = AuthSession(tenant_id=user.tenant_id, user_id=user.id, token_hash=digest,
+                      user_agent=(user_agent or "")[:300] or None, expires_at=now() + ttl)
+    db.add(row)
+    user.last_login_at = now()
+    db.flush()
+    return raw, row
+
+
+def resolve_session(db: Session, raw: str) -> ActiveSession | None:
+    """Phiên còn hạn, chưa thu hồi, của user đang hoạt động; None nếu không có."""
+    t = now()
+    row = db.execute(
+        select(AuthSession, User, Tenant)
+        .join(User, (User.id == AuthSession.user_id) & (User.tenant_id == AuthSession.tenant_id))
+        .join(Tenant, Tenant.id == User.tenant_id)
+        .where(AuthSession.token_hash == hash_token(raw), AuthSession.revoked_at.is_(None),
+               AuthSession.expires_at > t, User.is_active.is_(True))
+    ).first()
+    if row is None:
+        return None
+    sess, user, tenant = row
+    if t - sess.last_seen_at > _TOUCH_EVERY:
+        sess.last_seen_at = t
+        db.commit()
+    return ActiveSession(sess, user, tenant)
+
+
+def revoke_session(db: Session, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+    """Thu hồi một phiên của chính user. Phiên của user khác coi như không tồn tại."""
+    result = db.execute(update(AuthSession)
+                        .where(AuthSession.id == session_id, AuthSession.user_id == user_id,
+                               AuthSession.revoked_at.is_(None))
+                        .values(revoked_at=now()))
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
+def revoke_by_token(db: Session, raw: str) -> None:
+    db.execute(update(AuthSession)
+               .where(AuthSession.token_hash == hash_token(raw), AuthSession.revoked_at.is_(None))
+               .values(revoked_at=now()))
+
+
+def revoke_all(db: Session, user_id: uuid.UUID, *, keep: uuid.UUID | None = None) -> None:
+    stmt = (update(AuthSession)
+            .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)))
+    if keep is not None:
+        stmt = stmt.where(AuthSession.id != keep)
+    db.execute(stmt.values(revoked_at=now()))
+
+
+def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
+    return list(db.scalars(select(AuthSession)
+                           .where(AuthSession.user_id == user_id,
+                                  AuthSession.revoked_at.is_(None),
+                                  AuthSession.expires_at > now())
+                           .order_by(AuthSession.last_seen_at.desc())))

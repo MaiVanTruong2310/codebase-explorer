@@ -1,7 +1,13 @@
 import { create } from "zustand";
 import type { Confidence } from "../api/types";
 
-export type View = "graph" | "impact";
+export type View = "graph" | "impact" | "tests" | "neighbors" | "trace" | "overview";
+
+const VALID_VIEWS = new Set<View>(["graph", "impact", "tests", "neighbors", "trace", "overview"]);
+
+function parseView(raw: string | null): View {
+  return raw !== null && VALID_VIEWS.has(raw as View) ? (raw as View) : "graph";
+}
 
 /** Các node chứa `id` theo thứ tự từ ngoài vào (suy từ id, không cần gọi API).
  *  "pkg/a.py::Foo.bar" -> [".", "pkg", "pkg/a.py", "pkg/a.py::Foo"] */
@@ -107,7 +113,7 @@ export function syncWithHash(): () => void {
       const repoId = decodeURIComponent(match[1]);
       if (state.repoId !== repoId) state.openRepo(repoId);
       const node = params.get("node");
-      const view: View = params.get("view") === "impact" ? "impact" : "graph";
+      const view: View = parseView(params.get("view"));
       if (node !== useExplorer.getState().nodeId) useExplorer.getState().select(node, view);
       else useExplorer.getState().setView(view);
     } finally {
@@ -119,7 +125,7 @@ export function syncWithHash(): () => void {
     if (s.repoId) {
       const params = new URLSearchParams();
       if (s.nodeId) params.set("node", s.nodeId);
-      if (s.view === "impact") params.set("view", "impact");
+      if (s.view !== "graph") params.set("view", s.view);
       const qs = params.toString();
       hash = `#/repo/${encodeURIComponent(s.repoId)}${qs ? `?${qs}` : ""}`;
     }

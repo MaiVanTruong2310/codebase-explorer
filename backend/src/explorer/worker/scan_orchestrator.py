@@ -12,7 +12,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from ..analysis import PIPELINE_VERSION, Graph, analyze
-from ..analysis.discover import RepoTooLargeError
+from ..analysis.discover import RepoTooLargeError, ScanLimits
 from ..analysis.discover.git_head import read_head_commit
 from ..analysis.graph_buffer import write_graph
 from ..tenancy import RepoScope
@@ -22,8 +22,11 @@ FAILED = "failed"
 SCANNING = "scanning"
 
 
-def scan_repo(session: Session, scope: RepoScope) -> Graph:
-    """Quét `scope.repo` và commit. Lỗi phân tích được ghi vào repo rồi ném lại."""
+def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = None) -> Graph:
+    """Quét `scope.repo` và commit. Lỗi phân tích được ghi vào repo rồi ném lại.
+
+    `limits`: giới hạn theo gói của workspace (API truyền vào); None là giới hạn mặc định.
+    """
     repo = scope.repo
     repo.status, repo.error = SCANNING, None
     session.commit()
@@ -32,7 +35,7 @@ def scan_repo(session: Session, scope: RepoScope) -> Graph:
         # Đọc commit trước khi phân tích: nếu người dùng đổi nhánh giữa chừng, commit ghi
         # lại là commit lúc bắt đầu quét.
         commit = read_head_commit(root)
-        graph = analyze(root, repo.name)
+        graph = analyze(root, repo.name, limits)
         write_graph(scope, graph)
     except (NotADirectoryError, RepoTooLargeError) as exc:
         session.rollback()

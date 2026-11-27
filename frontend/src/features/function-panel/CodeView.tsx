@@ -1,4 +1,5 @@
 import { python } from "@codemirror/lang-python";
+import type { Extension } from "@codemirror/state";
 import { EditorView, basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 
@@ -10,8 +11,27 @@ const theme = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--mono)" },
 });
 
+/**
+ * Tô màu cú pháp theo phần mở rộng file. Chỉ dùng luật Python cho file .py; ngôn ngữ chưa có
+ * gói CodeMirror (hiện là Java, cần @codemirror/lang-java) hiện dạng chữ thường thay vì tô
+ * sai bằng luật của ngôn ngữ khác.
+ */
+function languageFor(path: string | undefined): Extension[] {
+  if (!path || path.toLowerCase().endsWith(".py")) return [python()];
+  return [];
+}
+
 /** Code chỉ đọc. `highlight` (dòng trong `text`, tính từ 1) được chọn và cuộn tới. */
-export function CodeView({ text, highlight }: { text: string; highlight?: [number, number] }) {
+export function CodeView({
+  text,
+  highlight,
+  path,
+}: {
+  text: string;
+  highlight?: [number, number];
+  /** Đường dẫn file, để chọn luật tô màu cú pháp. */
+  path?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [from, to] = highlight ?? [0, 0];
 
@@ -19,7 +39,7 @@ export function CodeView({ text, highlight }: { text: string; highlight?: [numbe
     if (!ref.current) return;
     const view = new EditorView({
       doc: text,
-      extensions: [basicSetup, python(), theme, EditorView.editable.of(false)],
+      extensions: [basicSetup, ...languageFor(path), theme, EditorView.editable.of(false)],
       parent: ref.current,
     });
     const lines = view.state.doc.lines;
@@ -32,7 +52,7 @@ export function CodeView({ text, highlight }: { text: string; highlight?: [numbe
       });
     }
     return () => view.destroy();
-  }, [text, from, to]);
+  }, [text, from, to, path]);
 
   return <div ref={ref} className="code" />;
 }

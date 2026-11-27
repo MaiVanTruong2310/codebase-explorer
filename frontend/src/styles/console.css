@@ -1,0 +1,520 @@
+/* ======================================================================
+   Console (/console/*): khu vực sau đăng nhập, khung riêng kiểu bảng điều khiển,
+   tách khỏi header/footer của trang giới thiệu. Dùng chung token màu trong tokens.css.
+   ====================================================================== */
+
+.ce-console {
+  --console-top-h: 52px;
+  --console-nav-w: 232px;
+  display: grid;
+  grid-template-columns: var(--console-nav-w) minmax(0, 1fr);
+  grid-template-rows: var(--console-top-h) minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ---------- Thanh trên cùng ---------- */
+.ce-console-top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 85%, var(--bg));
+  min-width: 0;
+}
+
+.ce-console-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.ce-console-brand svg {
+  transition: transform 0.6s var(--vec-transition);
+}
+
+.ce-console-brand:hover svg {
+  transform: rotate(60deg);
+}
+
+.ce-console-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.ce-console-workspace-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+  font-weight: 500;
+}
+
+.ce-console-workspace-slug {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ce-console-spacer {
+  flex: 1;
+}
+
+.ce-console-toplink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.ce-console-toplink:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+button.ce-console-iconbtn,
+button.ce-console-burger {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.ce-console-iconbtn:hover,
+button.ce-console-burger:hover {
+  background: var(--hover);
+}
+
+button.ce-console-burger {
+  display: none;
+}
+
+.ce-console-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.ce-console-user-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.ce-console-user-text span {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* ---------- Thanh điều hướng trái ---------- */
+.ce-console-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 10px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  overflow-y: auto;
+}
+
+.ce-console-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ce-console-nav-title {
+  margin: 0 0 4px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ce-console-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 13.5px;
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ce-console-nav-item:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ce-console-nav-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ce-console-nav-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.ce-console-nav-item--muted {
+  font-size: 12.5px;
+}
+
+/* ---------- Vùng nội dung ---------- */
+.ce-console-content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ce-console-content:focus {
+  outline: none;
+}
+
+/* Explorer tự có <main> và tự chiếm hết chiều cao vùng nội dung. */
+.ce-console-content--bare {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ce-console .app.ce-console-app {
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+
+.topbar.topbar--console {
+  backdrop-filter: none;
+}
+
+/* Trang cài đặt nhúng ProfilePage: bỏ khoảng đệm lớn kiểu trang marketing. */
+.ce-console-content > .site-section {
+  padding-block: 28px;
+}
+
+/* ---------- Trang tổng quan ---------- */
+.ce-console-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 28px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ce-console-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ce-console-h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+
+.ce-console-lead {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.ce-console-alert a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ce-console-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ce-console-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ce-console-h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ce-console-repos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.ce-console-repos li + li {
+  border-top: 1px solid var(--border);
+}
+
+.ce-console-repo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  color: var(--text);
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.ce-console-repo:hover {
+  background: var(--hover);
+}
+
+.ce-console-repo-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ce-console-repo-meta,
+.ce-console-repo-time {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ce-console-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ce-console-shortcut {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color 0.15s ease;
+}
+
+.ce-console-shortcut:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+.ce-console-shortcut span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---------- Màn hình hẹp: thanh trái thành ngăn kéo ---------- */
+@media (max-width: 899px) {
+  .ce-console {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  button.ce-console-burger {
+    display: inline-grid;
+  }
+
+  .ce-console-workspace-slug,
+  .ce-console-toplink span,
+  .ce-console-user-text {
+    display: none;
+  }
+
+  .ce-console-nav {
+    position: fixed;
+    top: var(--console-top-h);
+    left: 0;
+    bottom: 0;
+    z-index: 60;
+    width: min(280px, 85vw);
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-100%);
+    transition: transform 0.25s var(--vec-transition);
+  }
+
+  .ce-console-nav.is-open {
+    transform: none;
+  }
+
+  .ce-console-page {
+    padding: 20px 16px 40px;
+  }
+
+  .ce-console-repo {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .ce-console-repo-meta,
+  .ce-console-repo-time {
+    display: none;
+  }
+
+  .ce-console-shortcuts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-console-nav,
+  .ce-console-brand svg {
+    transition: none;
+  }
+}
+
+/* ---------- Thành viên & quyền repo (ConsoleMembersPage) ---------- */
+.ce-members-invite {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.ce-members-invite-submit {
+  padding-bottom: 2px;
+}
+
+.ce-members-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ce-members-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ce-members-row:last-child {
+  border-bottom: 0;
+}
+
+.ce-members-row.is-inactive .ce-members-main {
+  opacity: 0.55;
+}
+
+.ce-members-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ce-members-who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ce-members-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+select.ce-members-role {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 28px 4px 10px;
+  font-size: 13px;
+}
+
+.ce-members-allrepos {
+  min-width: 96px;
+  text-align: center;
+}
+
+.ce-members-access {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px 16px;
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+
+.ce-members-access legend {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+button.ce-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+@media (max-width: 899px) {
+  .ce-members-invite {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ce-members-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ce-members-actions {
+    justify-content: flex-start;
+  }
+}

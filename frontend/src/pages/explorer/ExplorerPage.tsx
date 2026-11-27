@@ -1,15 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { showScanBloom } from "../../components/ui/ScanBloom";
 import { type CSSProperties, useEffect } from "react";
 import { api } from "../../api/client";
+import { filesByLanguage, totalSourceFiles } from "../../api/languages";
 import { Breadcrumb } from "../../components/Breadcrumb";
 import { ErrorBox, Spinner } from "../../components/common";
 import { CollapsedRail, Resizer, usePaneOpen, usePaneWidth } from "../../components/Resizer";
 import { SearchBox } from "../../components/SearchBox";
 import { TopBar } from "../../components/TopBar";
 import { NodePanel } from "../../features/function-panel/NodePanel";
+import { FileNeighborsView } from "../../features/file-neighbors/FileNeighborsView";
 import { GraphView } from "../../features/graph/GraphView";
 import { ImpactView } from "../../features/impact/ImpactView";
+import { RepoOverviewView } from "../../features/overview/RepoOverviewView";
+import { TestsForView } from "../../features/tests-for/TestsForView";
+import { TraceView } from "../../features/trace/TraceView";
 import { RepoTree } from "../../features/tree/RepoTree";
+import { currentUserOf, useAuthStore } from "../../features/auth/authStore";
+import {
+  PlanLockedView,
+  PlanSwitcher,
+  hasFeature,
+  useTenantPlan,
+} from "../../features/plan/plan";
 import { useExplorer } from "../../state/explorer";
 
 export function ExplorerPage({ repoId }: { repoId: string }) {
@@ -37,13 +50,25 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
   }, [treeOpen, panelOpen, setTreeOpen, setPanelOpen]);
 
   const repo = useQuery({ queryKey: ["repo", repoId], queryFn: () => api.repo(repoId) });
+  // Gói của workspace: khóa sẵn tab mà gói không có (backend vẫn là nơi chặn thật).
+  const plan = useTenantPlan().data;
+  const can = {
+    impact: hasFeature(plan, "impact"),
+    tests: hasFeature(plan, "tests_for"),
+    trace: hasFeature(plan, "trace"),
+    overview: hasFeature(plan, "architecture") && hasFeature(plan, "dead_code"),
+  };
+  const lock = (allowed: boolean) => (allowed ? null : <span aria-label="cần nâng cấp gói"> 🔒</span>);
   const node = useQuery({
     queryKey: ["node", repoId, nodeId],
     queryFn: () => api.node(repoId, nodeId as string),
     enabled: nodeId !== null,
   });
+  // Chỉ admin quét lại repo (thao tác ghi, tốn tài nguyên); developer chỉ xem.
+  const isAdmin = useAuthStore((st) => currentUserOf(st)?.role === "admin");
   const rescan = useMutation({
     mutationFn: () => api.rescan(repoId),
+    onSuccess: (repo) => showScanBloom(repo),
     onSettled: () => client.invalidateQueries(),
   });
 
@@ -60,6 +85,7 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
   }
 
   const stats = repo.data?.stats;
+  const shortSha = repo.data?.commit_sha ? repo.data.commit_sha.slice(0, 7) : null;
   // Cột: [cây + thanh kéo | dải ẩn] [giữa] [thanh kéo + panel | dải ẩn] (panel chỉ có khi chọn node).
   const columns = [
     treeOpen ? `${treeW}px 6px` : "var(--rail-w)",
@@ -78,14 +104,36 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         </span>
         {stats && (
           <span className="topbar-stats">
-            {stats.python_files} file · {(stats.nodes.function ?? 0) + (stats.nodes.method ?? 0)} hàm ·{" "}
+            {totalSourceFiles(stats)} file{" "}
+            ({filesByLanguage(stats).map((l) => l.name).join(", ")}) ·{" "}
+            {(stats.nodes.function ?? 0) + (stats.nodes.method ?? 0)} hàm ·{" "}
             {stats.edges.CALLS ?? 0} cạnh gọi
+            {shortSha && (
+              <>
+                {" · "}
+                <code title={`Commit SHA: ${repo.data?.commit_sha ?? ""}`}>{shortSha}</code>
+              </>
+            )}
+            {repo.data?.scanned_at && (
+              <> · Quét lúc {new Date(repo.data.scanned_at).toLocaleString("vi-VN")}</>
+            )}
           </span>
         )}
-        <SearchBox repoId={repoId} onPick={select} />
-        <button onClick={() => rescan.mutate()} disabled={rescan.isPending} title="Quét lại thư mục nguồn">
-          {rescan.isPending ? "Đang quét…" : "↻ Quét lại"}
+        <button
+          type="button"
+          className={view === "overview" ? "btn-soft" : ""}
+          onClick={() => setView(view === "overview" && nodeId !== null ? "graph" : "overview")}
+          title="Xem kiến trúc, điểm nóng, vòng import và ứng viên code chết của repo"
+        >
+          Tổng quan repo
         </button>
+        <SearchBox repoId={repoId} onPick={select} />
+        <PlanSwitcher />
+        {isAdmin ? (
+          <button onClick={() => rescan.mutate()} disabled={rescan.isPending} title="Quét lại thư mục nguồn">
+            {rescan.isPending ? "Đang quét…" : "↻ Quét lại"}
+          </button>
+        ) : null}
       </TopBar>
       {rescan.error && <ErrorBox error={rescan.error} />}
       {repo.data?.status === "failed" && !rescan.error && (
@@ -105,36 +153,88 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         )}
 
         <main className="center">
-          {nodeId === null ? (
-            <EmptyState />
-          ) : node.error ? (
+          {nodeId === null && view !== "overview" ? (
+            <EmptyState onOpenOverview={() => setView("overview")} repo={repo.data} />
+          ) : nodeId !== null && node.error ? (
             <ErrorBox error={node.error} />
-          ) : !node.data ? (
+          ) : nodeId !== null && !node.data ? (
             <Spinner />
           ) : (
             <>
               <div className="center-head">
-                <Breadcrumb nodeId={node.data.id} repoName={repo.data?.name ?? "repo"} />
-                {hasNode && (
-                  <div className="tabs" role="tablist">
-                    <button role="tab" aria-selected={view === "graph"} onClick={() => setView("graph")}>
-                      Đồ thị gọi
-                    </button>
-                    <button role="tab" aria-selected={view === "impact"} onClick={() => setView("impact")}>
-                      Impact
-                    </button>
+                {node.data ? (
+                  <Breadcrumb nodeId={node.data.id} repoName={repo.data?.name ?? "repo"} />
+                ) : (
+                  <div className="breadcrumb">
+                    <strong>{repo.data?.name ?? "repo"}</strong>
+                    {shortSha && (
+                      <span className="chip mono" title={`Commit SHA: ${repo.data?.commit_sha ?? ""}`}>
+                        commit: {shortSha}
+                      </span>
+                    )}
+                    {repo.data?.scanned_at && (
+                      <span className="muted small">
+                        · Quét lúc {new Date(repo.data.scanned_at).toLocaleString("vi-VN")}
+                      </span>
+                    )}
                   </div>
                 )}
+                <div className="tabs" role="tablist" aria-label="Chế độ xem">
+                  {hasNode && (
+                    <>
+                      <button role="tab" aria-selected={view === "graph"} onClick={() => setView("graph")}>
+                        Đồ thị gọi
+                      </button>
+                      <button role="tab" aria-selected={view === "impact"} onClick={() => setView("impact")}>
+                        Impact{lock(can.impact)}
+                      </button>
+                      <button role="tab" aria-selected={view === "tests"} onClick={() => setView("tests")}>
+                        Bài test{lock(can.tests)}
+                      </button>
+                      <button role="tab" aria-selected={view === "neighbors"} onClick={() => setView("neighbors")}>
+                        Phụ thuộc file
+                      </button>
+                      <button role="tab" aria-selected={view === "trace"} onClick={() => setView("trace")}>
+                        Trace{lock(can.trace)}
+                      </button>
+                    </>
+                  )}
+                  <button role="tab" aria-selected={view === "overview"} onClick={() => setView("overview")}>
+                    Tổng quan repo{lock(can.overview)}
+                  </button>
+                </div>
               </div>
-              {!hasNode ? (
+              {view === "overview" ? (
+                can.overview ? (
+                  <RepoOverviewView repoId={repoId} repo={repo.data} />
+                ) : (
+                  <PlanLockedView features={["architecture", "dead_code"]} />
+                )
+              ) : !hasNode || !node.data ? (
                 <div className="empty">
                   <p>Thư mục không có cạnh gọi hàm.</p>
-                  <p className="muted">Chọn một file, class hoặc hàm bên trong ở cây bên trái.</p>
+                  <p className="muted">Chọn một file, class hoặc hàm bên trong ở cây bên trái, hoặc mở Tổng quan repo.</p>
                 </div>
               ) : view === "graph" ? (
                 <GraphView repoId={repoId} node={node.data} />
+              ) : view === "impact" ? (
+                can.impact ? (
+                  <ImpactView repoId={repoId} node={node.data} />
+                ) : (
+                  <PlanLockedView features={["impact"]} />
+                )
+              ) : view === "tests" ? (
+                can.tests ? (
+                  <TestsForView repoId={repoId} node={node.data} />
+                ) : (
+                  <PlanLockedView features={["tests_for"]} />
+                )
+              ) : view === "neighbors" ? (
+                <FileNeighborsView repoId={repoId} node={node.data} />
+              ) : can.trace ? (
+                <TraceView repoId={repoId} node={node.data} />
               ) : (
-                <ImpactView repoId={repoId} node={node.data} />
+                <PlanLockedView features={["trace"]} />
               )}
             </>
           )}
@@ -154,22 +254,48 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
   );
 }
 
-function EmptyState() {
+function EmptyState({
+  onOpenOverview,
+  repo,
+}: {
+  onOpenOverview: () => void;
+  repo?: { commit_sha: string | null; scanned_at: string | null };
+}) {
   return (
     <div className="empty">
-      <h2>Bắt đầu từ một hàm</h2>
+      <h2>Bắt đầu từ một hàm hoặc xem tổng quan repo</h2>
       <p className="muted">
         Chọn một file, class hoặc hàm ở cây bên trái, hoặc nhấn <kbd>/</kbd> để tìm theo tên.
+      </p>
+      {repo && (repo.commit_sha || repo.scanned_at) && (
+        <p className="muted small">
+          {repo.commit_sha && (
+            <>
+              Commit <code>{repo.commit_sha.slice(0, 7)}</code>
+              {repo.scanned_at ? " · " : ""}
+            </>
+          )}
+          {repo.scanned_at && <>Quét lúc {new Date(repo.scanned_at).toLocaleString("vi-VN")}</>}
+        </p>
+      )}
+      <p>
+        <button type="button" className="primary" onClick={onOpenOverview}>
+          Mở Tổng quan kiến trúc & Code chết →
+        </button>
       </p>
       <ul className="empty-tips">
         <li>
           <strong>Đồ thị gọi</strong>: ai gọi hàm này (bên trái) và hàm này gọi ai (bên phải).
         </li>
         <li>
-          <strong>Impact</strong>: sửa hàm này thì những hàm nào có thể bị ảnh hưởng.
+          <strong>Impact</strong>: sửa hàm này thì những hàm, bài test và điểm vào nào bị ảnh hưởng.
         </li>
         <li>
-          <strong>Panel bên phải</strong>: code của hàm và danh sách lời gọi kèm số dòng.
+          <strong>Bài test / Phụ thuộc file / Trace</strong>: tìm bài test kiểm thử hàm, phụ thuộc giữa các file, và
+          đường gọi ngắn nhất tới một node đích.
+        </li>
+        <li>
+          <strong>Tổng quan repo</strong>: số liệu kiến trúc, điểm nóng (hotspots), vòng import và ứng viên code chết.
         </li>
       </ul>
     </div>

@@ -4,18 +4,52 @@
  *  `call_tool("x")` với hàm `@mcp.tool()`, `read_resource("uri")` với `@mcp.resource("uri")`...). */
 export type NodeKind = "directory" | "file" | "class" | "function" | "method" | "mcp";
 export type Confidence = "high" | "medium" | "low";
-export type EdgeKind = "CALLS" | "IMPORTS" | "MCP_CALLS" | "DISPATCHES";
+export type EdgeKind =
+  | "CALLS"
+  | "IMPORTS"
+  | "MCP_CALLS"
+  | "DISPATCHES"
+  | "USES_FIXTURE"
+  | "INHERITS"
+  /** Method Java override method của lớp cha / interface (impact, trace đi theo cạnh này). */
+  | "OVERRIDES"
+  | "REFERENCES";
 
+/** GET /api/me. Đầy đủ trường xem `RemoteMe` trong features/auth/authStore.ts. */
 export interface Me {
   id: string;
   email: string;
   role: string;
   tenant_id: string;
-  auth: "test-account";
+  /** session: đăng nhập thật bằng cookie; test-account: chạy dưới tài khoản test. */
+  auth: "session" | "test-account";
+}
+
+/** Khớp `core.plans.PlanId` ở backend. */
+export type ApiPlanId = "starter" | "pro" | "teams" | "enterprise";
+
+/** Tính năng phân tích nâng cao, khớp `core.plans.Feature`. */
+export type PlanFeature = "impact" | "tests_for" | "trace" | "architecture" | "dead_code";
+
+/** GET/PUT /tenant/plan: gói của workspace và hạn mức đang áp. */
+export interface TenantPlan {
+  plan: ApiPlanId;
+  name: string;
+  /** null: không giới hạn */
+  max_repos: number | null;
+  max_files: number;
+  max_depth: number;
+  features: PlanFeature[];
+  repo_count: number;
 }
 
 export interface RepoStats {
+  /** Khóa cũ, chỉ đếm file Python; dùng files_by_language nếu có. */
   python_files: number;
+  /** Số file theo ngôn ngữ, ví dụ { python: 58, java: 149 } (pipeline_version >= 4). */
+  files_by_language?: Partial<Record<string, number>>;
+  /** Số bài test nhận diện được (pytest/unittest, JUnit/TestNG). */
+  tests?: number;
   parse_error_files: string[];
   nodes: Partial<Record<NodeKind, number>>;
   edges: Partial<Record<EdgeKind, number>>;
@@ -30,6 +64,9 @@ export interface Repo {
   error: string | null;
   stats: RepoStats | null;
   scanned_at: string | null;
+  /** Commit mà đồ thị hiện có được dựng từ đó; null nếu thư mục không phải repo git. */
+  commit_sha: string | null;
+  pipeline_version: string | null;
   created_at: string;
 }
 
@@ -48,6 +85,8 @@ export interface NodeInfo {
   decorators: string[];
   /** Decorator có thể đăng ký hàm cho framework gọi (lời gọi đó không có trong đồ thị). */
   entry_decorator: string | null;
+  /** Bài test theo quy ước pytest mặc định (hàm test* hoặc method test* của class Test*). */
+  is_test: boolean;
 }
 
 export interface EdgeInfo {
@@ -84,6 +123,95 @@ export interface Impact {
   affected: { node: NodeInfo; distance: number }[];
   possible_refs_total: number;
   possible_refs: RefInfo[];
+  truncated: boolean;
+  /** Số bài test trong toàn bộ vùng ảnh hưởng (trước khi cắt theo limit). */
+  affected_tests_total: number;
+  /** Số node điểm vào theo tên decorator, ví dụ {"router.get": 3, "mcp.tool": 1}. */
+  affected_entries: Record<string, number>;
+}
+
+export interface FileNeighbor {
+  file: NodeInfo;
+  /** Có cạnh IMPORTS theo chiều của danh sách chứa dòng này. */
+  imports: boolean;
+  edge_count: number;
+  call_site_count: number;
+  via_mcp: boolean;
+}
+
+export interface FileNeighbors {
+  file: NodeInfo;
+  min_confidence: Confidence;
+  /** File này phụ thuộc vào. */
+  outgoing: FileNeighbor[];
+  /** Phụ thuộc vào file này. */
+  incoming: FileNeighbor[];
+}
+
+export interface TestsFor {
+  root: NodeInfo;
+  depth: number;
+  min_confidence: Confidence;
+  total: number;
+  tests: { node: NodeInfo; distance: number; confidence: Confidence }[];
+  truncated: boolean;
+  /** Giới hạn của cách nhận diện test, hiển thị cho người dùng. */
+  limitations: string[];
+}
+
+export interface Architecture {
+  node_counts: Partial<Record<NodeKind, number>>;
+  edge_counts: Partial<Record<EdgeKind, number>>;
+  tests_total: number;
+  /** Số hàm điểm vào theo tên decorator. */
+  entries: Record<string, number>;
+  hotspots: { node: NodeInfo; fan_in: number; fan_out: number }[];
+  /** Mỗi vòng là các file import lẫn nhau. */
+  import_cycles: string[][];
+  import_cycles_total: number;
+  min_confidence: Confidence;
+}
+
+export interface DeadCode {
+  total: number;
+  /** Ứng viên để xem lại, không phải kết luận: xem `limitations`. */
+  candidates: NodeInfo[];
+  truncated: boolean;
+  limitations: string[];
+}
+
+export interface ChangesRequest {
+  /** `lines` là các khoảng [đầu, cuối]; bỏ trống nghĩa là cả file. */
+  files: { path: string; lines?: [number, number][] }[];
+  depth?: number;
+  min_confidence?: Confidence;
+  limit?: number;
+}
+
+export interface Changes {
+  depth: number;
+  min_confidence: Confidence;
+  changed: NodeInfo[];
+  unknown_files: string[];
+  affected_total: number;
+  affected: { node: NodeInfo; distance: number }[];
+  affected_tests_total: number;
+  affected_tests: { node: NodeInfo; distance: number }[];
+  changed_tests: NodeInfo[];
+  affected_entries: Record<string, number>;
+  truncated: boolean;
+}
+
+export interface Trace {
+  source: NodeInfo;
+  target: NodeInfo;
+  depth: number;
+  min_confidence: Confidence;
+  /** null: không có đường gọi trong `depth` bước. */
+  distance: number | null;
+  paths: string[][];
+  nodes: NodeInfo[];
+  edges: EdgeInfo[];
   truncated: boolean;
 }
 

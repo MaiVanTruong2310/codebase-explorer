@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isPlanLimitError } from "../api/client";
 import type { Confidence, NodeInfo, NodeKind } from "../api/types";
 
 const KIND_LABEL: Record<NodeKind, string> = {
@@ -132,6 +133,12 @@ export function ErrorBox({ error }: { error: unknown }) {
   return (
     <div className="callout callout-error" role="alert">
       {message}
+      {isPlanLimitError(error) ? (
+        <>
+          {" "}
+          <a href="/pricing">Xem bảng giá</a>
+        </>
+      ) : null}
     </div>
   );
 }

@@ -10,9 +10,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..auth.rbac import repo_visible
 from ..core.errors import NotFoundError
 from ..store.models import Repo
 from .context import TenantContext
@@ -27,19 +28,29 @@ class RepoScope:
 
 
 def open_repo(session: Session, ctx: TenantContext, repo_id: uuid.UUID) -> RepoScope:
+    """Repo không có, thuộc tenant khác, hay user không có quyền xem đều trả cùng một lỗi."""
     repo = session.scalar(select(Repo).where(Repo.tenant_id == ctx.tenant_id,
-                                             Repo.id == repo_id))
+                                             Repo.id == repo_id, repo_visible(ctx)))
     if repo is None:
         raise NotFoundError("repo")
     return RepoScope(session, ctx.tenant_id, repo.id, repo)
 
 
 def list_repos(session: Session, ctx: TenantContext) -> list[Repo]:
-    return list(session.scalars(select(Repo).where(Repo.tenant_id == ctx.tenant_id)
+    return list(session.scalars(select(Repo).where(Repo.tenant_id == ctx.tenant_id,
+                                                   repo_visible(ctx))
                                 .order_by(Repo.name)))
 
 
+def count_repos(session: Session, ctx: TenantContext) -> int:
+    """Số repo của cả tenant, kể cả repo user không có quyền xem (dùng cho hạn mức gói)."""
+    return session.scalar(select(func.count()).select_from(Repo)
+                          .where(Repo.tenant_id == ctx.tenant_id)) or 0
+
+
 def find_repo_by_name(session: Session, ctx: TenantContext, name: str) -> Repo | None:
+    """Tìm theo tên trong cả tenant, kể cả repo user không có quyền xem (dùng để chặn trùng
+    tên khi thêm repo, việc chỉ admin làm)."""
     return session.scalar(select(Repo).where(Repo.tenant_id == ctx.tenant_id,
                                              Repo.name == name))
 

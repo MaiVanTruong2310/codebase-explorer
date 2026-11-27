@@ -1,0 +1,306 @@
+{
+  "repo": "django",
+  "commit": "a2a0b4f2764f7b192bff4bb75ed56ce017931a71",
+  "pipelineVersion": "3",
+  "generatedOn": "2026-11-26",
+  "depth": 5,
+  "minConfidence": "medium",
+  "functions": [
+    {
+      "id": "django/urls/base.py::reverse",
+      "label": "reverse",
+      "path": "django/urls/base.py",
+      "line": 28,
+      "affectedTotal": 1027,
+      "testsTotal": 883,
+      "byDepth": [
+        {
+          "depth": 1,
+          "code": 68,
+          "tests": 805
+        },
+        {
+          "depth": 2,
+          "code": 34,
+          "tests": 45
+        },
+        {
+          "depth": 3,
+          "code": 21,
+          "tests": 19
+        },
+        {
+          "depth": 4,
+          "code": 12,
+          "tests": 0
+        },
+        {
+          "depth": 5,
+          "code": 9,
+          "tests": 14
+        }
+      ],
+      "callersTotal": 873,
+      "callers": [
+        {
+          "name": "AdminReadonlyField.get_admin_url",
+          "path": "django/contrib/admin/helpers.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "LogEntry.get_admin_url",
+          "path": "django/contrib/admin/models.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "BaseModelAdmin.get_view_on_site_url",
+          "path": "django/contrib/admin/options.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "ModelAdmin._get_obj_does_not_exist_redirect",
+          "path": "django/contrib/admin/options.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "ModelAdmin._response_post_save",
+          "path": "django/contrib/admin/options.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "ModelAdmin.response_add",
+          "path": "django/contrib/admin/options.py",
+          "confidence": "high",
+          "isTest": false
+        }
+      ]
+    },
+    {
+      "id": "django/utils/timezone.py::now",
+      "label": "timezone.now",
+      "path": "django/utils/timezone.py",
+      "line": 200,
+      "affectedTotal": 321,
+      "testsTotal": 135,
+      "byDepth": [
+        {
+          "depth": 1,
+          "code": 44,
+          "tests": 45
+        },
+        {
+          "depth": 2,
+          "code": 61,
+          "tests": 23
+        },
+        {
+          "depth": 3,
+          "code": 35,
+          "tests": 41
+        },
+        {
+          "depth": 4,
+          "code": 33,
+          "tests": 24
+        },
+        {
+          "depth": 5,
+          "code": 13,
+          "tests": 2
+        }
+      ],
+      "callersTotal": 89,
+      "callers": [
+        {
+          "name": "DateFieldListFilter.__init__",
+          "path": "django/contrib/admin/filters.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "update_last_login",
+          "path": "django/contrib/auth/models.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "SessionBase.aget_expiry_age",
+          "path": "django/contrib/sessions/backends/base.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "SessionBase.aget_expiry_date",
+          "path": "django/contrib/sessions/backends/base.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "SessionBase.aset_expiry",
+          "path": "django/contrib/sessions/backends/base.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "SessionBase.get_expiry_age",
+          "path": "django/contrib/sessions/backends/base.py",
+          "confidence": "high",
+          "isTest": false
+        }
+      ]
+    },
+    {
+      "id": "django/utils/html.py::escape",
+      "label": "escape",
+      "path": "django/utils/html.py",
+      "line": 53,
+      "affectedTotal": 186,
+      "testsTotal": 105,
+      "byDepth": [
+        {
+          "depth": 1,
+          "code": 13,
+          "tests": 12
+        },
+        {
+          "depth": 2,
+          "code": 15,
+          "tests": 24
+        },
+        {
+          "depth": 3,
+          "code": 30,
+          "tests": 19
+        },
+        {
+          "depth": 4,
+          "code": 16,
+          "tests": 29
+        },
+        {
+          "depth": 5,
+          "code": 7,
+          "tests": 21
+        }
+      ],
+      "callersTotal": 25,
+      "callers": [
+        {
+          "name": "UserAdmin.user_change_password",
+          "path": "django/contrib/auth/admin.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "Feed.item_title",
+          "path": "django/contrib/syndication/views.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "ErrorList.get_json_data",
+          "path": "django/forms/utils.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "force_escape",
+          "path": "django/template/defaultfilters.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "linebreaksbr",
+          "path": "django/template/defaultfilters.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "linenumbers",
+          "path": "django/template/defaultfilters.py",
+          "confidence": "high",
+          "isTest": false
+        }
+      ]
+    },
+    {
+      "id": "django/core/mail/__init__.py::send_mail",
+      "label": "send_mail",
+      "path": "django/core/mail/__init__.py",
+      "line": 104,
+      "affectedTotal": 19,
+      "testsTotal": 17,
+      "byDepth": [
+        {
+          "depth": 1,
+          "code": 2,
+          "tests": 16
+        },
+        {
+          "depth": 2,
+          "code": 0,
+          "tests": 1
+        },
+        {
+          "depth": 3,
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "depth": 4,
+          "code": 0,
+          "tests": 0
+        },
+        {
+          "depth": 5,
+          "code": 0,
+          "tests": 0
+        }
+      ],
+      "callersTotal": 18,
+      "callers": [
+        {
+          "name": "AbstractUser.email_user",
+          "path": "django/contrib/auth/models.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "Command.handle",
+          "path": "django/core/management/commands/sendtestemail.py",
+          "confidence": "high",
+          "isTest": false
+        },
+        {
+          "name": "MailDeprecatedPositionalArgsTests.test_send_mail",
+          "path": "tests/mail/tests.py",
+          "confidence": "high",
+          "isTest": true
+        },
+        {
+          "name": "SendMailTests.test_auth_conflict",
+          "path": "tests/mail/tests.py",
+          "confidence": "high",
+          "isTest": true
+        },
+        {
+          "name": "SendMailTests.test_auth_passed_to_backend_init",
+          "path": "tests/mail/tests.py",
+          "confidence": "high",
+          "isTest": true
+        },
+        {
+          "name": "SendMailTests.test_connection_arg",
+          "path": "tests/mail/tests.py",
+          "confidence": "high",
+          "isTest": true
+        }
+      ]
+    }
+  ]
+}

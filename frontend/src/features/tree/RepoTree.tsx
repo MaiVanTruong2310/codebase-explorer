@@ -36,7 +36,7 @@ function TreeLevel({ repoId, parent, depth }: { repoId: string; parent: string; 
   });
   if (isLoading) return <div className="tree-loading"><Spinner /></div>;
   if (error) return <ErrorBox error={error} />;
-  if (!data?.length) return depth === 0 ? <p className="muted pad">Repo không có file .py.</p> : null;
+  if (!data?.length) return depth === 0 ? <p className="muted pad">Repo không có file mã nguồn được hỗ trợ (.py, .java).</p> : null;
   // Nhóm con thụt vào một nấc so với cha (CSS .tree-group), có đường dẫn hướng bên trái.
   return (
     <ul role={depth === 0 ? "tree" : "group"} className={depth > 0 ? "tree-group" : undefined}>
