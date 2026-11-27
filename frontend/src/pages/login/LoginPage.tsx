@@ -17,7 +17,6 @@ import {
   ShieldCheckIcon,
 } from "../../components/ui/Icons";
 import { InputField } from "../../components/ui/InputField";
-import { PlannedTag } from "../../components/ui/PlannedTag";
 import { toast } from "../../components/ui/Toast";
 import {
   AuthBackdrop,
@@ -354,9 +353,9 @@ export function LoginPage() {
                         size="md"
                         leftIcon={<GitBranchIcon size={15} />}
                         onClick={() => handleOAuthClick("github")}
-                        title={providers?.github ? undefined : "Chưa cấu hình trên máy chủ"}
+                        title={providers && !providers.github ? "Chưa cấu hình trên máy chủ" : undefined}
                       >
-                        GitHub {providers?.github ? null : <PlannedTag />}
+                        GitHub
                       </Button>
                       <Button
                         type="button"
@@ -364,9 +363,9 @@ export function LoginPage() {
                         size="md"
                         leftIcon={<MailIcon size={15} />}
                         onClick={() => handleOAuthClick("google")}
-                        title={providers?.google ? undefined : "Chưa cấu hình trên máy chủ"}
+                        title={providers && !providers.google ? "Chưa cấu hình trên máy chủ" : undefined}
                       >
-                        Google {providers?.google ? null : <PlannedTag />}
+                        Google
                       </Button>
                     </div>
 
