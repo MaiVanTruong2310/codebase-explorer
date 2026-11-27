@@ -76,7 +76,7 @@ def test_oauth_state_roundtrip_and_tamper() -> None:
 
 def test_pkce_challenge_matches_rfc7636_example() -> None:
     # RFC 7636, phụ lục B.
-    verifier = "dBjftJeZ4CVP-mJ92IqoFjjgbt3K9Yc2RvMG2mGDSmn4"
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
     assert code_challenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
 
