@@ -1018,6 +1018,67 @@ button.ce-sandbox-tree-btn[aria-current="true"] {
   display: block;
 }
 
+/* Kéo và phóng to / thu nhỏ đồ thị (components/usePanZoom.ts). */
+.ce-pz-svg {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.ce-pz-svg.is-dragging {
+  cursor: grabbing;
+}
+
+.ce-pz-svg g[class], .ce-pz-svg g > g {
+  cursor: pointer;
+}
+
+.ce-pz-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+  box-shadow: var(--shadow);
+}
+
+.ce-pz-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ce-pz-controls button:hover,
+.ce-pz-controls button:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.ce-pz-scale {
+  min-width: 40px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: center;
+}
+
 .ce-sandbox-legend {
   display: flex;
   flex-wrap: wrap;

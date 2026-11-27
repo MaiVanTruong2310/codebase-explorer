@@ -17,7 +17,9 @@ import {
   ArrowRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  RefreshIcon,
 } from "../../components/ui/Icons";
+import { usePanZoom } from "../../components/usePanZoom";
 import { useAuthStore } from "../../features/auth/authStore";
 import { CONSOLE_PATHS } from "../../features/console/consolePaths";
 import { type View, ancestors } from "../../state/explorer";
@@ -108,6 +110,12 @@ export function CoreBridgePage() {
   );
 
   const [selectedNodeId, setSelectedNodeId] = useState<string>(currentRepo.defaultNodeId);
+  // Kéo và phóng to / thu nhỏ đồ thị gọi; chọn node khác thì về khung nhìn ban đầu.
+  const panZoom = usePanZoom();
+  const resetPanZoom = panZoom.reset;
+  useEffect(() => {
+    resetPanZoom();
+  }, [selectedNodeId, resetPanZoom]);
   const [view, setView] = useState<View>(parsedHash.view);
   const [depth, setDepth] = useState<1 | 2>(2);
   const [minConf, setMinConf] = useState<Confidence>("low");
@@ -515,11 +523,26 @@ export function CoreBridgePage() {
           {view === "graph" ? (
             <>
               <div className="ce-sandbox-canvas">
+                <div className="ce-pz-controls" role="group" aria-label="Điều khiển thu phóng">
+                  <button type="button" onClick={panZoom.zoomIn} title="Phóng to">
+                    +
+                  </button>
+                  <button type="button" onClick={panZoom.zoomOut} title="Thu nhỏ">
+                    −
+                  </button>
+                  <button type="button" onClick={panZoom.reset} title="Về khung nhìn ban đầu">
+                    <RefreshIcon size={13} />
+                  </button>
+                  <span className="ce-pz-scale" aria-live="polite">
+                    {Math.round(panZoom.view.k * 100)}%
+                  </span>
+                </div>
                 <svg
-                  className="ce-sandbox-svg"
+                  {...panZoom.svgProps}
+                  className={`ce-sandbox-svg ce-pz-svg${panZoom.dragging ? " is-dragging" : ""}`}
                   viewBox="0 0 720 360"
                   role="img"
-                  aria-label={`Call Graph cho ${displayName(selectedNode)}`}
+                  aria-label={`Call Graph cho ${displayName(selectedNode)}. Kéo để di chuyển, lăn chuột để phóng to hoặc thu nhỏ.`}
                 >
                   <defs>
                     <marker
@@ -534,6 +557,10 @@ export function CoreBridgePage() {
                       <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />
                     </marker>
                   </defs>
+
+                  {/* Nền trong suốt phủ cả khung để kéo được ở chỗ trống. */}
+                  <rect x={-5000} y={-5000} width={10000} height={10000} fill="transparent" />
+                  <g transform={panZoom.transform}>
 
                   {callerNodes.map(({ node, edge }, idx) => {
                     const total = callerNodes.length;
@@ -685,6 +712,7 @@ export function CoreBridgePage() {
                       </g>
                     );
                   })}
+                  </g>
                 </svg>
               </div>
 
