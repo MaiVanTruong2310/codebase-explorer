@@ -67,6 +67,53 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
         "Khách hàng có quyền yêu cầu xóa toàn bộ metadata đồ thị khi chấm dứt sử dụng dịch vụ.",
       ],
     },
+    {
+      id: "privacy-account-data",
+      heading: "4. Dữ liệu tài khoản chúng tôi thu thập",
+      paragraphs: [
+        "Khi bạn tạo tài khoản hoặc đăng nhập, Codebase Explorer lưu: email, họ tên, chức danh (nếu bạn hoặc người mời bạn nhập) và vai trò trong workspace; mã băm Argon2 của mật khẩu nếu bạn đăng ký bằng mật khẩu (không lưu mật khẩu gốc); thông tin phiên đăng nhập gồm mã băm của token phiên, loại trình duyệt, thời điểm tạo, lần dùng cuối và thời điểm hết hạn; và thông tin lời mời (email, tên, vai trò, hạn) do quản trị viên workspace gửi.",
+        "Nếu bạn đăng nhập bằng GitHub hoặc Google, chúng tôi lưu thêm tên nhà cung cấp, mã định danh số của tài khoản ở nhà cung cấp (GitHub id, Google sub), tên hiển thị (tên GitHub hoặc email Google) và thời điểm đăng nhập gần nhất. Chúng tôi chỉ dùng email mà nhà cung cấp xác nhận là đã xác minh.",
+        "Chúng tôi không lưu token truy cập của GitHub hay Google sau khi đăng nhập, và không lưu nội dung mã nguồn của bạn trong cơ sở dữ liệu (xem mục 1).",
+      ],
+    },
+    {
+      id: "privacy-provider-data",
+      heading: "5. Dữ liệu nhận từ Google và GitHub",
+      paragraphs: [
+        "Khi bạn chọn đăng nhập bằng Google, ứng dụng chỉ xin các quyền openid, email và profile. Khi bạn chọn đăng nhập bằng GitHub, ứng dụng chỉ xin quyền đọc địa chỉ email của bạn. Thông tin này chỉ dùng để xác minh bạn là ai, tạo hoặc đăng nhập đúng tài khoản, hiển thị tên và email trong ứng dụng, và liên kết nhiều cách đăng nhập vào cùng một tài khoản khi email đã xác minh trùng khớp.",
+        "Việc Codebase Explorer sử dụng và chuyển giao thông tin nhận từ các API của Google tuân thủ Chính sách Dữ liệu Người dùng của Google API Services (Google API Services User Data Policy), bao gồm các yêu cầu Sử dụng Hạn chế (Limited Use). Hiện tại chúng tôi không dùng dữ liệu này để quảng cáo, không bán, và không chuyển cho bên thứ ba ngoài các nhà cung cấp hạ tầng nêu ở mục 6.",
+      ],
+    },
+    {
+      id: "privacy-processors",
+      heading: "6. Nhà cung cấp hạ tầng",
+      paragraphs: [
+        "Để vận hành dịch vụ, dữ liệu tài khoản được xử lý bởi Vercel (lưu trữ giao diện web), Railway (máy chủ ứng dụng, khu vực Singapore) và Supabase (cơ sở dữ liệu PostgreSQL, khu vực Singapore). Dữ liệu tài khoản vì vậy được lưu và xử lý bên ngoài Việt Nam.",
+      ],
+    },
+    {
+      id: "privacy-cookies",
+      heading: "7. Cookie",
+      paragraphs: [
+        "Chúng tôi dùng cookie phiên đăng nhập (chỉ gửi qua HTTPS) để giữ bạn đăng nhập, và một cookie tạm tên cbx_oauth tồn tại tối đa 10 phút trong lúc đăng nhập GitHub hoặc Google để chống giả mạo yêu cầu. Chúng tôi không dùng cookie quảng cáo hay theo dõi.",
+        "Phiên đăng nhập mặc định hết hạn sau 30 ngày; nếu bạn bỏ chọn ghi nhớ đăng nhập, phiên hết hạn sau 12 giờ.",
+      ],
+    },
+    {
+      id: "privacy-rights",
+      heading: "8. Thời gian lưu giữ và quyền của bạn",
+      paragraphs: [
+        "Bạn có thể xem và thu hồi các phiên đăng nhập đang hoạt động, đổi mật khẩu, và gỡ liên kết GitHub hoặc Google khỏi tài khoản ngay trong ứng dụng. Lời mời hết hạn sau 7 ngày nếu không được chấp nhận.",
+        "Bản Beta chưa có chức năng tự xóa tài khoản. Để yêu cầu xóa tài khoản và dữ liệu liên quan, hãy gửi yêu cầu qua trang Liên hệ. Trong giai đoạn Beta, chúng tôi chưa cam kết một thời hạn xử lý cụ thể nhưng sẽ xử lý trong thời gian hợp lý. Dữ liệu tài khoản được giữ trong thời gian tài khoản còn hoạt động.",
+      ],
+    },
+    {
+      id: "privacy-contact",
+      heading: "9. Liên hệ và cập nhật",
+      paragraphs: [
+        "Dịch vụ đang ở giai đoạn Beta và do nhóm phát triển Codebase Explorer vận hành. Mọi câu hỏi về quyền riêng tư vui lòng gửi qua trang Liên hệ của ứng dụng. Chúng tôi sẽ cập nhật trang này khi cách xử lý dữ liệu thay đổi. Cập nhật lần cuối: 27/11/2026.",
+      ],
+    },
   ],
   dpa: [
     {
