@@ -21,6 +21,7 @@ import { useThemeStore } from "../auth/themeStore";
 import "../../styles/console.css";
 import { InConsoleContext } from "./ConsoleContext";
 import { CONSOLE_PATHS } from "./consolePaths";
+import { EmailVerifyBanner } from "./EmailVerifyBanner";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 /**
@@ -282,10 +283,12 @@ export function ConsoleLayout({
 
         {bare ? (
           <div id="console-content" className="ce-console-content ce-console-content--bare">
+            <EmailVerifyBanner />
             {children}
           </div>
         ) : (
           <main id="console-content" className="ce-console-content" tabIndex={-1}>
+            <EmailVerifyBanner />
             {children}
           </main>
         )}

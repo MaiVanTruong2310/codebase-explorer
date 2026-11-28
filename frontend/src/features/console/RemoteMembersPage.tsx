@@ -24,7 +24,7 @@ import { validateEmail } from "../auth/validation";
  * theo mô hình tổ chức của Supabase:
  *
  * - Mời bằng email, kể cả người đã có tài khoản (họ đăng nhập rồi bấm tham gia). Link mời
- *   chỉ hiện một lần; chưa có dịch vụ email nên admin tự gửi link.
+ *   chỉ hiện một lần; backend gửi link qua email, gửi hỏng thì admin tự gửi link.
  * - Vai trò owner / admin / developer / read-only. Chỉ owner trao hay đổi vai trò owner;
  *   workspace luôn còn ít nhất một owner (backend chặn, trang này chỉ báo lỗi).
  * - Khoá hay gỡ chỉ áp cho workspace này; tài khoản của người đó vẫn dùng ở nơi khác.
@@ -73,7 +73,11 @@ export function RemoteMembersPage() {
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("developer");
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [createdLink, setCreatedLink] = useState<{ email: string; link: string } | null>(null);
+  const [createdLink, setCreatedLink] = useState<{
+    email: string;
+    link: string;
+    sent: boolean;
+  } | null>(null);
 
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["members"] });
@@ -83,7 +87,7 @@ export function RemoteMembersPage() {
   const invite = useMutation({
     mutationFn: () => authApi.createInvite({ email: email.trim(), role }),
     onSuccess: (res) => {
-      setCreatedLink({ email: res.email, link: res.link });
+      setCreatedLink({ email: res.email, link: res.link, sent: res.email_sent });
       setEmail("");
       refresh();
     },
@@ -145,8 +149,9 @@ export function RemoteMembersPage() {
         <CardHeader>
           <CardTitle>Mời thành viên</CardTitle>
           <CardDescription>
-            Người chưa có tài khoản tạo tài khoản qua link; người đã có tài khoản đăng nhập rồi
-            bấm tham gia. Link hết hạn sau vài ngày và chỉ hiện một lần.
+            Hệ thống gửi link mời tới email. Người chưa có tài khoản tạo tài khoản qua link;
+            người đã có tài khoản đăng nhập (email phải đã xác minh) rồi bấm tham gia. Link hết
+            hạn sau 7 ngày.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -185,7 +190,17 @@ export function RemoteMembersPage() {
           {createdLink ? (
             <div className="ce-profile-secret-box" role="status">
               <p className="ce-text-sm">
-                Link mời cho <strong>{createdLink.email}</strong> (chỉ hiện lần này):
+                {createdLink.sent ? (
+                  <>
+                    Đã gửi email mời tới <strong>{createdLink.email}</strong>. Link dưới đây chỉ
+                    hiện lần này, dùng khi người nhận không thấy thư:
+                  </>
+                ) : (
+                  <>
+                    Chưa gửi được email tới <strong>{createdLink.email}</strong>. Hãy tự gửi link
+                    sau (chỉ hiện lần này):
+                  </>
+                )}
               </p>
               <div className="ce-profile-secret-value site-mono">{createdLink.link}</div>
               <Button

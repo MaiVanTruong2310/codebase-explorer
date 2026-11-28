@@ -46,6 +46,20 @@ class Settings(BaseSettings):
                                   "http://localhost:8000", "http://127.0.0.1:8000"]
     # Cookie chỉ gửi qua HTTPS. Bật khi triển khai.
     cookie_secure: bool = False
+    # Gửi email (mail/sender.py). "log": không gửi, chỉ ghi log (máy dev, test); "resend":
+    # gọi API HTTP của Resend (Railway chặn SMTP ở gói thấp nên không dùng SMTP).
+    email_backend: str = "log"
+    # Khoá API Resend; chỉ đặt qua biến môi trường RESEND_API_KEY, không ghi vào code hay log.
+    resend_api_key: SecretStr = SecretStr("")
+    # Địa chỉ gửi. Phải thuộc tên miền đã xác minh trên Resend; onboarding@resend.dev chỉ gửi
+    # được tới email chủ tài khoản Resend (dùng để thử).
+    email_from: str = "Codebase Explorer <onboarding@resend.dev>"
+    email_verify_ttl_hours: int = 24
+    password_reset_ttl_minutes: int = 60
+    # Số email tối đa mỗi giờ cho mỗi người nhận / mỗi IP (chống spam hộp thư người khác).
+    email_max_per_target_hour: int = 5
+    email_max_per_ip_hour: int = 30
+
     # Trang tài liệu API (/docs, /openapi.json). Để trống: chỉ bật khi app_base_url là máy
     # cục bộ, nên bản triển khai tự tắt (không lộ danh sách endpoint). Đặt true/false để ép.
     api_docs_enabled: bool | None = None
@@ -89,12 +103,17 @@ class Settings(BaseSettings):
                 or f"{self.app_base_url.rstrip('/')}/api/auth/google/callback")
 
     @property
+    def is_local(self) -> bool:
+        """Giao diện chạy trên máy cục bộ (app_base_url là localhost)."""
+        host = urlsplit(self.app_base_url).hostname or ""
+        return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+
+    @property
     def docs_enabled(self) -> bool:
         """Có mở /docs và /openapi.json không (xem `api_docs_enabled`)."""
         if self.api_docs_enabled is not None:
             return self.api_docs_enabled
-        host = urlsplit(self.app_base_url).hostname or ""
-        return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
+        return self.is_local
 
 
 @lru_cache(maxsize=1)

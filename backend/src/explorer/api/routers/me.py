@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
+from ...auth.email_flow import is_verified, send_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.onboarding import (
     OnboardingError,
@@ -27,7 +28,15 @@ from ..auth_schemas import (
     SessionOut,
     workspace_role,
 )
-from ..deps import Account, AccountDep, Principal, SessionDep
+from ..deps import (
+    Account,
+    AccountDep,
+    MailerDep,
+    Principal,
+    SendLimitDep,
+    SessionDep,
+    client_ip,
+)
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -50,7 +59,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  google_email=google.login if google else None,
                  auth="session" if who.session is not None else "test-account",
                  onboarding=_onboarding_step(step),
-                 profile_missing=profile_gaps(user, has_workspace=has_workspace))
+                 profile_missing=profile_gaps(user, has_workspace=has_workspace),
+                 email_verified=user.email_verified_at is not None)
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:
@@ -129,6 +139,21 @@ def change_password(body: PasswordChangeIn, session: SessionDep,
     revoke_all(session, user.id, keep=current)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/email/verification", status_code=status.HTTP_202_ACCEPTED)
+def resend_verification(request: Request, session: SessionDep, account: AccountDep,
+                        mailer: MailerDep, limiter: SendLimitDep) -> dict[str, bool]:
+    """Gửi lại link xác minh email. 409 khi email đã xác minh, 429 khi gửi quá nhiều."""
+    user = account.user
+    if is_verified(user):
+        raise HTTPException(status.HTTP_409_CONFLICT, "email đã được xác minh")
+    if not limiter.allow(f"verify:{user.email.lower()}", client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đã gửi nhiều thư, thử lại sau ít phút")
+    sent = send_verification(session, mailer, user)
+    session.commit()
+    return {"sent": sent}
 
 
 @router.get("/sessions")

@@ -38,3 +38,21 @@ class LoginLimiter:
     def reset(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key, None)
+
+
+class SendLimiter:
+    """Giới hạn thao tác gửi email (đăng ký, gửi lại thư xác minh, quên mật khẩu, lời mời):
+    tối đa `per_target` lần cho mỗi người nhận và `per_ip` lần cho mỗi IP trong `window`
+    giây. Chống dùng hệ thống để spam hộp thư người khác và dò token."""
+
+    def __init__(self, per_target: int, per_ip: int, window_seconds: float) -> None:
+        self._target = LoginLimiter(per_target, window_seconds)
+        self._ip = LoginLimiter(per_ip, window_seconds)
+
+    def allow(self, target: str, ip: str) -> bool:
+        """Ghi nhận một lần gửi; False (không ghi) nếu đã vượt hạn mức."""
+        if self._target.blocked(target) or self._ip.blocked(ip):
+            return False
+        self._target.fail(target)
+        self._ip.fail(ip)
+        return True

@@ -23,6 +23,9 @@ from .sessions import now
 from .tokens import hash_token, new_token
 from .workspaces import add_member
 
+# Mã lỗi ổn định: giao diện hiện nút gửi lại thư xác minh.
+EMAIL_UNVERIFIED = "email_unverified"
+
 
 def invite_status(inv: Invite) -> str:
     if inv.accepted_at is not None:
@@ -101,6 +104,10 @@ def join_invite(db: Session, inv: Invite, user: User) -> None:
     mời, để link bị lộ không cho người khác vào workspace."""
     if user.email.lower() != inv.email.lower():
         raise AccountError("lời mời gửi tới email khác")
+    # Email chưa xác minh thì chưa chắc là chủ email: ai cũng đăng ký được bằng email người
+    # khác rồi chờ lời mời gửi tới (xem auth/email_flow.py).
+    if user.email_verified_at is None:
+        raise AccountError(EMAIL_UNVERIFIED)
     add_member(db, inv.tenant_id, user, inv.role)
     inv.accepted_at = now()
     db.flush()

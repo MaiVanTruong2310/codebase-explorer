@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.accounts import AccountError
+from ...auth.email_flow import send_invite
 from ...auth.invites import create_invite, invite_link, invite_status, list_invites, revoke_invite
 from ...auth.rbac import can_manage_member
 from ...auth.workspaces import WorkspaceError, ensure_owner_remains
@@ -32,7 +33,7 @@ from ..auth_schemas import (
     invite_role,
     workspace_role,
 )
-from ..deps import AdminDep, Principal, SessionDep
+from ..deps import AdminDep, MailerDep, Principal, SendLimitDep, SessionDep, client_ip
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -130,9 +131,14 @@ def invites(session: SessionDep, admin: AdminDep) -> list[InviteOut]:
 
 
 @router.post("/invites", status_code=status.HTTP_201_CREATED)
-def new_invite(body: InviteCreate, session: SessionDep, admin: AdminDep) -> InviteCreated:
-    """Trả link mời đúng một lần; admin tự gửi link cho người được mời. Mời được cả email đã
-    có tài khoản (người đó đăng nhập rồi tham gia)."""
+def new_invite(body: InviteCreate, request: Request, session: SessionDep, admin: AdminDep,
+               mailer: MailerDep, limiter: SendLimitDep) -> InviteCreated:
+    """Gửi link mời qua email và trả link đúng một lần (gửi email hỏng thì admin tự gửi
+    link). Mời được cả email đã có tài khoản (người đó đăng nhập rồi tham gia). 429 khi mời
+    cùng một email hoặc từ cùng IP quá nhiều lần."""
+    if not limiter.allow(f"invite:{body.email.strip().lower()}", client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đã gửi nhiều lời mời, thử lại sau ít phút")
     try:
         raw, inv = create_invite(session, admin.tenant.id, admin.user, email=body.email,
                                  role=body.role, name=body.name, job_title=body.job_title)
@@ -142,7 +148,8 @@ def new_invite(body: InviteCreate, session: SessionDep, admin: AdminDep) -> Invi
                 else status.HTTP_400_BAD_REQUEST)
         raise HTTPException(code, str(exc)) from exc
     session.commit()
-    return InviteCreated(**_invite_out(inv).model_dump(), link=invite_link(raw))
+    sent = send_invite(session, mailer, inv, raw, admin.user)
+    return InviteCreated(**_invite_out(inv).model_dump(), link=invite_link(raw), email_sent=sent)
 
 
 @router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)

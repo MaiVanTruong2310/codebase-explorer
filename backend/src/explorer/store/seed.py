@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
@@ -22,7 +22,8 @@ def ensure_dev_account(session: Session) -> User:
     user = session.scalar(select(User).where(User.email == settings.dev_user_email))
     if user is None:
         # Không có mật khẩu: tài khoản chỉ dùng làm ngữ cảnh tenant cho tới khi làm auth.
-        user = User(email=settings.dev_user_email, password_hash=None)
+        user = User(email=settings.dev_user_email, password_hash=None,
+                    email_verified_at=func.now())
         session.add(user)
         session.flush()
     if session.get(Membership, (tenant.id, user.id)) is None:

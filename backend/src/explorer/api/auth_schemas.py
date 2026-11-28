@@ -59,6 +59,23 @@ class MeOut(BaseModel):
     onboarding: OnboardingStep | None = None
     # Các mục bắt buộc còn thiếu, để trang /welcome nói rõ cần bổ sung gì.
     profile_missing: list[ProfileGap] = Field(default_factory=list)
+    # Email đã xác minh chưa (auth/email_flow.py); chưa thì chưa nhận được lời mời.
+    email_verified: bool = False
+
+
+class TokenIn(BaseModel):
+    """Token trong link gửi qua email (xác minh email)."""
+
+    token: str = Field(min_length=10, max_length=200)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
 
 
 class RegisterIn(BaseModel):
@@ -146,6 +163,8 @@ class InviteOut(BaseModel):
 class InviteCreated(InviteOut):
     # Chỉ trả đúng một lần lúc tạo; DB không lưu link.
     link: str
+    # Đã gửi được email chứa link tới người được mời chưa; False thì admin tự gửi link.
+    email_sent: bool = False
 
 
 class InvitePreview(BaseModel):

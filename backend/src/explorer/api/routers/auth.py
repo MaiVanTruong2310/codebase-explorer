@@ -13,6 +13,12 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from ...auth.accounts import AccountError, authenticate, create_tenant_with_admin
+from ...auth.email_flow import (
+    request_password_reset,
+    reset_password,
+    send_verification,
+    verify_email,
+)
 from ...auth.github import (
     STATE_COOKIE,
     STATE_TTL_SECONDS,
@@ -28,7 +34,13 @@ from ...auth.identity_login import (
     link_identity,
     login_with_identity,
 )
-from ...auth.invites import accept_invite, find_pending, has_account, join_invite
+from ...auth.invites import (
+    EMAIL_UNVERIFIED,
+    accept_invite,
+    find_pending,
+    has_account,
+    join_invite,
+)
 from ...auth.onboarding import accept_terms
 from ...auth.passwords import WeakPasswordError
 from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
@@ -37,14 +49,25 @@ from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...store.models import User
 from ..auth_schemas import (
+    ForgotPasswordIn,
     InviteAcceptIn,
     InvitePreview,
     LoginIn,
     MeOut,
     RegisterIn,
+    ResetPasswordIn,
+    TokenIn,
     invite_role,
 )
-from ..deps import Account, AccountDep, LimiterDep, SessionDep
+from ..deps import (
+    Account,
+    AccountDep,
+    LimiterDep,
+    MailerDep,
+    SendLimitDep,
+    SessionDep,
+    client_ip,
+)
 from .me import me_out
 
 router = APIRouter(tags=["auth"])
@@ -75,10 +98,18 @@ def _account_error(exc: AccountError | WeakPasswordError) -> HTTPException:
     return HTTPException(code, str(exc))
 
 
+def _too_many() -> HTTPException:
+    return HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                         "đã gửi nhiều thư, thử lại sau ít phút")
+
+
 @router.post("/auth/register", status_code=status.HTTP_201_CREATED)
-def register(body: RegisterIn, request: Request, response: Response,
-             session: SessionDep) -> MeOut:
-    """Tạo tài khoản và workspace đầu tiên; người đăng ký là owner."""
+def register(body: RegisterIn, request: Request, response: Response, session: SessionDep,
+             mailer: MailerDep, limiter: SendLimitDep) -> MeOut:
+    """Tạo tài khoản và workspace đầu tiên; người đăng ký là owner. Gửi link xác minh email;
+    chưa xác minh vẫn dùng được workspace của mình nhưng chưa nhận được lời mời."""
+    if not limiter.allow(f"verify:{body.email.strip().lower()}", client_ip(request)):
+        raise _too_many()
     try:
         user, tenant = create_tenant_with_admin(session, company_name=body.company_name,
                                                 email=body.email, name=body.name,
@@ -88,7 +119,51 @@ def register(body: RegisterIn, request: Request, response: Response,
         raise _account_error(exc) from exc
     if body.accept_terms:
         accept_terms(user)
+    send_verification(session, mailer, user)
     return _start_session(session, request, response, user, tenant_id=tenant.id)
+
+
+# --- Xác minh email, quên / đặt lại mật khẩu (auth/email_flow.py) ---
+
+@router.post("/auth/email/verify")
+def confirm_email(body: TokenIn, session: SessionDep) -> dict[str, str]:
+    """Xác minh email bằng token trong link. Không cần đăng nhập."""
+    user = verify_email(session, body.token)
+    if user is None:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "link xác minh không hợp lệ, đã dùng hoặc đã hết hạn")
+    session.commit()
+    return {"email": user.email}
+
+
+@router.post("/auth/password/forgot", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(body: ForgotPasswordIn, request: Request, session: SessionDep,
+                    mailer: MailerDep, limiter: SendLimitDep) -> dict[str, bool]:
+    """Gửi link đặt lại mật khẩu nếu email có tài khoản. Luôn trả cùng một kết quả (không lộ
+    email nào đã đăng ký); 429 khi gửi quá nhiều cho cùng email hoặc cùng IP."""
+    if not limiter.allow(f"reset:{body.email.strip().lower()}", client_ip(request)):
+        raise _too_many()
+    request_password_reset(session, mailer, body.email)
+    session.commit()
+    return {"accepted": True}
+
+
+@router.post("/auth/password/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_password_with_token(body: ResetPasswordIn, session: SessionDep) -> Response:
+    """Đặt mật khẩu mới bằng token trong link. Mọi phiên cũ bị thu hồi; người dùng đăng nhập
+    lại bằng mật khẩu mới."""
+    try:
+        user = reset_password(session, body.token, body.password)
+    except WeakPasswordError as exc:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    if user is None:
+        session.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "link đặt lại mật khẩu không hợp lệ, đã dùng hoặc đã hết hạn")
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/auth/login")
@@ -134,9 +209,10 @@ def preview_invite(token: str, session: SessionDep) -> InvitePreview:
 
 @router.post("/invites/{token}/accept", status_code=status.HTTP_201_CREATED)
 def accept(token: str, body: InviteAcceptIn, request: Request, response: Response,
-           session: SessionDep) -> MeOut:
+           session: SessionDep, mailer: MailerDep) -> MeOut:
     """Tạo tài khoản mới bằng mật khẩu và vào workspace. Email đã có tài khoản trả 409:
-    đăng nhập tài khoản đó rồi gọi `/join`."""
+    đăng nhập tài khoản đó rồi gọi `/join`. Có link không có nghĩa là sở hữu email (link có
+    thể được chuyển tay), nên vẫn gửi thư xác minh."""
     found = find_pending(session, token)
     if found is None:
         raise NotFoundError("invite")
@@ -148,13 +224,15 @@ def accept(token: str, body: InviteAcceptIn, request: Request, response: Respons
         raise _account_error(exc) from exc
     if body.accept_terms:
         accept_terms(user)
+    send_verification(session, mailer, user)
     return _start_session(session, request, response, user, tenant_id=inv.tenant_id)
 
 
 @router.post("/invites/{token}/join")
 def join(token: str, session: SessionDep, account: AccountDep) -> MeOut:
     """Tài khoản đang đăng nhập nhận lời mời và chuyển phiên sang workspace đó. Email tài
-    khoản phải trùng email lời mời (403 nếu không)."""
+    khoản phải trùng email lời mời và đã xác minh (403, chi tiết `email_unverified` thì giao
+    diện mời gửi lại thư xác minh)."""
     if account.session is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chưa đăng nhập")
     found = find_pending(session, token)
@@ -165,7 +243,8 @@ def join(token: str, session: SessionDep, account: AccountDep) -> MeOut:
         join_invite(session, inv, account.user)
     except AccountError as exc:
         session.rollback()
-        code = (status.HTTP_403_FORBIDDEN if str(exc) == "lời mời gửi tới email khác"
+        code = (status.HTTP_403_FORBIDDEN
+                if str(exc) in ("lời mời gửi tới email khác", EMAIL_UNVERIFIED)
                 else status.HTTP_409_CONFLICT)
         raise HTTPException(code, str(exc)) from exc
     account.session.tenant_id = inv.tenant_id

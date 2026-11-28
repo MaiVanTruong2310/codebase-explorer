@@ -16,7 +16,14 @@ export const CONSOLE_PATHS = {
 } as const;
 
 /** Trang xác thực: không bao giờ quay lại đây sau khi đăng nhập (tránh vòng lặp). */
-const AUTH_PATHS = new Set(["/login", "/register", "/forgot-password", "/welcome"]);
+const AUTH_PATHS = new Set([
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+  "/welcome",
+]);
 
 /** Đường dẫn cũ trước khi có console, đổi sang chỗ tương ứng trong console. */
 const LEGACY_TARGETS: Record<string, string> = {

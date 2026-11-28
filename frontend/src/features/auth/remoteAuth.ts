@@ -134,12 +134,31 @@ export const authApi = {
     call<void>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
   invites: () => call<RemoteInvite[]>("/admin/invites"),
   createInvite: (input: { email: string; role: InviteRole; name?: string }) =>
-    call<RemoteInvite & { link: string }>("/admin/invites", {
+    call<RemoteInvite & { link: string; email_sent: boolean }>("/admin/invites", {
       method: "POST",
       body: JSON.stringify({ email: input.email, role: input.role, name: input.name ?? "" }),
     }),
   revokeInvite: (id: string) =>
     call<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+
+  // --- Xác minh email, quên / đặt lại mật khẩu (backend auth/email_flow.py) ---
+  verifyEmail: (token: string) =>
+    call<{ email: string }>("/auth/email/verify", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: () =>
+    call<{ sent: boolean }>("/me/email/verification", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    call<{ accepted: boolean }>("/auth/password/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    call<void>("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    }),
 
   // --- Nhận lời mời (trang /invite/:token) ---
   previewInvite: (token: string) =>
