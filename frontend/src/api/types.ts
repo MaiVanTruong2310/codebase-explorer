@@ -41,6 +41,10 @@ export interface TenantPlan {
   max_depth: number;
   features: PlanFeature[];
   repo_count: number;
+  /** Số seat của gói; null: không giới hạn. */
+  max_members: number | null;
+  /** Thành viên (kể cả đang bị khoá) + lời mời đang chờ. */
+  seats_used: number;
 }
 
 export interface RepoStats {

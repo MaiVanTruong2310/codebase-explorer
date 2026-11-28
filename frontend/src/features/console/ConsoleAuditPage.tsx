@@ -34,6 +34,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "invite.revoked": "Thu hồi lời mời",
   "invite.accepted": "Nhận lời mời",
   "repo.added": "Thêm repo",
+  "repo.rescanned": "Quét lại repo",
   "repo.access_mode_changed": "Đổi chế độ quyền repo",
   "repo.access_granted": "Cấp quyền repo",
   "repo.access_revoked": "Thu hồi quyền repo",
@@ -54,6 +55,7 @@ const FILTERS: AuditAction[] = [
   "invite.accepted",
   "invite.revoked",
   "repo.added",
+  "repo.rescanned",
   "repo.access_mode_changed",
   "repo.access_granted",
   "repo.access_revoked",
@@ -101,6 +103,8 @@ function describe(e: AuditEvent): string {
       return `${str(d.email)} · ${role(d.role)}${d.new_account ? " · tài khoản mới" : ""}`;
     case "repo.added":
       return d.url ? `${str(d.name)} · ${str(d.url)}` : `${str(d.name)} · thư mục trên máy chủ`;
+    case "repo.rescanned":
+      return d.commit ? `${str(d.name)} · commit ${str(d.commit).slice(0, 7)}` : str(d.name);
     case "repo.access_mode_changed":
       return `${str(d.name)}: ${ACCESS_MODE_LABEL[str(d.from)] ?? str(d.from)} → ${
         ACCESS_MODE_LABEL[str(d.to)] ?? str(d.to)

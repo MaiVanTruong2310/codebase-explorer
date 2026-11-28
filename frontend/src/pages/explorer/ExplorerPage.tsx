@@ -64,8 +64,12 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
     queryFn: () => api.node(repoId, nodeId as string),
     enabled: nodeId !== null,
   });
-  // Chỉ admin quét lại repo (thao tác ghi, tốn tài nguyên); developer chỉ xem.
-  const isAdmin = useAuthStore((st) => currentUserOf(st)?.role === "admin");
+  // Owner/admin và developer quét lại được (backend auth/rbac.py::can_rescan; người không phải
+  // owner/admin bị giới hạn tần suất). Read-only có quyền maintainer trên repo cũng quét được
+  // ở backend, nhưng giao diện chưa biết quyền theo repo nên chưa hiện nút cho họ.
+  const canRescan = useAuthStore(
+    (st) => currentUserOf(st)?.role === "admin" || st.session?.workspaceRole === "developer",
+  );
   const rescan = useMutation({
     mutationFn: () => api.rescan(repoId),
     onSuccess: (repo) => showScanBloom(repo),
@@ -129,7 +133,7 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         </button>
         <SearchBox repoId={repoId} onPick={select} />
         <PlanSwitcher />
-        {isAdmin ? (
+        {canRescan ? (
           <button onClick={() => rescan.mutate()} disabled={rescan.isPending} title="Quét lại thư mục nguồn">
             {rescan.isPending ? "Đang quét…" : "↻ Quét lại"}
           </button>

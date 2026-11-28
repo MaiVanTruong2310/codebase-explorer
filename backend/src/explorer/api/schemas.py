@@ -27,6 +27,8 @@ class PlanOut(BaseModel):
     max_depth: int
     features: list[str]  # tính năng phân tích nâng cao được dùng
     repo_count: int
+    max_members: int | None = None  # số seat; None: không giới hạn
+    seats_used: int = 0  # thành viên (kể cả bị khoá) + lời mời đang chờ
 
 
 class PlanIn(BaseModel):

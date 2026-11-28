@@ -46,6 +46,7 @@ export type AuditAction =
   | "invite.revoked"
   | "invite.accepted"
   | "repo.added"
+  | "repo.rescanned"
   | "repo.access_mode_changed"
   | "repo.access_granted"
   | "repo.access_revoked"
@@ -279,6 +280,8 @@ const OAUTH_ERRORS: Record<string, string> = {
   account_disabled: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace.",
   invite_invalid: "Lời mời không còn hiệu lực.",
   invite_email_mismatch: "Email của tài khoản này không trùng email được mời.",
+  invite_seat_limit:
+    "Workspace đã dùng hết số thành viên của gói hiện tại. Liên hệ owner của workspace.",
   login_required: "Cần đăng nhập trước khi liên kết tài khoản.",
   already_linked: "Tài khoản đã liên kết một danh tính khác của nhà cung cấp này.",
 };

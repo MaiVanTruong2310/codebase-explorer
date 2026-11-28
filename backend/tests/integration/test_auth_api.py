@@ -32,13 +32,20 @@ ORIGIN = {"Origin": "http://localhost:5173"}
 
 
 def register(c: TestClient, email: str = "admin@acme.vn", company: str = "Acme Việt Nam",
-             accept_terms: bool = True) -> dict[str, Any]:
-    """Đăng ký như form thật (form bắt tick ô điều khoản nên mặc định gửi accept_terms)."""
+             accept_terms: bool = True, plan: str = "teams") -> dict[str, Any]:
+    """Đăng ký như form thật (form bắt tick ô điều khoản nên mặc định gửi accept_terms).
+
+    Workspace mới ở Starter chỉ có 1 seat (core/plans.py), nên mặc định chuyển sang Teams để
+    các test mời thêm thành viên. Test về hạn mức seat truyền `plan="starter"`."""
     res = c.post("/api/auth/register", json={"company_name": company, "name": "Quản trị",
                                              "email": email, "password": PASSWORD,
                                              "accept_terms": accept_terms})
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
+    if plan != "starter":
+        set_plan = c.put("/api/tenant/plan", json={"plan": plan})
+        assert set_plan.status_code == 200, set_plan.text
+        body = c.get("/api/me").json()
     return body
 
 
@@ -277,7 +284,8 @@ def test_repo_access_modes(app_factory: Callable[[], TestClient], no_fallback: N
     grant = admin.put(f"/api/repos/{rid}/access/{dev['id']}", json={"role": "viewer"})
     assert grant.status_code == 200 and grant.json()["source"] == "manual"
     assert member.get(f"/api/repos/{rid}/tree").status_code == 200
-    assert member.post(f"/api/repos/{rid}/scan").status_code == 403  # xem được, quét không
+    # Developer được quét lại, nhưng repo vừa quét xong nên phải chờ (auth/rbac.py).
+    assert member.post(f"/api/repos/{rid}/scan").status_code == 429
     assert [a["user_id"] for a in admin.get(f"/api/repos/{rid}/access").json()] == [dev["id"]]
     assert member.get(f"/api/repos/{rid}/access").status_code == 403
 

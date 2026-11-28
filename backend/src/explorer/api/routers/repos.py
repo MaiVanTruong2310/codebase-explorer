@@ -4,6 +4,7 @@ quyền xem repo."""
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from ...analysis.discover import ScanLimits
 from ...analysis.graph import ROOT_ID
 from ...auth.audit import record
+from ...auth.rbac import can_rescan, is_admin
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
@@ -27,9 +29,18 @@ from ...tenancy import (
     list_repos,
     open_repo,
 )
-from ...worker.scan_orchestrator import scan_repo
+from ...worker.scan_orchestrator import SCANNING, scan_repo
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
-from ..deps import AdminDep, ContextDep, PlanDep, Principal, ScopeDep, SessionDep, client_ip
+from ..deps import (
+    AdminDep,
+    ContextDep,
+    PlanDep,
+    Principal,
+    PrincipalDep,
+    ScopeDep,
+    SessionDep,
+    client_ip,
+)
 from ..schemas import NodeOut, RepoCreate, RepoGitHubCreate, RepoOut
 
 router = APIRouter(prefix="/repos", tags=["repos"])
@@ -143,11 +154,42 @@ def patch_repo(body: RepoPatch, request: Request, scope: ScopeDep, session: Sess
 
 
 @router.post("/{repo_id}/scan")
-def rescan(scope: ScopeDep, session: SessionDep, _admin: AdminDep, plan: PlanDep) -> RepoOut:
+def rescan(request: Request, scope: ScopeDep, session: SessionDep, principal: PrincipalDep,
+           plan: PlanDep) -> RepoOut:
     """Quét lại theo gói hiện tại: repo vượt số file của gói thì quét lỗi (422) nhưng đồ thị
-    của lần quét thành công trước vẫn giữ nguyên để xem."""
+    của lần quét thành công trước vẫn giữ nguyên để xem.
+
+    Owner, admin, developer, và maintainer của repo được quét lại (auth/rbac.py). Quét chạy
+    đồng bộ và tốn tài nguyên, nên người không phải owner/admin không quét được khi repo
+    đang quét (409) hoặc vừa quét thành công trong `RESCAN_COOLDOWN` (429)."""
+    ctx = principal.context
+    access = session.get(RepoAccess, (scope.tenant_id, scope.repo_id, ctx.user_id))
+    if not can_rescan(ctx, access.role if access else None):
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "cần vai trò developer, hoặc quyền maintainer trên repo này")
+    if not is_admin(ctx):
+        _check_rescan_rate(scope.repo)
     scan_repo(session, scope, _scan_limits(plan))
+    record(session, "repo.rescanned", tenant_id=scope.tenant_id, actor_id=ctx.user_id,
+           details={"repo_id": str(scope.repo_id), "name": scope.repo.name,
+                    "commit": scope.repo.commit_sha}, ip=client_ip(request))
+    session.commit()
     return RepoOut.model_validate(scope.repo)
+
+
+# Khoảng chờ giữa hai lần quét lại do người không phải owner/admin yêu cầu.
+RESCAN_COOLDOWN = timedelta(minutes=10)
+
+
+def _check_rescan_rate(repo: Repo) -> None:
+    if repo.status == SCANNING:
+        raise HTTPException(status.HTTP_409_CONFLICT, "repo đang được quét, thử lại sau")
+    if repo.scanned_at is not None:
+        wait = repo.scanned_at + RESCAN_COOLDOWN - datetime.now(UTC)
+        if wait > timedelta(0):
+            minutes = max(1, int(wait.total_seconds() // 60) + 1)
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                f"repo vừa được quét, thử lại sau khoảng {minutes} phút")
 
 
 @router.get("/{repo_id}/tree")

@@ -18,6 +18,7 @@ import {
   authApi,
 } from "../auth/remoteAuth";
 import { validateEmail } from "../auth/validation";
+import { TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 
 /**
  * Thành viên của workspace đang chọn, dữ liệu thật từ backend (/api/admin/users, /invites),
@@ -36,7 +37,7 @@ const ALL_ROLES: WorkspaceRole[] = ["owner", "admin", "developer", "read_only"];
 const ROLE_HELP: Record<WorkspaceRole, string> = {
   owner: "Toàn quyền, gồm gói dịch vụ và xoá workspace",
   admin: "Quản lý thành viên, lời mời, repo và cài đặt",
-  developer: "Xem repo theo quyền được cấp",
+  developer: "Xem repo theo quyền được cấp, quét lại repo",
   read_only: "Chỉ xem",
 };
 
@@ -69,6 +70,11 @@ export function RemoteMembersPage() {
 
   const members = useQuery({ queryKey: ["members", session?.tenantId], queryFn: authApi.members });
   const invites = useQuery({ queryKey: ["invites", session?.tenantId], queryFn: authApi.invites });
+  const plan = useTenantPlan();
+  const seatCap = plan.data?.max_members ?? null;
+  const seatsUsed = plan.data?.seats_used ?? 0;
+  // Backend vẫn là nơi chặn (auth/seats.py); ở đây chỉ báo trước và khoá nút.
+  const seatsFull = seatCap !== null && seatsUsed >= seatCap;
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("developer");
@@ -82,6 +88,7 @@ export function RemoteMembersPage() {
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["members"] });
     void client.invalidateQueries({ queryKey: ["invites"] });
+    void client.invalidateQueries({ queryKey: TENANT_PLAN_KEY });
   };
 
   const invite = useMutation({
@@ -155,6 +162,16 @@ export function RemoteMembersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {plan.data ? (
+            <p className="ce-text-sm" role="status" style={{ marginBottom: 12 }}>
+              Đã dùng <strong>{seatsUsed}</strong>
+              {seatCap !== null ? ` / ${seatCap}` : ""} chỗ của gói {plan.data.name} (thành viên
+              và lời mời đang chờ).
+              {seatsFull
+                ? " Hết chỗ: thu hồi lời mời, gỡ bớt thành viên hoặc nâng cấp gói để mời thêm."
+                : ""}
+            </p>
+          ) : null}
           <form className="ce-members-invite" onSubmit={handleInvite} noValidate>
             <InputField
               id="inv-email"
@@ -181,7 +198,7 @@ export function RemoteMembersPage() {
               }))}
             />
             <div className="ce-members-invite-submit">
-              <Button type="submit" variant="primary" disabled={invite.isPending}>
+              <Button type="submit" variant="primary" disabled={invite.isPending || seatsFull}>
                 {invite.isPending ? "Đang tạo..." : "Tạo link mời"}
               </Button>
             </div>

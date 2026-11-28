@@ -44,6 +44,7 @@ AuditAction = Literal[
     "invite.accepted",
     # Repo
     "repo.added",
+    "repo.rescanned",
     "repo.access_mode_changed",
     "repo.access_granted",
     "repo.access_revoked",

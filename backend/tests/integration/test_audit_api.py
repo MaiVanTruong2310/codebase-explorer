@@ -46,8 +46,9 @@ def test_member_changes_are_logged_and_notified(app_factory: Callable[[], TestCl
     member = app_factory()
     me = invite_and_accept(owner, member, "dev@acme.vn", role="developer")
     dev_id = me["id"]
-    # Mới nhất trước: nhận lời mời, gửi lời mời, tạo workspace.
-    assert _actions(owner) == ["invite.accepted", "invite.created", "workspace.created"]
+    # Mới nhất trước: nhận lời mời, gửi lời mời, đổi sang Teams (register), tạo workspace.
+    assert _actions(owner) == ["invite.accepted", "invite.created", "workspace.plan_changed",
+                               "workspace.created"]
     accepted = _events(owner)[0]
     assert accepted["actor"]["email"] == "dev@acme.vn"
     assert accepted["details"] == {"email": "dev@acme.vn", "role": "developer",
@@ -145,7 +146,7 @@ def test_audit_is_admin_only_and_tenant_scoped(app_factory: Callable[[], TestCli
     # Workspace khác không thấy, kể cả khi truyền id sự kiện của Acme làm `before`.
     assert all(e["details"].get("to") != "Acme mới" for e in _events(beta))
     page = beta.get("/api/admin/audit", params={"before": acme_event["id"]}).json()
-    assert [e["action"] for e in page["items"]] == ["workspace.created"]
+    assert [e["action"] for e in page["items"]] == ["workspace.plan_changed", "workspace.created"]
 
     member = app_factory()
     invite_and_accept(acme, member, "dev@acme.vn", role="developer")

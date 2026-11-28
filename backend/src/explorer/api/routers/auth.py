@@ -48,7 +48,7 @@ from ...auth.passwords import WeakPasswordError
 from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
 from ...auth.workspaces import active_membership
 from ...core.config import get_settings
-from ...core.errors import NotFoundError
+from ...core.errors import NotFoundError, PlanLimitError
 from ...store.models import User
 from ..auth_schemas import (
     ForgotPasswordIn,
@@ -376,6 +376,10 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
     except AccountError:
         db.rollback()
         return _redirect(fail_path, error="email_exists")
+    except PlanLimitError:
+        # Nhận lời mời khi workspace đã hết seat (hạ gói sau khi mời).
+        db.rollback()
+        return _redirect(fail_path, error="invite_seat_limit")
     # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me. Luôn về
     # /welcome: trang này nạp hồ sơ, hỏi thêm thông tin nếu tài khoản còn thiếu, rồi chuyển
     # vào console. Không về /app (Demo Sandbox, dữ liệu mẫu) và không về thẳng /console vì
