@@ -16,6 +16,7 @@ import type {
   TestsFor,
   Trace,
 } from "./types";
+import { redirectIfMaintenance } from "../features/maintenance/maintenance";
 
 export class ApiError extends Error {
   constructor(
@@ -60,6 +61,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // body không phải JSON: giữ statusText
     }
+    redirectIfMaintenance(res.status, code);
     throw new ApiError(res.status, detail, code);
   }
   return (await res.json()) as T;

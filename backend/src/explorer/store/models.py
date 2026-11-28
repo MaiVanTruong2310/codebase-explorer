@@ -235,6 +235,19 @@ class AuditEvent(Base):
                                                  server_default=func.now())
 
 
+class PlatformSetting(Base):
+    """Cài đặt của cả nền tảng, không thuộc workspace nào (ops/maintenance.py). Chỉ Operator
+    đổi được, qua API /api/ops. Ví dụ `key = 'maintenance'`."""
+
+    __tablename__ = "platform_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict,
+                                                  server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
 class UserIdentity(Base):
     """Danh tính bên ngoài (GitHub, Google) gắn với user. Khoá là id cố định của nhà cung
     cấp (id số của GitHub, `sub` của Google), không đổi khi người dùng đổi tên hay email.

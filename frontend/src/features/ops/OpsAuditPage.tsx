@@ -12,9 +12,11 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   price_draft_saved: "Lưu nháp giá",
   price_published: "Phát hành giá",
   price_draft_discarded: "Huỷ nháp giá",
+  maintenance_on: "Bật bảo trì",
+  maintenance_off: "Tắt bảo trì",
 };
 
-const WARN: AuditAction[] = ["login_failed", "login_locked"];
+const WARN: AuditAction[] = ["login_failed", "login_locked", "maintenance_on"];
 
 /** Nhật ký thao tác của Operator (chỉ đọc). */
 export function OpsAuditPage() {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
+import { redirectIfMaintenance } from "../maintenance/maintenance";
 import { type RemoteMe, type WorkspaceRole, useAuthStore } from "./authStore";
 
 /** Lời mời không trao được owner (backend store.models.INVITE_ROLES). */
@@ -117,16 +118,19 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
   if (!res.ok) {
     let detail = res.statusText;
+    let code: string | undefined;
     try {
-      const body = (await res.json()) as { detail?: unknown };
+      const body = (await res.json()) as { detail?: unknown; code?: unknown };
       if (typeof body.detail === "string") detail = body.detail;
       else if (Array.isArray(body.detail)) {
         detail = body.detail.map((x: { msg?: string }) => x.msg ?? "").join("; ");
       }
+      if (typeof body.code === "string") code = body.code;
     } catch {
       // body không phải JSON: giữ statusText
     }
-    throw new ApiError(res.status, detail);
+    redirectIfMaintenance(res.status, code);
+    throw new ApiError(res.status, detail, code);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }

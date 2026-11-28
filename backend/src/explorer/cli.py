@@ -3,6 +3,7 @@
     python -m explorer.cli seed                  # tạo tenant và tài khoản test
     python -m explorer.cli scan THƯ_MỤC [--name TÊN]
     python -m explorer.cli repos                 # liệt kê repo đã quét
+    python -m explorer.cli ops-key               # tạo khoá Operator (chế độ bảo trì)
 
 Cần DATABASE_URL và đã chạy `alembic upgrade head`.
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from .ops.keys import hash_key, new_key
 from .store.db import make_engine, make_session_factory
 from .store.seed import ensure_dev_account
 from .tenancy import create_repo, dev_context, find_repo_by_name, list_repos, open_repo
@@ -55,6 +57,17 @@ def cmd_repos(session: Session, _args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ops_key() -> int:
+    """In khoá Operator mới đúng một lần, kèm giá trị đặt cho OPS_KEY_SHA256 trên máy chủ.
+    Khoá không được lưu ở đâu; mất khoá thì tạo khoá mới và đổi biến môi trường."""
+    raw = new_key()
+    print("Khoá Operator (chỉ hiện lần này, cất vào trình quản lý mật khẩu):")
+    print(f"  {raw}")
+    print("Đặt biến môi trường trên máy chủ backend:")
+    print(f"  OPS_KEY_SHA256={hash_key(raw)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m explorer.cli")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -64,7 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--name", help="tên repo (mặc định: tên thư mục)")
     p_scan.set_defaults(func=cmd_scan)
     sub.add_parser("repos", help="liệt kê repo").set_defaults(func=cmd_repos)
+    sub.add_parser("ops-key", help="tạo khoá Operator mới (không cần DB)")
     args = ap.parse_args(argv)
+    if args.command == "ops-key":
+        return cmd_ops_key()
 
     factory = make_session_factory(make_engine())
     with factory() as session:

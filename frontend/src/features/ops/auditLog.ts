@@ -17,7 +17,9 @@ export type AuditAction =
   | "idle_logout"
   | "price_draft_saved"
   | "price_published"
-  | "price_draft_discarded";
+  | "price_draft_discarded"
+  | "maintenance_on"
+  | "maintenance_off";
 
 export interface AuditEntry {
   id: string;

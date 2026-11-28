@@ -19,10 +19,12 @@ from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..github.tarball import GitHubSourceError
 from ..mail import make_mailer
+from ..ops.maintenance import MaintenanceCache
 from ..store.db import make_engine, make_session_factory
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
-from .routers import admin_users, auth, me, nodes, repos, tenant, workspaces
+from .maintenance_gate import MaintenanceGate
+from .routers import admin_users, auth, me, nodes, ops, repos, tenant, workspaces
 
 log = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -100,6 +102,11 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     async def github_source(_request: Request, exc: GitHubSourceError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_400_BAD_REQUEST)
 
+    # Chế độ bảo trì (ops/maintenance.py): 503 cho mọi /api trừ health, trạng thái bảo trì và
+    # API Operator.
+    app.state.maintenance = MaintenanceCache()
+    app.add_middleware(MaintenanceGate)
+
     # Lớp chặn tạm bằng HTTP Basic cho bản demo công khai; chỉ bật khi đặt BASIC_AUTH_PASSWORD.
     if settings.basic_auth_password:
         app.add_middleware(BasicAuthGate, user=settings.basic_auth_user,
@@ -115,7 +122,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, me, workspaces, tenant, admin_users, repos, nodes):
+    for module in (auth, me, workspaces, tenant, admin_users, repos, nodes, ops):
         api.include_router(module.router)
     app.include_router(api)
 
