@@ -40,6 +40,24 @@ class RedactQueryFilter(logging.Filter):
         return True
 
 
+APP_LOGGER = "explorer"
+
+
+def configure_app_logging() -> None:
+    """In log INFO của ứng dụng (logger `explorer`) ra màn hình khi chưa ai cấu hình log.
+
+    uvicorn chỉ cấu hình logger của nó, nên không có hàm này thì log INFO của ứng dụng (ví dụ
+    thư "gửi" bởi LogMailer khi phát triển) bị bỏ. Nếu logger gốc đã có handler (pytest,
+    gunicorn, cấu hình riêng) thì để nguyên, tránh in trùng."""
+    logger = logging.getLogger(APP_LOGGER)
+    if logger.handlers or logging.getLogger().handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s:     [%(name)s] %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+
+
 def install_log_redaction() -> None:
     """Gắn bộ lọc vào logger truy cập của uvicorn (gọi nhiều lần không gắn trùng)."""
     logger = logging.getLogger(ACCESS_LOGGER)

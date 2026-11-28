@@ -31,13 +31,31 @@ ORIGIN = {"Origin": "http://localhost:5173"}
 # Fixture `app_factory` và `no_fallback` nằm ở tests/conftest.py.
 
 
-def register(c: TestClient, email: str = "admin@acme.vn",
-             company: str = "Acme Việt Nam") -> dict[str, Any]:
+def register(c: TestClient, email: str = "admin@acme.vn", company: str = "Acme Việt Nam",
+             accept_terms: bool = True, plan: str = "teams") -> dict[str, Any]:
+    """Đăng ký như form thật (form bắt tick ô điều khoản nên mặc định gửi accept_terms).
+
+    Workspace mới ở Starter chỉ có 1 seat (core/plans.py), nên mặc định chuyển sang Teams để
+    các test mời thêm thành viên. Test về hạn mức seat truyền `plan="starter"`."""
     res = c.post("/api/auth/register", json={"company_name": company, "name": "Quản trị",
-                                             "email": email, "password": PASSWORD})
+                                             "email": email, "password": PASSWORD,
+                                             "accept_terms": accept_terms})
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
+    if plan != "starter":
+        set_plan = c.put("/api/tenant/plan", json={"plan": plan})
+        assert set_plan.status_code == 200, set_plan.text
+        body = c.get("/api/me").json()
     return body
+
+
+def register_verified(c: TestClient, email: str, company: str = "Acme Việt Nam") -> None:
+    """Đăng ký rồi bấm link xác minh trong thư (LogMailer giữ thư trong outbox)."""
+    register(c, email=email, company=company)
+    mailer = c.app.state.mailer  # type: ignore[attr-defined]
+    text = [m for m in mailer.outbox if m.kind == "verify_email" and m.to == email][-1].text
+    token = text.split("token=", 1)[1].split()[0]
+    assert c.post("/api/auth/email/verify", json={"token": token}).status_code == 200
 
 
 def invite_and_accept(admin: TestClient, member: TestClient, email: str,
@@ -266,7 +284,8 @@ def test_repo_access_modes(app_factory: Callable[[], TestClient], no_fallback: N
     grant = admin.put(f"/api/repos/{rid}/access/{dev['id']}", json={"role": "viewer"})
     assert grant.status_code == 200 and grant.json()["source"] == "manual"
     assert member.get(f"/api/repos/{rid}/tree").status_code == 200
-    assert member.post(f"/api/repos/{rid}/scan").status_code == 403  # xem được, quét không
+    # Developer được quét lại, nhưng repo vừa quét xong nên phải chờ (auth/rbac.py).
+    assert member.post(f"/api/repos/{rid}/scan").status_code == 429
     assert [a["user_id"] for a in admin.get(f"/api/repos/{rid}/access").json()] == [dev["id"]]
     assert member.get(f"/api/repos/{rid}/access").status_code == 403
 
@@ -343,8 +362,9 @@ def test_github_signup_login_and_conflicts(app_factory: Callable[[], TestClient]
     _location(github_flow(again, "c1"))
     assert again.get("/api/me").json()["id"] == me["id"]  # cùng id GitHub, cùng user
 
-    # Email GitHub trùng tài khoản mật khẩu đã có: không tự liên kết.
-    register(app_factory(), email="trung@acme.vn")
+    # Email GitHub trùng tài khoản mật khẩu đã xác minh: không tự liên kết. (Chưa xác minh
+    # thì chủ thật nhận lại, xem test_github_owner_reclaims_unverified_squatted_account.)
+    register_verified(app_factory(), email="trung@acme.vn")
     github.add("c2", 1002, "trung", [("trung@acme.vn", True)])
     loc = _location(github_flow(app_factory(), "c2"))
     assert loc.path == "/login" and loc.params["error"] == "email_exists"
@@ -381,6 +401,37 @@ def test_github_invite_requires_matching_email(app_factory: Callable[[], TestCli
     assert me["role"] == "developer" and me["tenant_id"] == admin.get("/api/me").json()[
         "tenant_id"]
     assert me["email"] == "dev@acme.vn" and me["github_login"] == "dev"
+
+
+def test_github_owner_reclaims_unverified_squatted_account(
+        app_factory: Callable[[], TestClient], github: FakeGitHub, no_fallback: None) -> None:
+    """Kẻ xấu đăng ký trước bằng email của người khác (chưa xác minh). Chủ thật đăng nhập
+    GitHub bằng email đó (GitHub đã xác minh) thì nhận lại tài khoản: mật khẩu của kẻ xấu bị
+    xoá, phiên của kẻ xấu bị thu hồi."""
+    squatter = app_factory()
+    squat = register(squatter, email="chu-that@example.com", company="Chiếm chỗ")
+    assert squat["email_verified"] is False
+
+    github.add("own", 5001, "chu-that", [("chu-that@example.com", True)])
+    owner = app_factory()
+    assert _location(github_flow(owner, "own")).path == "/welcome"
+    me = owner.get("/api/me").json()
+    assert me["id"] == squat["id"] and me["email_verified"] is True
+    assert me["has_password"] is False and me["github_login"] == "chu-that"
+    assert squatter.get("/api/me").status_code == 401
+    assert app_factory().post("/api/auth/login", json={
+        "email": "chu-that@example.com", "password": PASSWORD}).status_code == 401
+
+    # Tài khoản đã xác minh thì không tự liên kết (phải đăng nhập rồi liên kết).
+    verified = app_factory()
+    register(verified, email="da-xac-minh@example.com", company="Đã xác minh")
+    mailer = verified.app.state.mailer  # type: ignore[attr-defined]
+    link = [m for m in mailer.outbox if m.to == "da-xac-minh@example.com"][-1].text
+    token = link.split("token=", 1)[1].split()[0]
+    assert verified.post("/api/auth/email/verify", json={"token": token}).status_code == 200
+    github.add("v", 5002, "khac", [("da-xac-minh@example.com", True)])
+    loc = _location(github_flow(app_factory(), "v"))
+    assert loc.path == "/login" and loc.params["error"] == "email_exists"
 
 
 def test_github_link_and_unlink(app_factory: Callable[[], TestClient], github: FakeGitHub,
@@ -473,8 +524,8 @@ def test_google_signup_login_and_rules(app_factory: Callable[[], TestClient],
     loc = _location(google_flow(app_factory(), "g2"))
     assert loc.path == "/login" and loc.params["error"] == "google_no_verified_email"
 
-    # Email trùng tài khoản mật khẩu đã có: không tự liên kết.
-    register(app_factory(), email="trung@acme.vn")
+    # Email trùng tài khoản mật khẩu đã xác minh: không tự liên kết.
+    register_verified(app_factory(), email="trung@acme.vn")
     google.add("g3", "sub-3", "trung@acme.vn")
     assert _location(google_flow(app_factory(), "g3")).params["error"] == "email_exists"
 
@@ -597,5 +648,40 @@ def test_password_accounts_skip_onboarding(app_factory: Callable[[], TestClient]
     assert _db_user(session, "terms@acme.vn").terms_accepted_at is not None
     assert c.post("/api/me/onboarding",
                   json={"name": "X Y", "accept_terms": True}).status_code == 409
-    register(app_factory(), email="old@acme.vn", company="Old")  # không gửi accept_terms
+    old = app_factory()
+    register(old, email="old@acme.vn", company="Old", accept_terms=False)
     assert _db_user(session, "old@acme.vn").terms_accepted_at is None
+    # Thiếu đồng ý điều khoản thì lần đăng nhập nào cũng bị hỏi lại cho tới khi đồng ý.
+    me = old.get("/api/me").json()
+    assert me["onboarding"] == "profile" and me["profile_missing"] == ["terms"]
+
+
+def test_missing_profile_info_is_asked_again_on_login(
+        app_factory: Callable[[], TestClient], session: Session, no_fallback: None) -> None:
+    """Tài khoản cũ thiếu họ tên hoặc chưa đồng ý điều khoản: đăng nhập bằng mật khẩu vẫn bị
+    đưa về bước hoàn tất hồ sơ, và chỉ hết khi đã bổ sung đủ."""
+    register(app_factory(), email="cu@acme.vn", company="Công ty Cũ")
+    user = _db_user(session, "cu@acme.vn")
+    user.name = "cu@acme.vn"  # giống tài khoản GitHub không có tên
+    user.terms_accepted_at = None
+    session.commit()
+
+    c = app_factory()
+    res = c.post("/api/auth/login", json={"email": "cu@acme.vn", "password": PASSWORD})
+    assert res.status_code == 200, res.text
+    assert res.json()["onboarding"] == "profile"
+    assert res.json()["profile_missing"] == ["name", "terms"]
+    assert res.json()["tenant_name"] == "Công ty Cũ"  # vẫn ở workspace cũ, không bắt tạo mới
+
+    # Họ tên là email hoặc quá ngắn thì không được nhận.
+    for bad in ("cu@acme.vn", "A"):
+        res = c.post("/api/me/onboarding", json={"name": bad, "accept_terms": True})
+        assert res.status_code == 400, bad
+    res = c.post("/api/me/onboarding", json={"name": "Lê Văn Cũ", "accept_terms": True})
+    assert res.status_code == 200, res.text
+    assert res.json()["onboarding"] is None and res.json()["profile_missing"] == []
+    assert res.json()["tenant_name"] == "Công ty Cũ"
+
+    again = app_factory()
+    res = again.post("/api/auth/login", json={"email": "cu@acme.vn", "password": PASSWORD})
+    assert res.json()["onboarding"] is None

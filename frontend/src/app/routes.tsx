@@ -1,5 +1,6 @@
 import type { AppRoute } from "./router";
 import { Navigate, ProtectedRoute } from "./router";
+import { ConsoleAuditPage } from "../features/console/ConsoleAuditPage";
 import { ConsoleHomePage } from "../features/console/ConsoleHomePage";
 import { ConsoleLayout } from "../features/console/ConsoleLayout";
 import { ConsoleMembersPage } from "../features/console/ConsoleMembersPage";
@@ -7,6 +8,8 @@ import { RequireAdmin } from "../features/console/RequireAdmin";
 import { ConsoleNotFound } from "../features/console/ConsoleNotFound";
 import { ConsoleReposPage } from "../features/console/ConsoleReposPage";
 import { NewWorkspacePage, WorkspaceSettingsPage } from "../features/console/WorkspacePages";
+import { ResetPasswordPage } from "../pages/forgot-password/ResetPasswordPage";
+import { VerifyEmailPage } from "../pages/forgot-password/VerifyEmailPage";
 import { InvitePage } from "../pages/invite/InvitePage";
 import { CONSOLE_PATHS } from "../features/console/consolePaths";
 import { OpsAuditPage } from "../features/ops/OpsAuditPage";
@@ -46,6 +49,18 @@ export const APP_ROUTES: AppRoute[] = [
     path: "/register",
     title: "Đăng ký Workspace — Codebase Explorer",
     element: <RegisterPage />,
+  },
+  {
+    // Link trong thư đặt lại mật khẩu (backend auth/email_flow.py).
+    path: "/reset-password",
+    title: "Đặt mật khẩu mới — Codebase Explorer",
+    element: <ResetPasswordPage />,
+  },
+  {
+    // Link trong thư xác minh email; không cần đăng nhập.
+    path: "/verify-email",
+    title: "Xác minh email — Codebase Explorer",
+    element: <VerifyEmailPage />,
   },
   {
     // Nhận lời mời vào workspace; trang tự kiểm tra phiên (đã đăng nhập hay chưa).
@@ -160,6 +175,19 @@ export const APP_ROUTES: AppRoute[] = [
         <ConsoleLayout>
           <RequireAdmin>
             <ConsoleMembersPage />
+          </RequireAdmin>
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: CONSOLE_PATHS.audit,
+    title: "Nhật ký hoạt động — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <RequireAdmin>
+            <ConsoleAuditPage />
           </RequireAdmin>
         </ConsoleLayout>
       </ProtectedRoute>

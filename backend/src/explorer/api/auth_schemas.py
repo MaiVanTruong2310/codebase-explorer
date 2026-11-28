@@ -30,6 +30,7 @@ def invite_role(value: str) -> InviteRole:
 RepoRole = Literal["viewer", "maintainer"]
 AccessMode = Literal["tenant", "manual"]  # "github" đặt được khi làm cách C
 OnboardingStep = Literal["workspace", "profile"]  # khớp store.models.ONBOARDING_STEPS
+ProfileGap = Literal["workspace", "name", "terms"]  # khớp auth.onboarding.ProfileGap
 
 
 class _Out(BaseModel):
@@ -54,8 +55,27 @@ class MeOut(BaseModel):
     google_email: str | None
     # session: đăng nhập thật; test-account: không có cookie, chạy dưới tài khoản test.
     auth: Literal["session", "test-account"]
-    # Bước hoàn tất hồ sơ còn thiếu (auth/onboarding.py); None khi không cần.
+    # Bước hoàn tất hồ sơ còn thiếu (auth/onboarding.py); None khi hồ sơ đã đủ.
     onboarding: OnboardingStep | None = None
+    # Các mục bắt buộc còn thiếu, để trang /welcome nói rõ cần bổ sung gì.
+    profile_missing: list[ProfileGap] = Field(default_factory=list)
+    # Email đã xác minh chưa (auth/email_flow.py); chưa thì chưa nhận được lời mời.
+    email_verified: bool = False
+
+
+class TokenIn(BaseModel):
+    """Token trong link gửi qua email (xác minh email)."""
+
+    token: str = Field(min_length=10, max_length=200)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class ResetPasswordIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
 
 
 class RegisterIn(BaseModel):
@@ -143,6 +163,8 @@ class InviteOut(BaseModel):
 class InviteCreated(InviteOut):
     # Chỉ trả đúng một lần lúc tạo; DB không lưu link.
     link: str
+    # Đã gửi được email chứa link tới người được mời chưa; False thì admin tự gửi link.
+    email_sent: bool = False
 
 
 class InvitePreview(BaseModel):
@@ -177,6 +199,33 @@ class UserOut(BaseModel):
     created_at: datetime
     last_login_at: datetime | None
     joined_at: datetime | None = None
+    # Email đã được chứng minh thuộc về người này (auth/email_flow.py). False: có thể là người
+    # khác đăng ký bằng email đó; admin nên xem xét trước khi trao quyền cao.
+    email_verified: bool = False
+
+
+class AuditUserOut(BaseModel):
+    """Người thực hiện hoặc người bị tác động. None khi tài khoản đã bị xoá."""
+
+    id: uuid.UUID
+    email: str
+    name: str
+
+
+class AuditEventOut(BaseModel):
+    id: uuid.UUID
+    action: str  # xem auth/audit.py::AuditAction
+    created_at: datetime
+    actor: AuditUserOut | None
+    target: AuditUserOut | None
+    details: dict[str, object]
+    ip: str | None
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEventOut]
+    # id của sự kiện cuối trang, truyền vào `before` để lấy trang sau; None khi hết.
+    next_before: uuid.UUID | None
 
 
 class UserPatch(BaseModel):

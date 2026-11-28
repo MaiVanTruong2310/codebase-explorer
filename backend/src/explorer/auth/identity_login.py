@@ -6,7 +6,11 @@
   thêm vào workspace.
 - Chưa liên kết, không có lời mời: tạo tài khoản **chưa có workspace**; người dùng tự tạo
   workspace ở trang hoàn tất hồ sơ.
-- Email trùng tài khoản đã có: không tự liên kết (chống chiếm tài khoản); báo lỗi.
+- Email trùng tài khoản đã có và **đã xác minh**: không tự liên kết (chống chiếm tài khoản);
+  báo lỗi, người dùng đăng nhập tài khoản đó rồi liên kết.
+- Email trùng tài khoản **chưa xác minh**: chủ thật của email (nhà cung cấp đã xác minh) nhận
+  lại tài khoản; mật khẩu cũ bị xoá, mọi phiên bị thu hồi (auth/email_flow.py).
+- Đăng nhập GitHub/Google thành công đánh dấu email của tài khoản là đã xác minh.
 - `link` khi đã đăng nhập: gắn vào user hiện tại nếu danh tính chưa thuộc ai.
 
 Không tự tạo workspace khi đăng nhập lần đầu (giống Supabase): người dùng chưa chắc muốn lập
@@ -27,8 +31,10 @@ from sqlalchemy.orm import Session
 
 from ..store.models import User, UserIdentity
 from .accounts import AccountError, create_account, find_user_by_email
+from .audit import record
+from .email_flow import mark_verified
 from .invites import accept_invite, find_pending, join_invite
-from .sessions import now
+from .sessions import now, revoke_all
 from .workspaces import membership_of
 
 Provider = Literal["github", "google"]
@@ -90,9 +96,36 @@ def _join_with_invite(db: Session, user: User, ext: ExternalIdentity,
     inv, _tenant = found
     if inv.email not in ext.verified_emails or inv.email != user.email.lower():
         raise IdentityLoginError("invite_email_mismatch")
+    mark_verified(user)  # nhà cung cấp vừa xác nhận đúng email này
     if membership_of(db, inv.tenant_id, user.id) is None:
         join_invite(db, inv, user)
     return inv.tenant_id
+
+
+def _claim_unverified(db: Session, user: User, provider: Provider,
+                      ext: ExternalIdentity) -> None:
+    """Chủ thật của email (nhà cung cấp đã xác minh) nhận lại tài khoản mật khẩu chưa xác minh
+    mang email đó. Người đăng ký trước có thể là kẻ mạo danh, nên xoá mật khẩu của họ và thu
+    hồi mọi phiên; chủ thật đặt mật khẩu mới qua "Quên mật khẩu" nếu muốn."""
+    user.password_hash = None
+    revoke_all(db, user.id)
+    mark_verified(user)
+    _attach(db, user, provider, ext)
+    record(db, "account.reclaimed", actor_id=user.id, target_id=user.id,
+           details={"provider": provider})
+
+
+def _existing_owner_account(db: Session, provider: Provider, ext: ExternalIdentity,
+                            email: str) -> User | None:
+    """Tài khoản sẵn có mang `email` (đã được nhà cung cấp xác minh). Chưa xác minh thì chủ
+    thật nhận lại; đã xác minh thì không tự liên kết (đăng nhập tài khoản đó rồi liên kết)."""
+    existing = find_user_by_email(db, email)
+    if existing is None:
+        return None
+    if existing.email_verified_at is not None or not existing.is_active:
+        raise IdentityLoginError("email_exists")
+    _claim_unverified(db, existing, provider, ext)
+    return existing
 
 
 def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, *,
@@ -104,6 +137,8 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
             raise IdentityLoginError("account_disabled")
         linked.login = ext.login[:100]
         linked.last_login_at = now()
+        if user.email.lower() in ext.verified_emails:
+            mark_verified(user)
         if invite_token:
             return IdentityLogin(user, _join_with_invite(db, user, ext, invite_token))
         return IdentityLogin(user)
@@ -115,24 +150,29 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
         inv, _tenant = found
         if inv.email not in ext.verified_emails:
             raise IdentityLoginError("invite_email_mismatch")
-        if find_user_by_email(db, inv.email) is not None:
-            # Email đã có tài khoản nhưng chưa liên kết nhà cung cấp này: đăng nhập tài khoản
-            # đó trước rồi nhận lời mời, không tự liên kết.
-            raise IdentityLoginError("email_exists")
+        claimed = _existing_owner_account(db, provider, ext, inv.email)
+        if claimed is not None:
+            if membership_of(db, inv.tenant_id, claimed.id) is None:
+                join_invite(db, inv, claimed)
+            return IdentityLogin(claimed, inv.tenant_id)
         user = accept_invite(db, inv, name=ext.name or None, password=None)
+        mark_verified(user)
         user.onboarding = "profile"  # xác nhận họ tên và đồng ý điều khoản (onboarding.py)
         _attach(db, user, provider, ext)
         return IdentityLogin(user, inv.tenant_id)
 
     if not ext.verified_emails:
         raise IdentityLoginError(f"{provider}_no_verified_email")
-    if any(find_user_by_email(db, e) is not None for e in ext.verified_emails):
-        raise IdentityLoginError("email_exists")
+    for address in ext.verified_emails:
+        claimed = _existing_owner_account(db, provider, ext, address)
+        if claimed is not None:
+            return IdentityLogin(claimed)
     email = ext.verified_emails[0]
     try:
         user = create_account(db, email=email, name=ext.name or email, password=None)
     except AccountError as exc:
         raise IdentityLoginError("email_exists") from exc
+    mark_verified(user)
     # Chưa có workspace: trang hoàn tất hồ sơ hỏi tên workspace (onboarding.py).
     user.onboarding = "workspace"
     _attach(db, user, provider, ext)

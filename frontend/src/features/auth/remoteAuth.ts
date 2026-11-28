@@ -28,6 +28,54 @@ export interface RemoteMember {
   created_at: string;
   last_login_at: string | null;
   joined_at: string | null;
+  /** Email đã được chứng minh thuộc về người này (backend auth/email_flow.py). */
+  email_verified: boolean;
+}
+
+/** Loại sự kiện của nhật ký hoạt động (khớp backend auth/audit.py::AuditAction). */
+export type AuditAction =
+  | "workspace.created"
+  | "workspace.renamed"
+  | "workspace.plan_changed"
+  | "member.role_changed"
+  | "member.deactivated"
+  | "member.reactivated"
+  | "member.removed"
+  | "member.left"
+  | "invite.created"
+  | "invite.revoked"
+  | "invite.accepted"
+  | "repo.added"
+  | "repo.rescanned"
+  | "repo.access_mode_changed"
+  | "repo.access_granted"
+  | "repo.access_revoked"
+  | "account.password_changed"
+  | "account.password_reset"
+  | "account.reclaimed";
+
+/** Người trong một sự kiện (khớp `AuditUserOut`); null khi tài khoản đã bị xoá. */
+export interface AuditUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** Một dòng nhật ký (khớp `AuditEventOut`). */
+export interface AuditEvent {
+  id: string;
+  action: AuditAction;
+  created_at: string;
+  actor: AuditUser | null;
+  target: AuditUser | null;
+  details: Record<string, unknown>;
+  ip: string | null;
+}
+
+/** GET /api/admin/audit (khớp `AuditPage`). */
+export interface AuditPage {
+  items: AuditEvent[];
+  next_before: string | null;
 }
 
 export interface RemoteInvite {
@@ -134,12 +182,39 @@ export const authApi = {
     call<void>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
   invites: () => call<RemoteInvite[]>("/admin/invites"),
   createInvite: (input: { email: string; role: InviteRole; name?: string }) =>
-    call<RemoteInvite & { link: string }>("/admin/invites", {
+    call<RemoteInvite & { link: string; email_sent: boolean }>("/admin/invites", {
       method: "POST",
       body: JSON.stringify({ email: input.email, role: input.role, name: input.name ?? "" }),
     }),
   revokeInvite: (id: string) =>
     call<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  audit: (input: { before?: string | null; action?: AuditAction | null; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (input.before) q.set("before", input.before);
+    if (input.action) q.set("action", input.action);
+    if (input.limit) q.set("limit", String(input.limit));
+    const qs = q.toString();
+    return call<AuditPage>(`/admin/audit${qs ? `?${qs}` : ""}`);
+  },
+
+  // --- Xác minh email, quên / đặt lại mật khẩu (backend auth/email_flow.py) ---
+  verifyEmail: (token: string) =>
+    call<{ email: string }>("/auth/email/verify", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
+  resendVerification: () =>
+    call<{ sent: boolean }>("/me/email/verification", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    call<{ accepted: boolean }>("/auth/password/forgot", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, password: string) =>
+    call<void>("/auth/password/reset", {
+      method: "POST",
+      body: JSON.stringify({ token, password }),
+    }),
 
   // --- Nhận lời mời (trang /invite/:token) ---
   previewInvite: (token: string) =>
@@ -205,6 +280,8 @@ const OAUTH_ERRORS: Record<string, string> = {
   account_disabled: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace.",
   invite_invalid: "Lời mời không còn hiệu lực.",
   invite_email_mismatch: "Email của tài khoản này không trùng email được mời.",
+  invite_seat_limit:
+    "Workspace đã dùng hết số thành viên của gói hiện tại. Liên hệ owner của workspace.",
   login_required: "Cần đăng nhập trước khi liên kết tài khoản.",
   already_linked: "Tài khoản đã liên kết một danh tính khác của nhà cung cấp này.",
 };

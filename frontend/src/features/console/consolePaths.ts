@@ -10,13 +10,22 @@ export const CONSOLE_PATHS = {
   repos: "/console/repos",
   settings: "/console/settings",
   members: "/console/members",
+  /** Nhật ký hoạt động của workspace (owner/admin). */
+  audit: "/console/audit",
   /** Cài đặt workspace đang chọn: tên, rời, xoá (như Organization settings của Supabase). */
   workspace: "/console/workspace",
   newWorkspace: "/console/workspaces/new",
 } as const;
 
 /** Trang xác thực: không bao giờ quay lại đây sau khi đăng nhập (tránh vòng lặp). */
-const AUTH_PATHS = new Set(["/login", "/register", "/forgot-password", "/welcome"]);
+const AUTH_PATHS = new Set([
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+  "/welcome",
+]);
 
 /** Đường dẫn cũ trước khi có console, đổi sang chỗ tương ứng trong console. */
 const LEGACY_TARGETS: Record<string, string> = {

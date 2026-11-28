@@ -18,13 +18,14 @@ import {
   authApi,
 } from "../auth/remoteAuth";
 import { validateEmail } from "../auth/validation";
+import { TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 
 /**
  * Thành viên của workspace đang chọn, dữ liệu thật từ backend (/api/admin/users, /invites),
  * theo mô hình tổ chức của Supabase:
  *
  * - Mời bằng email, kể cả người đã có tài khoản (họ đăng nhập rồi bấm tham gia). Link mời
- *   chỉ hiện một lần; chưa có dịch vụ email nên admin tự gửi link.
+ *   chỉ hiện một lần; backend gửi link qua email, gửi hỏng thì admin tự gửi link.
  * - Vai trò owner / admin / developer / read-only. Chỉ owner trao hay đổi vai trò owner;
  *   workspace luôn còn ít nhất một owner (backend chặn, trang này chỉ báo lỗi).
  * - Khoá hay gỡ chỉ áp cho workspace này; tài khoản của người đó vẫn dùng ở nơi khác.
@@ -36,7 +37,7 @@ const ALL_ROLES: WorkspaceRole[] = ["owner", "admin", "developer", "read_only"];
 const ROLE_HELP: Record<WorkspaceRole, string> = {
   owner: "Toàn quyền, gồm gói dịch vụ và xoá workspace",
   admin: "Quản lý thành viên, lời mời, repo và cài đặt",
-  developer: "Xem repo theo quyền được cấp",
+  developer: "Xem repo theo quyền được cấp, quét lại repo",
   read_only: "Chỉ xem",
 };
 
@@ -69,21 +70,31 @@ export function RemoteMembersPage() {
 
   const members = useQuery({ queryKey: ["members", session?.tenantId], queryFn: authApi.members });
   const invites = useQuery({ queryKey: ["invites", session?.tenantId], queryFn: authApi.invites });
+  const plan = useTenantPlan();
+  const seatCap = plan.data?.max_members ?? null;
+  const seatsUsed = plan.data?.seats_used ?? 0;
+  // Backend vẫn là nơi chặn (auth/seats.py); ở đây chỉ báo trước và khoá nút.
+  const seatsFull = seatCap !== null && seatsUsed >= seatCap;
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<InviteRole>("developer");
   const [emailError, setEmailError] = useState<string | null>(null);
-  const [createdLink, setCreatedLink] = useState<{ email: string; link: string } | null>(null);
+  const [createdLink, setCreatedLink] = useState<{
+    email: string;
+    link: string;
+    sent: boolean;
+  } | null>(null);
 
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ["members"] });
     void client.invalidateQueries({ queryKey: ["invites"] });
+    void client.invalidateQueries({ queryKey: TENANT_PLAN_KEY });
   };
 
   const invite = useMutation({
     mutationFn: () => authApi.createInvite({ email: email.trim(), role }),
     onSuccess: (res) => {
-      setCreatedLink({ email: res.email, link: res.link });
+      setCreatedLink({ email: res.email, link: res.link, sent: res.email_sent });
       setEmail("");
       refresh();
     },
@@ -145,11 +156,22 @@ export function RemoteMembersPage() {
         <CardHeader>
           <CardTitle>Mời thành viên</CardTitle>
           <CardDescription>
-            Người chưa có tài khoản tạo tài khoản qua link; người đã có tài khoản đăng nhập rồi
-            bấm tham gia. Link hết hạn sau vài ngày và chỉ hiện một lần.
+            Hệ thống gửi link mời tới email. Người chưa có tài khoản tạo tài khoản qua link;
+            người đã có tài khoản đăng nhập (email phải đã xác minh) rồi bấm tham gia. Link hết
+            hạn sau 7 ngày.
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {plan.data ? (
+            <p className="ce-text-sm" role="status" style={{ marginBottom: 12 }}>
+              Đã dùng <strong>{seatsUsed}</strong>
+              {seatCap !== null ? ` / ${seatCap}` : ""} chỗ của gói {plan.data.name} (thành viên
+              và lời mời đang chờ).
+              {seatsFull
+                ? " Hết chỗ: thu hồi lời mời, gỡ bớt thành viên hoặc nâng cấp gói để mời thêm."
+                : ""}
+            </p>
+          ) : null}
           <form className="ce-members-invite" onSubmit={handleInvite} noValidate>
             <InputField
               id="inv-email"
@@ -176,7 +198,7 @@ export function RemoteMembersPage() {
               }))}
             />
             <div className="ce-members-invite-submit">
-              <Button type="submit" variant="primary" disabled={invite.isPending}>
+              <Button type="submit" variant="primary" disabled={invite.isPending || seatsFull}>
                 {invite.isPending ? "Đang tạo..." : "Tạo link mời"}
               </Button>
             </div>
@@ -185,7 +207,17 @@ export function RemoteMembersPage() {
           {createdLink ? (
             <div className="ce-profile-secret-box" role="status">
               <p className="ce-text-sm">
-                Link mời cho <strong>{createdLink.email}</strong> (chỉ hiện lần này):
+                {createdLink.sent ? (
+                  <>
+                    Đã gửi email mời tới <strong>{createdLink.email}</strong>. Link dưới đây chỉ
+                    hiện lần này, dùng khi người nhận không thấy thư:
+                  </>
+                ) : (
+                  <>
+                    Chưa gửi được email tới <strong>{createdLink.email}</strong>. Hãy tự gửi link
+                    sau (chỉ hiện lần này):
+                  </>
+                )}
               </p>
               <div className="ce-profile-secret-value site-mono">{createdLink.link}</div>
               <Button
@@ -269,6 +301,19 @@ export function RemoteMembersPage() {
                         {formatDate(m.last_login_at)}
                       </span>
                     </div>
+                    {m.email_verified ? (
+                      <Badge variant="success" size="sm" title="Email đã được xác minh">
+                        Đã xác minh
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="warn"
+                        size="sm"
+                        title="Chưa chứng minh được email này thuộc về người dùng. Cân nhắc trước khi trao quyền cao."
+                      >
+                        Chưa xác minh email
+                      </Badge>
+                    )}
                     {!m.is_active ? (
                       <Badge variant="warn" size="sm">
                         Đã khoá

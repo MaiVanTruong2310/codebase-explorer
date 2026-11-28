@@ -1,0 +1,243 @@
+"""Seat theo gói (auth/seats.py, core/plans.py) và quyền quét lại repo theo vai trò
+(auth/rbac.py::can_rescan, api/routers/repos.py::rescan)."""
+
+from __future__ import annotations
+
+import dataclasses
+import threading
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+from test_auth_api import PASSWORD, invite_and_accept, register
+
+from explorer.auth.seats import ensure_seat_available
+from explorer.core import plans
+from explorer.core.errors import PlanLimitError
+from explorer.store.db import make_session_factory
+from explorer.store.models import Invite, Membership, Repo, Tenant, User
+
+RepoWriter = Callable[[Path, dict[str, str]], Path]
+
+
+def _invite(c: TestClient, email: str, role: str = "developer") -> Any:
+    return c.post("/api/admin/invites", json={"email": email, "role": role})
+
+
+def _token(res: Any) -> str:
+    assert res.status_code == 201, res.text
+    token: str = res.json()["link"].rsplit("/", 1)[1]
+    return token
+
+
+def _plan(c: TestClient) -> dict[str, Any]:
+    body: dict[str, Any] = c.get("/api/tenant/plan").json()
+    return body
+
+
+@pytest.fixture()
+def teams_two_seats(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Teams chỉ 2 seat, để thử hạn mức mà không phải mời 500 người."""
+    monkeypatch.setitem(plans.PLANS, "teams",
+                        dataclasses.replace(plans.PLANS["teams"], max_members=2))
+
+
+# --- Seat ---
+
+def test_starter_has_one_seat(app_factory: Callable[[], TestClient], no_fallback: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    plan = _plan(owner)
+    assert plan["max_members"] == 1 and plan["seats_used"] == 1
+    res = _invite(owner, "dev@acme.vn")
+    assert res.status_code == 403 and res.json()["code"] == "plan_limit"
+    assert owner.get("/api/admin/invites").json() == []  # không tạo lời mời nào
+
+
+def test_pending_invites_hold_seats(app_factory: Callable[[], TestClient], no_fallback: None,
+                                    teams_two_seats: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    _token(_invite(owner, "a@acme.vn"))
+    assert _plan(owner)["seats_used"] == 2
+    # Lời mời đang chờ giữ chỗ: mời người thứ ba bị chặn.
+    assert _invite(owner, "b@acme.vn").status_code == 403
+    # Mời lại cùng email thu hồi lời mời cũ, không tốn thêm chỗ.
+    _token(_invite(owner, "a@acme.vn"))
+    assert _plan(owner)["seats_used"] == 2
+    # Thu hồi lời mời thì trả chỗ.
+    pending = [i for i in owner.get("/api/admin/invites").json() if i["status"] == "pending"]
+    assert owner.delete(f"/api/admin/invites/{pending[0]['id']}").status_code == 204
+    assert _plan(owner)["seats_used"] == 1
+    _token(_invite(owner, "b@acme.vn"))
+
+
+def test_expired_invite_frees_seat(app_factory: Callable[[], TestClient], no_fallback: None,
+                                   teams_two_seats: None, session: Session) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    _token(_invite(owner, "a@acme.vn"))
+    inv = session.scalar(select(Invite).where(Invite.email == "a@acme.vn"))
+    assert inv is not None
+    inv.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    session.commit()
+    assert _plan(owner)["seats_used"] == 1
+    _token(_invite(owner, "b@acme.vn"))
+
+
+def test_accept_blocked_after_downgrade(app_factory: Callable[[], TestClient],
+                                        no_fallback: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    token = _token(_invite(owner, "dev@acme.vn"))
+    # Hạ gói sau khi mời: gói Pro chỉ 1 seat, owner đã dùng.
+    assert owner.put("/api/tenant/plan", json={"plan": "pro"}).status_code == 200
+    res = app_factory().post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
+    assert res.status_code == 403 and res.json()["code"] == "plan_limit"
+    # Không tạo dở tài khoản: nâng gói lại thì nhận được bằng đúng link đó.
+    assert owner.put("/api/tenant/plan", json={"plan": "teams"}).status_code == 200
+    res = app_factory().post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
+    assert res.status_code == 201, res.text
+
+
+def test_downgrade_keeps_existing_members(app_factory: Callable[[], TestClient],
+                                          no_fallback: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    member = app_factory()
+    invite_and_accept(owner, member, "dev@acme.vn")
+    assert owner.put("/api/tenant/plan", json={"plan": "starter"}).status_code == 200
+    # Không gỡ ai: người đã vào vẫn dùng được; chỉ không mời thêm.
+    assert len(owner.get("/api/admin/users").json()) == 2
+    assert member.get("/api/me").json()["tenant_name"] == "Acme Việt Nam"
+    plan = _plan(owner)
+    assert plan["seats_used"] == 2 and plan["max_members"] == 1
+    assert _invite(owner, "x@acme.vn").status_code == 403
+
+
+def test_concurrent_accepts_respect_seat_limit(engine: Engine, session: Session,
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hai giao dịch cùng giữ chỗ cuối cùng: đúng một giao dịch thành công.
+
+    Gói 2 seat, owner đã dùng 1. Giao dịch đầu khoá dòng tenants, thêm thành viên rồi chờ;
+    giao dịch sau phải chờ khoá, đến khi giao dịch đầu commit thì đếm được 2 và bị chặn.
+    Không khoá thì cả hai cùng đếm được 1 và workspace có 3 người. Gọi thẳng
+    `ensure_seat_available` thay vì qua lời mời để điều khiển được thứ tự."""
+    monkeypatch.setitem(plans.PLANS, "teams",
+                        dataclasses.replace(plans.PLANS["teams"], max_members=2))
+    tenant = Tenant(slug="seat-race", name="Seat race", plan="teams")
+    owner, a, b = (User(email=f"{n}@seat.test") for n in ("owner", "a", "b"))
+    session.add_all([tenant, owner, a, b])
+    session.flush()
+    session.add(Membership(tenant_id=tenant.id, user_id=owner.id, role="owner"))
+    session.commit()
+
+    factory = make_session_factory(engine)
+    first_locked = threading.Event()
+    release_first = threading.Event()
+    results: dict[str, BaseException | None] = {}
+
+    def join(name: str, user: User, *, hold: bool) -> None:
+        with factory() as db:
+            try:
+                if not hold:
+                    first_locked.wait(timeout=10)
+                ensure_seat_available(db, tenant.id)
+                db.add(Membership(tenant_id=tenant.id, user_id=user.id, role="developer"))
+                db.flush()
+                if hold:
+                    first_locked.set()
+                    release_first.wait(timeout=10)
+                db.commit()
+                results[name] = None
+            except PlanLimitError as exc:
+                db.rollback()
+                results[name] = exc
+            finally:
+                first_locked.set()
+
+    t1 = threading.Thread(target=join, args=("a", a), kwargs={"hold": True})
+    t2 = threading.Thread(target=join, args=("b", b), kwargs={"hold": False})
+    t1.start()
+    t2.start()
+    first_locked.wait(timeout=10)
+    # Người sau đang chờ khoá dòng tenants; thả người đầu commit.
+    t2.join(timeout=1)
+    assert t2.is_alive(), "giao dịch thứ hai phải chờ khoá"
+    release_first.set()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+    assert results["a"] is None
+    assert isinstance(results["b"], PlanLimitError)
+    session.expire_all()
+    count = len(session.scalars(select(Membership).where(Membership.tenant_id == tenant.id))
+                .all())
+    assert count == 2
+
+
+# --- Quyền quét lại ---
+
+def _repo(admin: TestClient, tmp_path: Path, write_repo: RepoWriter) -> str:
+    root = write_repo(tmp_path / "proj", {"a.py": "def f():\n    pass\n"})
+    res = admin.post("/api/repos", json={"path": str(root)})
+    assert res.status_code == 201, res.text
+    rid: str = res.json()["id"]
+    return rid
+
+
+def _age_scan(session: Session, rid: str, minutes: int) -> None:
+    repo = session.get(Repo, uuid.UUID(rid))
+    assert repo is not None
+    session.refresh(repo)  # API vừa quét ở phiên khác
+    assert repo.scanned_at is not None
+    repo.scanned_at = repo.scanned_at - timedelta(minutes=minutes)
+    session.commit()
+
+
+def test_rescan_permissions(app_factory: Callable[[], TestClient], no_fallback: None,
+                            tmp_path: Path, write_repo: RepoWriter, session: Session) -> None:
+    admin = app_factory()
+    register(admin, email="owner@acme.vn")
+    dev = app_factory()
+    invite_and_accept(admin, dev, "dev@acme.vn", role="developer")
+    viewer = app_factory()
+    viewer_me = invite_and_accept(admin, viewer, "ro@acme.vn", role="read_only")
+    rid = _repo(admin, tmp_path, write_repo)
+
+    # Owner/admin quét lại bất cứ lúc nào.
+    assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
+    # Read-only không quét được.
+    res = viewer.post(f"/api/repos/{rid}/scan")
+    assert res.status_code == 403
+    # Developer: repo vừa quét thì phải chờ; qua khoảng chờ thì được.
+    assert dev.post(f"/api/repos/{rid}/scan").status_code == 429
+    _age_scan(session, rid, 11)
+    ok = dev.post(f"/api/repos/{rid}/scan")
+    assert ok.status_code == 200, ok.text
+    assert dev.post(f"/api/repos/{rid}/scan").status_code == 429
+
+    # Read-only có quyền maintainer trên repo thì quét được (vẫn theo khoảng chờ).
+    grant = admin.put(f"/api/repos/{rid}/access/{viewer_me['id']}", json={"role": "maintainer"})
+    assert grant.status_code == 200
+    _age_scan(session, rid, 11)
+    assert viewer.post(f"/api/repos/{rid}/scan").status_code == 200
+
+    # Repo đang quét (hoặc kẹt ở trạng thái quét): người không phải admin nhận 409.
+    repo = session.get(Repo, uuid.UUID(rid))
+    assert repo is not None
+    session.refresh(repo)
+    repo.status = "scanning"
+    session.commit()
+    assert dev.post(f"/api/repos/{rid}/scan").status_code == 409
+    assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
+
+    events = [e for e in admin.get("/api/admin/audit",
+                                   params={"action": "repo.rescanned"}).json()["items"]]
+    assert [e["actor"]["email"] for e in events] == ["owner@acme.vn", "ro@acme.vn",
+                                                    "dev@acme.vn", "owner@acme.vn"]

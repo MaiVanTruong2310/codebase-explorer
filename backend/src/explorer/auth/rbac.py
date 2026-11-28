@@ -7,9 +7,15 @@ Vai trò, theo mô hình tổ chức của Supabase:
 |---|---|
 | owner | Mọi quyền của admin, cộng gói dịch vụ, trao/thu vai trò owner, xoá workspace |
 | admin | Thành viên (trừ owner), lời mời, repo, quyền repo, tên workspace |
-| developer | Xem repo theo `access_mode` |
-| read_only | Chỉ xem, như developer. Hiện developer cũng chưa có thao tác ghi nào, nên hai vai trò
-  này đang có quyền như nhau; khác biệt sẽ có khi developer được quét lại repo hay tạo token. |
+| developer | Xem repo theo `access_mode`, quét lại repo mình thấy (có giới hạn tần suất) |
+| read_only | Chỉ xem repo theo `access_mode` |
+
+Quyền trên một repo (`repo_access.role`): `maintainer` cho phép quét lại repo đó kể cả khi
+vai trò workspace là read_only; `viewer` chỉ cấp quyền xem (repo ở chế độ `manual`).
+
+Quét lại hiện chạy đồng bộ và tốn tài nguyên máy chủ, nên người không phải owner/admin bị
+giới hạn tần suất (api/routers/repos.py). Khi có phát hiện bản mới (Giai đoạn 3c), quét lại
+của developer chỉ mở khi repo có commit mới.
 
 Repo:
 
@@ -33,7 +39,9 @@ if TYPE_CHECKING:  # tránh import vòng: tenancy dùng module này
 
 OWNER = "owner"
 ADMIN = "admin"
+DEVELOPER = "developer"
 MANAGER_ROLES = (OWNER, ADMIN)
+MAINTAINER = "maintainer"  # repo_access.role
 
 
 def is_admin(ctx: TenantContext) -> bool:
@@ -53,6 +61,12 @@ def can_manage_member(actor_role: str, target_role: str, new_role: str | None = 
     if actor_role != ADMIN:
         return False
     return target_role != OWNER and new_role != OWNER
+
+
+def can_rescan(ctx: TenantContext, repo_role: str | None) -> bool:
+    """Được quét lại một repo mình đã thấy không. `repo_role`: `repo_access.role` của user
+    trên repo đó (None nếu không có dòng)."""
+    return is_admin(ctx) or ctx.role == DEVELOPER or repo_role == MAINTAINER
 
 
 def repo_visible(ctx: TenantContext) -> ColumnElement[bool]:

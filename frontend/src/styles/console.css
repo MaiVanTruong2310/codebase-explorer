@@ -183,6 +183,26 @@
   font-weight: 500;
 }
 
+.ce-email-banner {
+  margin: 12px 16px 0;
+}
+
+.ce-link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ce-link-button:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .ce-danger-zone {
   border-color: color-mix(in srgb, var(--danger, #d14343) 45%, var(--border));
 }

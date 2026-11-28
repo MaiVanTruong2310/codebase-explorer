@@ -2,7 +2,13 @@
 
 Hạn mức phải khớp mô tả trên trang Bảng giá
 (`frontend/src/features/pricing/pricingData.ts`, `PLAN_SUMMARY`); đổi một bên thì đổi cả
-bên kia. Số người (seat) chưa áp: mời thành viên chưa bị chặn theo gói.
+bên kia.
+
+Số người (seat) = thành viên (kể cả đang bị khoá, vì khoá giữ chỗ để mở lại) + lời mời đang
+chờ chưa hết hạn. Kiểm tra khi tạo lời mời và khi nhận lời mời (auth/seats.py). Teams
+chưa có thanh toán nên chưa mua được số seat cụ thể: dùng mức trần 500 của bảng giá. Workspace
+đã vượt hạn mức từ trước (hạ gói, hoặc có trước khi áp seat) giữ nguyên thành viên, chỉ không
+mời thêm được.
 
 Router gọi các hàm `require_*` / `check_*`; vi phạm ném `PlanLimitError`, app trả 403.
 """
@@ -30,6 +36,9 @@ ADVANCED_FEATURES: frozenset[Feature] = frozenset(get_args(Feature))
 # không phụ thuộc `analysis` và `store`.
 TECH_MAX_FILES = 20_000
 TECH_MAX_DEPTH = 10
+# Trần seat của Teams trên bảng giá ("2 – 500 seat"); khi có thanh toán thì thay bằng số seat
+# đã mua của workspace.
+TEAMS_MAX_SEATS = 500
 
 PLAN_NAMES: dict[PlanId, str] = {
     "starter": "Starter (Free)",
@@ -54,6 +63,7 @@ class PlanLimits:
     max_files: int  # số file mã nguồn mỗi repo
     max_depth: int  # độ sâu duyệt đồ thị
     features: frozenset[Feature]
+    max_members: int | None = None  # số seat; None: không giới hạn
 
     @property
     def name(self) -> str:
@@ -62,11 +72,12 @@ class PlanLimits:
 
 PLANS: dict[PlanId, PlanLimits] = {
     "starter": PlanLimits("starter", max_repos=1, max_files=500, max_depth=3,
-                          features=frozenset()),
+                          features=frozenset(), max_members=1),
     "pro": PlanLimits("pro", max_repos=10, max_files=TECH_MAX_FILES,
-                      max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+                      max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES, max_members=1),
     "teams": PlanLimits("teams", max_repos=None, max_files=TECH_MAX_FILES,
-                        max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+                        max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
+                        max_members=TEAMS_MAX_SEATS),
     # Bảng giá ghi "tùy chỉnh theo hợp đồng"; tới khi có hợp đồng thì dùng giới hạn kỹ thuật.
     "enterprise": PlanLimits("enterprise", max_repos=None, max_files=TECH_MAX_FILES,
                              max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
@@ -99,3 +110,13 @@ def check_new_repo(limits: PlanLimits, current_repos: int) -> None:
         raise PlanLimitError(
             f"Gói {limits.name} cho tối đa {limits.max_repos} repo; workspace đã có "
             f"{current_repos}. Xóa bớt repo hoặc nâng cấp gói.", limits.plan)
+
+
+def check_new_member(limits: PlanLimits, seats_used: int) -> None:
+    """`seats_used`: thành viên + lời mời đang chờ, không tính lời mời đang được nhận."""
+    if limits.max_members is not None and seats_used >= limits.max_members:
+        raise PlanLimitError(
+            f"Gói {limits.name} cho tối đa {limits.max_members} người; workspace đã dùng "
+            f"{seats_used} chỗ (gồm lời mời đang chờ). Thu hồi lời mời, gỡ bớt thành viên hoặc "
+            "nâng cấp gói.",
+            limits.plan)

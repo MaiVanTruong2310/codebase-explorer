@@ -45,6 +45,9 @@ export function InvitePage() {
   const [me, setMe] = useState<RemoteMe | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Tài khoản đúng email nhưng email chưa xác minh: phải xác minh rồi mới tham gia được.
+  const [needVerify, setNeedVerify] = useState(false);
+  const [verifySent, setVerifySent] = useState(false);
 
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -83,6 +86,21 @@ export function InvitePage() {
     authApi
       .joinInvite(token)
       .then((next) => enter(next, "Đã tham gia workspace"))
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.message === "email_unverified") {
+          setNeedVerify(true);
+          return;
+        }
+        setFormError(apiErrorMessage(e));
+      })
+      .finally(() => setBusy(false));
+  }
+
+  function resendVerification() {
+    setBusy(true);
+    authApi
+      .resendVerification()
+      .then(() => setVerifySent(true))
       .catch((e: unknown) => setFormError(apiErrorMessage(e)))
       .finally(() => setBusy(false));
   }
@@ -134,7 +152,27 @@ export function InvitePage() {
       </p>
     );
   } else if (me) {
-    body = emailMatches ? (
+    body = emailMatches && needVerify ? (
+      <div className="site-stack">
+        <div className="ce-callout ce-callout--info" role="status">
+          <AlertCircleIcon size={17} />
+          <div>
+            Cần xác minh <strong>{me.email}</strong> trước khi tham gia, để chắc chắn bạn là chủ
+            email được mời. Mở link trong thư xác minh rồi quay lại trang này.
+          </div>
+        </div>
+        {verifySent ? (
+          <p className="ce-text-muted-sm">Đã gửi thư xác minh. Kiểm tra hộp thư (cả mục Spam).</p>
+        ) : (
+          <Button type="button" variant="secondary" disabled={busy} onClick={resendVerification}>
+            {busy ? "Đang gửi..." : "Gửi thư xác minh"}
+          </Button>
+        )}
+        <Button type="button" variant="primary" disabled={busy} onClick={join}>
+          Tôi đã xác minh, tham gia
+        </Button>
+      </div>
+    ) : emailMatches ? (
       <div className="site-stack">
         <p>
           Bạn đang đăng nhập bằng <strong>{me.email}</strong>.

@@ -93,8 +93,12 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Thời điểm người dùng tự tay đồng ý Điều khoản dịch vụ và Chính sách bảo mật.
     terms_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Bước hoàn tất hồ sơ còn thiếu sau khi tạo tài khoản qua GitHub/Google, xem
-    # auth/onboarding.py. None: không cần làm gì thêm.
+    # Thời điểm chứng minh được quyền sở hữu email: bấm link xác minh, đặt lại mật khẩu qua
+    # email, hoặc đăng nhập GitHub/Google bằng chính email đó (nhà cung cấp đã xác minh).
+    # None: email chưa xác minh, chưa được dùng để nhận lời mời (auth/email_flow.py).
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Ghi nhận lúc tạo tài khoản qua GitHub/Google (workspace/profile). Không còn quyết định
+    # việc hỏi lại: auth/onboarding.py tính các mục còn thiếu từ dữ liệu thật mỗi lần đăng nhập.
     onboarding: Mapped[str | None] = mapped_column(String(16))
 
 
@@ -173,6 +177,62 @@ class Invite(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+EMAIL_TOKEN_PURPOSES = ("verify_email", "reset_password")
+
+
+class EmailToken(Base):
+    """Token trong link gửi qua email (xác minh email, đặt lại mật khẩu). Link chứa token gốc;
+    DB chỉ lưu SHA-256. Dùng một lần, có hạn; `email` là địa chỉ lúc gửi, đổi email thì token
+    cũ hết hiệu lực."""
+
+    __tablename__ = "email_tokens"
+    __table_args__ = (
+        CheckConstraint(_in("purpose", EMAIL_TOKEN_PURPOSES), name="ck_email_tokens_purpose"),
+        Index("ix_email_tokens_user", "user_id", "purpose"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(20))
+    email: Mapped[str] = mapped_column(String(320))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuditEvent(Base):
+    """Nhật ký hoạt động: ai làm gì, với ai, lúc nào (auth/audit.py).
+
+    `tenant_id` None là sự kiện của tài khoản (đổi mật khẩu...), không thuộc workspace nào.
+    Xoá workspace thì xoá luôn nhật ký của nó. Xoá tài khoản thì giữ dòng, chỉ bỏ liên kết
+    (`actor_user_id`/`target_user_id` thành NULL). `details` chỉ chứa giá trị cần để đọc
+    nhật ký (vai trò cũ/mới, email được mời, tên repo), không chứa token hay mật khẩu.
+    Danh sách `action` nằm ở `auth/audit.py::AuditAction`; DB không ràng buộc để thêm loại
+    mới không cần migration."""
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_tenant", "tenant_id", text("created_at DESC"), text("id DESC")),
+        Index("ix_audit_events_target", "target_user_id", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    target_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict,
+                                                    server_default=text("'{}'::jsonb"))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
 
 
 class UserIdentity(Base):

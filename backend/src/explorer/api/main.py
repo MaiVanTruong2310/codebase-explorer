@@ -14,13 +14,14 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
-from ..auth.rate_limit import LoginLimiter
+from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..github.tarball import GitHubSourceError
+from ..mail import make_mailer
 from ..store.db import make_engine, make_session_factory
 from .access_gate import BasicAuthGate
-from .hardening import install_log_redaction, no_store_headers
+from .hardening import configure_app_logging, install_log_redaction, no_store_headers
 from .routers import admin_users, auth, me, nodes, repos, tenant, workspaces
 
 log = logging.getLogger(__name__)
@@ -59,9 +60,13 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app = FastAPI(title="Codebase Explorer", lifespan=lifespan,
                   docs_url="/docs" if docs else None, redoc_url="/redoc" if docs else None,
                   openapi_url="/openapi.json" if docs else None)
+    configure_app_logging()
     install_log_redaction()
     app.state.login_limiter = LoginLimiter(settings.login_max_failures,
                                            settings.login_window_minutes * 60)
+    app.state.mailer = make_mailer(settings)
+    app.state.send_limiter = SendLimiter(settings.email_max_per_target_hour,
+                                         settings.email_max_per_ip_hour, 3600)
     if settings.dev_auth_fallback:
         log.warning("DEV_AUTH_FALLBACK đang bật: request không có cookie chạy dưới tài khoản "
                     "test. Tắt khi triển khai.")

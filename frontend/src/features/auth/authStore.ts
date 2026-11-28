@@ -27,6 +27,8 @@ export interface AuthSession {
    * cho phần demo: owner/admin thành "admin", developer/read_only thành "developer".
    */
   workspaceRole?: WorkspaceRole;
+  /** Phiên "api": email đã xác minh chưa. false thì console hiện nhắc xác minh. */
+  emailVerified?: boolean;
 }
 
 export type OnboardingStep = "workspace" | "profile";
@@ -62,7 +64,13 @@ export interface RemoteMe {
   google_email: string | null;
   auth: "session" | "test-account";
   onboarding?: OnboardingStep | null;
+  /** Mục bắt buộc còn thiếu (backend auth/onboarding.py profile_gaps). */
+  profile_missing?: ProfileGap[];
+  /** Email đã xác minh chưa (backend auth/email_flow.py). */
+  email_verified?: boolean;
 }
+
+export type ProfileGap = "workspace" | "name" | "terms";
 
 export interface MockUser {
   id: string;
@@ -847,6 +855,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       source: "api",
       ...(me.onboarding ? { onboarding: me.onboarding } : {}),
       ...(me.role ? { workspaceRole: me.role } : {}),
+      ...(me.email_verified !== undefined ? { emailVerified: me.email_verified } : {}),
     };
     const plan = (["starter", "pro", "teams", "enterprise"] as const).find((p) => p === me.plan);
     writeJson(KEY_USERS, users);

@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
+from ...auth import notify
+from ...auth.audit import record
+from ...auth.email_flow import is_verified, send_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
-from ...auth.onboarding import OnboardingError, complete_onboarding, onboarding_step
+from ...auth.onboarding import (
+    OnboardingError,
+    complete_onboarding,
+    onboarding_step,
+    profile_gaps,
+)
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
 from ...auth.sessions import list_sessions, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
@@ -22,7 +30,15 @@ from ..auth_schemas import (
     SessionOut,
     workspace_role,
 )
-from ..deps import Account, AccountDep, Principal, SessionDep
+from ..deps import (
+    Account,
+    AccountDep,
+    MailerDep,
+    Principal,
+    SendLimitDep,
+    SessionDep,
+    client_ip,
+)
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -32,7 +48,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
     user, tenant, membership = who.user, who.tenant, who.membership
     github = identity_of(session, user, "github")
     google = identity_of(session, user, "google")
-    step = onboarding_step(user, has_workspace=tenant is not None)
+    has_workspace = tenant is not None
+    step = onboarding_step(user, has_workspace=has_workspace)
     return MeOut(id=user.id, email=user.email, name=user.name, job_title=user.job_title,
                  role=workspace_role(membership.role) if membership else None,
                  tenant_id=tenant.id if tenant else None,
@@ -43,7 +60,9 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  github_login=github.login if github else None,
                  google_email=google.login if google else None,
                  auth="session" if who.session is not None else "test-account",
-                 onboarding=_onboarding_step(step))
+                 onboarding=_onboarding_step(step),
+                 profile_missing=profile_gaps(user, has_workspace=has_workspace),
+                 email_verified=user.email_verified_at is not None)
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:
@@ -108,9 +127,11 @@ def onboarding(body: OnboardingIn, session: SessionDep, account: AccountDep) -> 
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(body: PasswordChangeIn, session: SessionDep,
-                    account: AccountDep) -> Response:
-    """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại)."""
+def change_password(body: PasswordChangeIn, request: Request, session: SessionDep,
+                    account: AccountDep, mailer: MailerDep) -> Response:
+    """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại). Gửi thư báo tới
+    email của tài khoản: nếu kẻ khác đang giữ phiên và đổi mật khẩu, chủ thật biết để đặt
+    lại."""
     current = _require_session(account)
     user: User = account.user
     if not verify_password(user.password_hash, body.current_password):
@@ -120,8 +141,26 @@ def change_password(body: PasswordChangeIn, session: SessionDep,
     except WeakPasswordError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     revoke_all(session, user.id, keep=current)
+    record(session, "account.password_changed", actor_id=user.id, target_id=user.id,
+           ip=client_ip(request))
     session.commit()
+    notify.password_changed(mailer, user, via_reset=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/email/verification", status_code=status.HTTP_202_ACCEPTED)
+def resend_verification(request: Request, session: SessionDep, account: AccountDep,
+                        mailer: MailerDep, limiter: SendLimitDep) -> dict[str, bool]:
+    """Gửi lại link xác minh email. 409 khi email đã xác minh, 429 khi gửi quá nhiều."""
+    user = account.user
+    if is_verified(user):
+        raise HTTPException(status.HTTP_409_CONFLICT, "email đã được xác minh")
+    if not limiter.allow(f"verify:{user.email.lower()}", client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đã gửi nhiều thư, thử lại sau ít phút")
+    sent = send_verification(session, mailer, user)
+    session.commit()
+    return {"sent": sent}
 
 
 @router.get("/sessions")

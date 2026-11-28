@@ -12,11 +12,12 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..auth.rate_limit import LoginLimiter
+from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..auth.rbac import is_admin, is_owner
 from ..auth.sessions import COOKIE_NAME, resolve_session
 from ..core.config import get_settings
 from ..core.plans import PlanLimits, limits_of
+from ..mail import Mailer
 from ..store.models import AuthSession, Membership, Tenant, User
 from ..tenancy import RepoScope, TenantContext, dev_context, open_repo
 
@@ -150,3 +151,24 @@ def get_login_limiter(request: Request) -> LoginLimiter:
 
 
 LimiterDep = Annotated[LoginLimiter, Depends(get_login_limiter)]
+
+
+def get_mailer(request: Request) -> Mailer:
+    """Bộ gửi email (mail/sender.py); test thay `app.state.mailer` bằng LogMailer."""
+    mailer: Mailer = request.app.state.mailer
+    return mailer
+
+
+MailerDep = Annotated[Mailer, Depends(get_mailer)]
+
+
+def get_send_limiter(request: Request) -> SendLimiter:
+    limiter: SendLimiter = request.app.state.send_limiter
+    return limiter
+
+
+SendLimitDep = Annotated[SendLimiter, Depends(get_send_limiter)]
+
+
+def client_ip(request: Request) -> str:
+    return request.client.host if request.client else "-"

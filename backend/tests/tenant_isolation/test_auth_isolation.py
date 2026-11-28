@@ -43,6 +43,8 @@ def _register(c: TestClient, email: str, company: str) -> dict[str, Any]:
                                              "email": email, "password": PASSWORD})
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
+    # Starter chỉ có 1 seat: chuyển sang Teams để mời được thành viên.
+    assert c.put("/api/tenant/plan", json={"plan": "teams"}).status_code == 200
     return body
 
 

@@ -19,9 +19,14 @@ from sqlalchemy.orm import Session
 from ..core.config import get_settings
 from ..store.models import INVITE_ROLES, Invite, Membership, Tenant, User
 from .accounts import AccountError, create_account, find_user_by_email, normalize_email
+from .audit import record
+from .seats import ensure_seat_available
 from .sessions import now
 from .tokens import hash_token, new_token
 from .workspaces import add_member
+
+# Mã lỗi ổn định: giao diện hiện nút gửi lại thư xác minh.
+EMAIL_UNVERIFIED = "email_unverified"
 
 
 def invite_status(inv: Invite) -> str:
@@ -52,6 +57,8 @@ def create_invite(db: Session, tenant_id: uuid.UUID, inviter: User, *, email: st
                .where(Invite.tenant_id == tenant_id, Invite.email == email,
                       Invite.accepted_at.is_(None), Invite.revoked_at.is_(None))
                .values(revoked_at=now()))
+    # Sau khi thu hồi lời mời cũ cùng email: mời lại một người không tốn thêm seat.
+    ensure_seat_available(db, tenant_id)
     raw, digest = new_token()
     inv = Invite(tenant_id=tenant_id, email=email, role=role, name=name.strip()[:200],
                  job_title=(job_title or "").strip()[:200] or None, token_hash=digest,
@@ -87,13 +94,22 @@ def find_pending(db: Session, raw_token: str) -> tuple[Invite, Tenant] | None:
 def accept_invite(db: Session, inv: Invite, *, name: str | None,
                   password: str | None) -> User:
     """Tạo tài khoản mới cho email của lời mời và thêm vào workspace. `password=None` khi
-    chấp nhận qua GitHub/Google. Email đã có tài khoản thì phải đăng nhập rồi `join_invite`."""
+    chấp nhận qua GitHub/Google. Email đã có tài khoản thì phải đăng nhập rồi `join_invite`.
+    `PlanLimitError` khi workspace đã hết seat (hạ gói sau khi mời)."""
+    ensure_seat_available(db, inv.tenant_id, accepting=inv.id)
     user = create_account(db, email=inv.email, name=name or inv.name, password=password)
     user.job_title = inv.job_title
     add_member(db, inv.tenant_id, user, inv.role)
-    inv.accepted_at = now()
-    db.flush()
+    _mark_accepted(db, inv, user, new_account=True)
     return user
+
+
+def _mark_accepted(db: Session, inv: Invite, user: User, *, new_account: bool) -> None:
+    inv.accepted_at = now()
+    record(db, "invite.accepted", tenant_id=inv.tenant_id, actor_id=user.id,
+           target_id=user.id,
+           details={"email": inv.email, "role": inv.role, "new_account": new_account})
+    db.flush()
 
 
 def join_invite(db: Session, inv: Invite, user: User) -> None:
@@ -101,9 +117,13 @@ def join_invite(db: Session, inv: Invite, user: User) -> None:
     mời, để link bị lộ không cho người khác vào workspace."""
     if user.email.lower() != inv.email.lower():
         raise AccountError("lời mời gửi tới email khác")
+    # Email chưa xác minh thì chưa chắc là chủ email: ai cũng đăng ký được bằng email người
+    # khác rồi chờ lời mời gửi tới (xem auth/email_flow.py).
+    if user.email_verified_at is None:
+        raise AccountError(EMAIL_UNVERIFIED)
+    ensure_seat_available(db, inv.tenant_id, accepting=inv.id)
     add_member(db, inv.tenant_id, user, inv.role)
-    inv.accepted_at = now()
-    db.flush()
+    _mark_accepted(db, inv, user, new_account=False)
 
 
 def has_account(db: Session, inv: Invite) -> bool:

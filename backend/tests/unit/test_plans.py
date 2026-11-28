@@ -11,9 +11,11 @@ from explorer.core.plans import (
     DEFAULT_PLAN,
     PLAN_IDS,
     PLANS,
+    TEAMS_MAX_SEATS,
     TECH_MAX_DEPTH,
     TECH_MAX_FILES,
     check_depth,
+    check_new_member,
     check_new_repo,
     limits_of,
     require_feature,
@@ -75,3 +77,17 @@ def test_paid_plans_allow_everything() -> None:
         for feature in ADVANCED_FEATURES:
             require_feature(limits, feature)
         check_depth(limits, MAX_DEPTH)
+
+
+def test_seat_limits_match_pricing() -> None:
+    """Khớp bảng giá: Starter/Pro 1 người, Teams tối đa 500 seat, Enterprise không giới hạn."""
+    assert PLANS["starter"].max_members == 1 and PLANS["pro"].max_members == 1
+    assert PLANS["teams"].max_members == TEAMS_MAX_SEATS == 500
+    assert PLANS["enterprise"].max_members is None
+    with pytest.raises(PlanLimitError) as exc:
+        check_new_member(PLANS["starter"], 1)
+    assert exc.value.plan == "starter"
+    check_new_member(PLANS["teams"], 499)
+    with pytest.raises(PlanLimitError):
+        check_new_member(PLANS["teams"], 500)
+    check_new_member(PLANS["enterprise"], 10_000)

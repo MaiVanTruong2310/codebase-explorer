@@ -17,6 +17,16 @@ def _invite(admin: TestClient, email: str, role: str = "developer") -> str:
     return token
 
 
+def _verify_email(c: TestClient, email: str) -> None:
+    """Bấm link xác minh mới nhất gửi tới `email` (nhận lời mời bằng tài khoản có sẵn cần
+    email đã xác minh, xem auth/email_flow.py)."""
+    c.post("/api/me/email/verification")
+    mailer = c.app.state.mailer  # type: ignore[attr-defined]
+    text = [m for m in mailer.outbox if m.kind == "verify_email" and m.to == email][-1].text
+    token = text.split("token=", 1)[1].split()[0]
+    assert c.post("/api/auth/email/verify", json={"token": token}).status_code == 200
+
+
 def _names(c: TestClient) -> list[tuple[str, str, bool]]:
     rows: list[dict[str, Any]] = c.get("/api/workspaces").json()
     return sorted((r["name"], r["role"], r["current"]) for r in rows)
@@ -38,6 +48,10 @@ def test_existing_account_joins_second_workspace(app_factory: Callable[[], TestC
     # Người khác đăng nhập (sai email) không dùng được link bị lộ.
     assert acme.post(f"/api/invites/{token}/join").status_code == 403
     assert app_factory().post(f"/api/invites/{token}/join").status_code == 401
+    # Đúng email nhưng chưa xác minh thì chưa tham gia được.
+    blocked = lan.post(f"/api/invites/{token}/join")
+    assert blocked.status_code == 403 and blocked.json()["detail"] == "email_unverified"
+    _verify_email(lan, "lan@beta.vn")
 
     joined = lan.post(f"/api/invites/{token}/join")
     assert joined.status_code == 200, joined.text
@@ -98,6 +112,7 @@ def test_member_leaves_and_admin_removes(app_factory: Callable[[], TestClient],
     assert [u["email"] for u in owner.get("/api/admin/users").json()] == ["owner@acme.vn"]
 
     # Mời lại được sau khi rời; admin gỡ thành viên.
+    _verify_email(member, "dev@acme.vn")
     joined = member.post(f"/api/invites/{_invite(owner, 'dev@acme.vn', 'admin')}/join")
     assert joined.status_code == 200 and joined.json()["role"] == "admin"
     dev_id = joined.json()["id"]

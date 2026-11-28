@@ -7,9 +7,9 @@ import type { BillingCycle, PlanId } from "../auth/authStore";
  * Giá là giá dự kiến theo kế hoạch (docs/design/ui-non-core-plan.md §4.6); sản phẩm đang Beta và
  * chưa thu phí. Tính năng chưa có code được đánh dấu `planned`.
  *
- * Hạn mức theo gói (số repo, số file, độ sâu, tính năng phân tích) được backend áp thật trong
- * `backend/src/explorer/core/plans.py`; số ở đây phải khớp file đó. Số người (seat) chưa áp:
- * mời thành viên chưa bị chặn theo gói. `TECH_LIMITS` là giới hạn kỹ thuật chung
+ * Hạn mức theo gói (số repo, số file, độ sâu, tính năng phân tích, số người) được backend áp
+ * thật trong `backend/src/explorer/core/plans.py`; số ở đây phải khớp file đó. Teams chưa mua
+ * được số seat cụ thể (chưa có thanh toán) nên dùng mức trần 500. `TECH_LIMITS` là giới hạn kỹ thuật chung
  * (`analysis/discover/limits.py`, `store/queries/rows.py::MAX_DEPTH`).
  */
 
@@ -22,8 +22,8 @@ export const TECH_LIMITS = {
 } as const;
 
 export const PLAN_LIMITS_NOTE =
-  `Hạn mức theo gói được áp ở backend: số repo, số file mỗi repo, độ sâu đồ thị và tính năng ` +
-  `phân tích. Số người (seat) chưa áp. Bản Beta chưa thu phí: admin đổi gói có hiệu lực ` +
+  `Hạn mức theo gói được áp ở backend: số repo, số file mỗi repo, độ sâu đồ thị, tính năng ` +
+  `phân tích và số người (gồm cả lời mời đang chờ). Bản Beta chưa thu phí: owner đổi gói có hiệu lực ` +
   `ngay. Mọi gói dùng chung giới hạn kỹ thuật ${TECH_LIMITS.maxFileSize} mỗi file ` +
   `và ${TECH_LIMITS.maxCodeLines} dòng mỗi lần đọc code.`;
 
@@ -157,8 +157,8 @@ export const PRICING_TIERS: PricingTier[] = [
     features: [
       { text: "Mọi tính năng của Pro, không giới hạn số repo" },
       { text: "Hỗ trợ ưu tiên, phản hồi ≤ 8 giờ làm việc" },
-      { text: "Nhiều thành viên chung một workspace", planned: true },
-      { text: "Phân quyền Admin / Developer theo repo", planned: true },
+      { text: "Nhiều thành viên chung một workspace" },
+      { text: "Phân quyền Admin / Developer / Read-only, quyền xem theo repo" },
       { text: "Cập nhật realtime khi có push (SSE)", planned: true },
       { text: "MCP token nhóm theo scope", planned: true },
     ],
@@ -268,7 +268,6 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
       },
       {
         criterion: "Số thành viên",
-        planned: true,
         starter: "1 người",
         pro: "1 người",
         teams: "2 – 500 seat",
