@@ -28,6 +28,53 @@ export interface RemoteMember {
   created_at: string;
   last_login_at: string | null;
   joined_at: string | null;
+  /** Email đã được chứng minh thuộc về người này (backend auth/email_flow.py). */
+  email_verified: boolean;
+}
+
+/** Loại sự kiện của nhật ký hoạt động (khớp backend auth/audit.py::AuditAction). */
+export type AuditAction =
+  | "workspace.created"
+  | "workspace.renamed"
+  | "workspace.plan_changed"
+  | "member.role_changed"
+  | "member.deactivated"
+  | "member.reactivated"
+  | "member.removed"
+  | "member.left"
+  | "invite.created"
+  | "invite.revoked"
+  | "invite.accepted"
+  | "repo.added"
+  | "repo.access_mode_changed"
+  | "repo.access_granted"
+  | "repo.access_revoked"
+  | "account.password_changed"
+  | "account.password_reset"
+  | "account.reclaimed";
+
+/** Người trong một sự kiện (khớp `AuditUserOut`); null khi tài khoản đã bị xoá. */
+export interface AuditUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+/** Một dòng nhật ký (khớp `AuditEventOut`). */
+export interface AuditEvent {
+  id: string;
+  action: AuditAction;
+  created_at: string;
+  actor: AuditUser | null;
+  target: AuditUser | null;
+  details: Record<string, unknown>;
+  ip: string | null;
+}
+
+/** GET /api/admin/audit (khớp `AuditPage`). */
+export interface AuditPage {
+  items: AuditEvent[];
+  next_before: string | null;
 }
 
 export interface RemoteInvite {
@@ -140,6 +187,14 @@ export const authApi = {
     }),
   revokeInvite: (id: string) =>
     call<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  audit: (input: { before?: string | null; action?: AuditAction | null; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (input.before) q.set("before", input.before);
+    if (input.action) q.set("action", input.action);
+    if (input.limit) q.set("limit", String(input.limit));
+    const qs = q.toString();
+    return call<AuditPage>(`/admin/audit${qs ? `?${qs}` : ""}`);
+  },
 
   // --- Xác minh email, quên / đặt lại mật khẩu (backend auth/email_flow.py) ---
   verifyEmail: (token: string) =>

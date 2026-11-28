@@ -78,3 +78,78 @@ def invite(to: str, inviter: str, workspace: str, role: str, link: str,
                  "thư.")
     subject = " ".join(f"{who} mời bạn vào {workspace} trên {_PRODUCT}".split())[:200]
     return MailMessage(to=to, subject=subject, text=text, html=html, kind="invite")
+
+
+# --- Thư thông báo (auth/notify.py): báo cho người bị tác động, không có token trong link ---
+
+def _role(role: str) -> str:
+    return _ROLE_LABEL.get(role, role)
+
+
+def _who(actor: str) -> str:
+    return actor or "Một quản trị viên"
+
+
+_NOT_YOU = ("Nếu bạn cho rằng đây là nhầm lẫn, hãy liên hệ owner hoặc admin của "
+            "workspace.")
+
+
+def role_changed(to: str, workspace: str, old_role: str, new_role: str, actor: str,
+                 link: str) -> MailMessage:
+    who = _who(actor)
+    text = (f"{who} đã đổi vai trò của bạn trong workspace \"{workspace}\" trên {_PRODUCT} "
+            f"từ {_role(old_role)} sang {_role(new_role)}.\n\nMở {_PRODUCT}: {link}\n\n"
+            f"{_NOT_YOU}")
+    html = _html(f"Vai trò của bạn trong {workspace} đã thay đổi",
+                 [(f"<strong>{escape(who)}</strong> đã đổi vai trò của bạn trong workspace "
+                   f"<strong>{escape(workspace)}</strong> từ {escape(_role(old_role))} sang "
+                   f"<strong>{escape(_role(new_role))}</strong>.")],
+                 f"Mở {_PRODUCT}", link, _NOT_YOU)
+    return MailMessage(to=to, subject=f"Vai trò của bạn trong {workspace} đã thay đổi"[:200],
+                       text=text, html=html, kind="member_role_changed")
+
+
+def member_deactivated(to: str, workspace: str, actor: str, link: str) -> MailMessage:
+    who = _who(actor)
+    text = (f"{who} đã tạm khoá quyền truy cập của bạn vào workspace \"{workspace}\" trên "
+            f"{_PRODUCT}. Tài khoản của bạn vẫn dùng được ở các workspace khác.\n\n"
+            f"Mở {_PRODUCT}: {link}\n\n{_NOT_YOU}")
+    html = _html(f"Bạn bị tạm khoá trong {workspace}",
+                 [(f"<strong>{escape(who)}</strong> đã tạm khoá quyền truy cập của bạn vào "
+                   f"workspace <strong>{escape(workspace)}</strong>."),
+                  "Tài khoản của bạn vẫn dùng được ở các workspace khác."],
+                 f"Mở {_PRODUCT}", link, _NOT_YOU)
+    return MailMessage(to=to, subject=f"Bạn bị tạm khoá trong {workspace}"[:200], text=text,
+                       html=html, kind="member_deactivated")
+
+
+def member_removed(to: str, workspace: str, actor: str, link: str) -> MailMessage:
+    who = _who(actor)
+    text = (f"{who} đã gỡ bạn khỏi workspace \"{workspace}\" trên {_PRODUCT}. Bạn không còn "
+            "xem được repo của workspace này. Tài khoản của bạn vẫn còn; muốn quay lại cần "
+            f"được mời lại.\n\nMở {_PRODUCT}: {link}\n\n{_NOT_YOU}")
+    html = _html(f"Bạn đã bị gỡ khỏi {workspace}",
+                 [(f"<strong>{escape(who)}</strong> đã gỡ bạn khỏi workspace "
+                   f"<strong>{escape(workspace)}</strong>. Bạn không còn xem được repo của "
+                   "workspace này."),
+                  "Tài khoản của bạn vẫn còn; muốn quay lại cần được mời lại."],
+                 f"Mở {_PRODUCT}", link, _NOT_YOU)
+    return MailMessage(to=to, subject=f"Bạn đã bị gỡ khỏi {workspace}"[:200], text=text,
+                       html=html, kind="member_removed")
+
+
+def password_changed(to: str, name: str, via_reset: bool, link: str) -> MailMessage:
+    """`link` trỏ tới trang quên mật khẩu, để chủ tài khoản lấy lại nếu không phải họ đổi."""
+    greeting = f"Chào {name}," if name else "Chào bạn,"
+    how = "được đặt lại qua link gửi tới email" if via_reset else "vừa được đổi"
+    text = (f"{greeting}\n\nMật khẩu tài khoản {_PRODUCT} của bạn {how}. Các phiên đăng nhập "
+            "khác đã bị đăng xuất.\n\nNếu không phải bạn, hãy đặt lại mật khẩu ngay: "
+            f"{link}")
+    html = _html("Mật khẩu của bạn đã thay đổi",
+                 [escape(greeting),
+                  (f"Mật khẩu tài khoản {_PRODUCT} của bạn {how}. Các phiên đăng nhập khác "
+                   "đã bị đăng xuất.")],
+                 "Đặt lại mật khẩu", link,
+                 "Nếu chính bạn đổi mật khẩu, không cần làm gì thêm.")
+    return MailMessage(to=to, subject=f"Mật khẩu {_PRODUCT} của bạn đã thay đổi", text=text,
+                       html=html, kind="password_changed")

@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from ...auth.accounts import AccountError
+from ...auth.audit import record
 from ...auth.workspaces import (
     WorkspaceError,
     active_membership,
@@ -34,7 +35,15 @@ from ..auth_schemas import (
     WorkspacePatch,
     workspace_role,
 )
-from ..deps import Account, AccountDep, AdminDep, OwnerDep, PrincipalDep, SessionDep
+from ..deps import (
+    Account,
+    AccountDep,
+    AdminDep,
+    OwnerDep,
+    PrincipalDep,
+    SessionDep,
+    client_ip,
+)
 from .me import me_out
 
 router = APIRouter(tags=["workspaces"])
@@ -83,20 +92,29 @@ def switch_workspace(tenant_id: uuid.UUID, session: SessionDep, account: Account
 
 
 @router.patch("/workspace")
-def rename_workspace(body: WorkspacePatch, session: SessionDep, admin: AdminDep) -> MeOut:
-    admin.tenant.name = body.name.strip()[:200]
+def rename_workspace(body: WorkspacePatch, request: Request, session: SessionDep,
+                     admin: AdminDep) -> MeOut:
+    old, new = admin.tenant.name, body.name.strip()[:200]
+    admin.tenant.name = new
+    if new != old:
+        record(session, "workspace.renamed", tenant_id=admin.tenant.id,
+               actor_id=admin.user.id, details={"from": old, "to": new},
+               ip=client_ip(request))
     session.commit()
     return me_out(session, admin)
 
 
 @router.post("/workspace/leave")
-def leave_workspace(session: SessionDep, principal: PrincipalDep) -> MeOut:
+def leave_workspace(request: Request, session: SessionDep, principal: PrincipalDep) -> MeOut:
     """Rời workspace đang chọn rồi chuyển sang workspace khác (nếu còn)."""
     try:
         ensure_owner_remains(session, principal.membership, remove=True)
     except WorkspaceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             f"{exc}; trao vai trò owner cho người khác trước khi rời") from exc
+    record(session, "member.left", tenant_id=principal.tenant.id, actor_id=principal.user.id,
+           target_id=principal.user.id, details={"role": principal.role},
+           ip=client_ip(request))
     session.delete(principal.membership)
     session.flush()
     account = Account(principal.user, principal.session, None, None)

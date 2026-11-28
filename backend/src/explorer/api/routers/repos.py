@@ -6,12 +6,13 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...analysis.discover import ScanLimits
 from ...analysis.graph import ROOT_ID
+from ...auth.audit import record
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
@@ -28,7 +29,7 @@ from ...tenancy import (
 )
 from ...worker.scan_orchestrator import scan_repo
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
-from ..deps import AdminDep, ContextDep, PlanDep, ScopeDep, SessionDep
+from ..deps import AdminDep, ContextDep, PlanDep, Principal, ScopeDep, SessionDep, client_ip
 from ..schemas import NodeOut, RepoCreate, RepoGitHubCreate, RepoOut
 
 router = APIRouter(prefix="/repos", tags=["repos"])
@@ -46,7 +47,8 @@ def get_repos(session: SessionDep, ctx: ContextDep) -> list[RepoOut]:
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def add_repo(body: RepoCreate, session: SessionDep, admin: AdminDep, plan: PlanDep) -> RepoOut:
+def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: AdminDep,
+             plan: PlanDep) -> RepoOut:
     """Thêm một thư mục trên máy chạy backend và quét ngay (đồng bộ). Chỉ admin: thao tác
     này đọc thư mục bất kỳ trên máy chủ.
 
@@ -66,12 +68,13 @@ def add_repo(body: RepoCreate, session: SessionDep, admin: AdminDep, plan: PlanD
     path = path.resolve()
     name = body.name or path.name
     _ensure_name_free(session, ctx, name)
-    return _scan_new(session, ctx, create_repo(session, ctx, name, str(path)), plan)
+    repo = create_repo(session, ctx, name, str(path))
+    return _scan_new(session, admin, repo, plan, client_ip(request))
 
 
 @router.post("/github", status_code=status.HTTP_201_CREATED)
-def add_github_repo(body: RepoGitHubCreate, session: SessionDep, admin: AdminDep,
-                    plan: PlanDep) -> RepoOut:
+def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDep,
+                    admin: AdminDep, plan: PlanDep) -> RepoOut:
     """Thêm một repo GitHub công khai và quét ngay (đồng bộ), giống `add_repo`. Chỉ admin,
     và theo hạn mức gói của workspace như `add_repo`.
 
@@ -87,7 +90,7 @@ def add_github_repo(body: RepoGitHubCreate, session: SessionDep, admin: AdminDep
     name = body.name or source.name
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref)
-    return _scan_new(session, ctx, repo, plan)
+    return _scan_new(session, admin, repo, plan, client_ip(request))
 
 
 def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:
@@ -95,8 +98,12 @@ def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:
         raise HTTPException(status.HTTP_409_CONFLICT, "đã có repo cùng tên")
 
 
-def _scan_new(session: Session, ctx: TenantContext, repo: Repo, plan: PlanLimits) -> RepoOut:
-    """Quét lần đầu repo vừa tạo. Lỗi thì xóa repo (chưa có đồ thị nào) rồi ném lại."""
+def _scan_new(session: Session, admin: Principal, repo: Repo, plan: PlanLimits,
+              ip: str) -> RepoOut:
+    """Quét lần đầu repo vừa tạo. Lỗi thì xóa repo (chưa có đồ thị nào) rồi ném lại. Chỉ
+    ghi sự kiện `repo.added` khi quét thành công (repo thật sự được giữ lại). Không ghi đường
+    dẫn trên máy chủ vào nhật ký."""
+    ctx = admin.context
     session.commit()
     try:
         scan_repo(session, open_repo(session, ctx, repo.id), _scan_limits(plan))
@@ -105,6 +112,13 @@ def _scan_new(session: Session, ctx: TenantContext, repo: Repo, plan: PlanLimits
         session.delete(repo)
         session.commit()
         raise
+    details = {"repo_id": str(repo.id), "name": repo.name,
+               "source": "github" if repo.source_url else "local"}
+    if repo.source_url:
+        details["url"] = repo.source_url
+    record(session, "repo.added", tenant_id=ctx.tenant_id, actor_id=admin.user.id,
+           details=details, ip=ip)
+    session.commit()
     return RepoOut.model_validate(repo)
 
 
@@ -114,10 +128,16 @@ def get_repo(scope: ScopeDep) -> RepoOut:
 
 
 @router.patch("/{repo_id}")
-def patch_repo(body: RepoPatch, scope: ScopeDep, session: SessionDep,
-               _admin: AdminDep) -> RepoOut:
+def patch_repo(body: RepoPatch, request: Request, scope: ScopeDep, session: SessionDep,
+               admin: AdminDep) -> RepoOut:
     """Đổi chế độ quyền xem: `tenant` (mọi thành viên) hoặc `manual` (chỉ người được cấp)."""
+    old = scope.repo.access_mode
     scope.repo.access_mode = body.access_mode
+    if body.access_mode != old:
+        record(session, "repo.access_mode_changed", tenant_id=scope.tenant_id,
+               actor_id=admin.user.id,
+               details={"repo_id": str(scope.repo_id), "name": scope.repo.name, "from": old,
+                        "to": body.access_mode}, ip=client_ip(request))
     session.commit()
     return RepoOut.model_validate(scope.repo)
 
@@ -145,8 +165,8 @@ def get_access(scope: ScopeDep, session: SessionDep, _admin: AdminDep) -> list[R
 
 
 @router.put("/{repo_id}/access/{user_id}")
-def grant_access(user_id: uuid.UUID, body: RepoAccessIn, scope: ScopeDep, session: SessionDep,
-                 admin: AdminDep) -> RepoAccessOut:
+def grant_access(user_id: uuid.UUID, body: RepoAccessIn, request: Request, scope: ScopeDep,
+                 session: SessionDep, admin: AdminDep) -> RepoAccessOut:
     """Cấp quyền tay (`source = 'manual'`); có hiệu lực khi repo ở chế độ `manual`."""
     if session.get(Membership, (scope.tenant_id, user_id)) is None:
         raise NotFoundError("user")
@@ -157,17 +177,27 @@ def grant_access(user_id: uuid.UUID, body: RepoAccessIn, scope: ScopeDep, sessio
         session.add(row)
     elif row.source != "manual":
         raise HTTPException(status.HTTP_409_CONFLICT, "quyền này do đồng bộ GitHub quản lý")
+    old_role = None if row in session.new else row.role
     row.role = body.role
+    if old_role != body.role:
+        record(session, "repo.access_granted", tenant_id=scope.tenant_id,
+               actor_id=admin.user.id, target_id=user_id,
+               details={"repo_id": str(scope.repo_id), "name": scope.repo.name,
+                        "role": body.role, "from": old_role}, ip=client_ip(request))
     session.commit()
     return RepoAccessOut.model_validate(row)
 
 
 @router.delete("/{repo_id}/access/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def revoke_access(user_id: uuid.UUID, scope: ScopeDep, session: SessionDep,
-                  _admin: AdminDep) -> Response:
+def revoke_access(user_id: uuid.UUID, request: Request, scope: ScopeDep, session: SessionDep,
+                  admin: AdminDep) -> Response:
     row = session.get(RepoAccess, (scope.tenant_id, scope.repo_id, user_id))
     if row is None or row.source != "manual":
         raise NotFoundError("access")
+    record(session, "repo.access_revoked", tenant_id=scope.tenant_id, actor_id=admin.user.id,
+           target_id=user_id,
+           details={"repo_id": str(scope.repo_id), "name": scope.repo.name, "role": row.role},
+           ip=client_ip(request))
     session.delete(row)
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

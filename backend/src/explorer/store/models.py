@@ -204,6 +204,37 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AuditEvent(Base):
+    """Nhật ký hoạt động: ai làm gì, với ai, lúc nào (auth/audit.py).
+
+    `tenant_id` None là sự kiện của tài khoản (đổi mật khẩu...), không thuộc workspace nào.
+    Xoá workspace thì xoá luôn nhật ký của nó. Xoá tài khoản thì giữ dòng, chỉ bỏ liên kết
+    (`actor_user_id`/`target_user_id` thành NULL). `details` chỉ chứa giá trị cần để đọc
+    nhật ký (vai trò cũ/mới, email được mời, tên repo), không chứa token hay mật khẩu.
+    Danh sách `action` nằm ở `auth/audit.py::AuditAction`; DB không ràng buộc để thêm loại
+    mới không cần migration."""
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_tenant", "tenant_id", text("created_at DESC"), text("id DESC")),
+        Index("ix_audit_events_target", "target_user_id", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"))
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    target_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    action: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict,
+                                                    server_default=text("'{}'::jsonb"))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
 class UserIdentity(Base):
     """Danh tính bên ngoài (GitHub, Google) gắn với user. Khoá là id cố định của nhà cung
     cấp (id số của GitHub, `sub` của Google), không đổi khi người dùng đổi tên hay email.

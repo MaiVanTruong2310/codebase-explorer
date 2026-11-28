@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from ..core.config import get_settings
 from ..store.models import INVITE_ROLES, Invite, Membership, Tenant, User
 from .accounts import AccountError, create_account, find_user_by_email, normalize_email
+from .audit import record
 from .sessions import now
 from .tokens import hash_token, new_token
 from .workspaces import add_member
@@ -94,9 +95,16 @@ def accept_invite(db: Session, inv: Invite, *, name: str | None,
     user = create_account(db, email=inv.email, name=name or inv.name, password=password)
     user.job_title = inv.job_title
     add_member(db, inv.tenant_id, user, inv.role)
-    inv.accepted_at = now()
-    db.flush()
+    _mark_accepted(db, inv, user, new_account=True)
     return user
+
+
+def _mark_accepted(db: Session, inv: Invite, user: User, *, new_account: bool) -> None:
+    inv.accepted_at = now()
+    record(db, "invite.accepted", tenant_id=inv.tenant_id, actor_id=user.id,
+           target_id=user.id,
+           details={"email": inv.email, "role": inv.role, "new_account": new_account})
+    db.flush()
 
 
 def join_invite(db: Session, inv: Invite, user: User) -> None:
@@ -109,8 +117,7 @@ def join_invite(db: Session, inv: Invite, user: User) -> None:
     if user.email_verified_at is None:
         raise AccountError(EMAIL_UNVERIFIED)
     add_member(db, inv.tenant_id, user, inv.role)
-    inv.accepted_at = now()
-    db.flush()
+    _mark_accepted(db, inv, user, new_account=False)
 
 
 def has_account(db: Session, inv: Invite) -> bool:

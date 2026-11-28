@@ -74,3 +74,18 @@ def test_templates_escape_user_input() -> None:
     msg = templates.invite("d@x.vn", "<script>", "A\nB <i>", "developer", "https://l", 7)
     assert "<script>" not in msg.html and "&lt;script&gt;" in msg.html
     assert "\n" not in msg.subject
+
+
+def test_notification_templates_escape_and_label_roles() -> None:
+    link = "https://app.test/console"
+    changed = templates.role_changed("a@x.vn", "<b>WS</b>", "developer", "read_only",
+                                     "<img src=x>", link)
+    assert "<b>WS</b>" not in changed.html and "&lt;b&gt;WS&lt;/b&gt;" in changed.html
+    assert "<img src=x>" not in changed.html
+    assert "Developer" in changed.text and "Read-only" in changed.text
+    assert changed.kind == "member_role_changed"
+    for msg in (templates.member_deactivated("a@x.vn", "WS", "", link),
+                templates.member_removed("a@x.vn", "WS", "", link)):
+        assert "Một quản trị viên" in msg.text and link in msg.text
+    pw = templates.password_changed("a@x.vn", "", True, "https://app.test/forgot-password")
+    assert "đặt lại qua link" in pw.text and pw.kind == "password_changed"

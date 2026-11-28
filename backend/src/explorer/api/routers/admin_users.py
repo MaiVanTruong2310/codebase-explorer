@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ...auth import notify
 from ...auth.accounts import AccountError
+from ...auth.audit import MAX_PAGE, AuditAction, AuditRow, list_events, record
 from ...auth.email_flow import send_invite
 from ...auth.invites import create_invite, invite_link, invite_status, list_invites, revoke_invite
 from ...auth.rbac import can_manage_member
@@ -25,6 +27,9 @@ from ...auth.workspaces import WorkspaceError, ensure_owner_remains
 from ...core.errors import NotFoundError
 from ...store.models import Invite, Membership, User, UserIdentity
 from ..auth_schemas import (
+    AuditEventOut,
+    AuditPage,
+    AuditUserOut,
     InviteCreate,
     InviteCreated,
     InviteOut,
@@ -44,7 +49,8 @@ def _user_out(user: User, member: Membership, github_login: str | None) -> UserO
                    is_active=member.is_active and user.is_active,
                    has_password=user.password_hash is not None, github_login=github_login,
                    created_at=user.created_at, last_login_at=user.last_login_at,
-                   joined_at=member.created_at)
+                   joined_at=member.created_at,
+                   email_verified=user.email_verified_at is not None)
 
 
 def _invite_out(inv: Invite) -> InviteOut:
@@ -91,10 +97,13 @@ def users(session: SessionDep, admin: AdminDep) -> list[UserOut]:
 
 
 @router.patch("/users/{user_id}")
-def patch_user(user_id: uuid.UUID, body: UserPatch, session: SessionDep,
-               admin: AdminDep) -> UserOut:
+def patch_user(user_id: uuid.UUID, body: UserPatch, request: Request, session: SessionDep,
+               admin: AdminDep, mailer: MailerDep) -> UserOut:
     """Đổi vai trò hoặc khoá/mở khoá trong workspace. Người bị khoá vẫn đăng nhập được và
-    dùng các workspace khác; phiên đang mở workspace này tự chuyển sang workspace khác."""
+    dùng các workspace khác; phiên đang mở workspace này tự chuyển sang workspace khác.
+
+    Mỗi thay đổi thật (khác giá trị cũ) ghi một sự kiện. Sau khi commit, người bị đổi vai
+    trò hay bị khoá nhận thư báo."""
     user, member = _member(session, admin.tenant.id, user_id)
     _forbid_unless_manageable(admin, member, body.role)
     try:
@@ -102,27 +111,72 @@ def patch_user(user_id: uuid.UUID, body: UserPatch, session: SessionDep,
                              deactivate=body.is_active is False)
     except WorkspaceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    if body.role is not None:
-        member.role = body.role
-    if body.is_active is not None:
-        member.is_active = body.is_active
+    ip = client_ip(request)
+    old_role = member.role
+    new_role = body.role if body.role is not None and body.role != old_role else None
+    if new_role is not None:
+        member.role = new_role
+        record(session, "member.role_changed", tenant_id=admin.tenant.id,
+               actor_id=admin.user.id, target_id=user.id,
+               details={"from": old_role, "to": new_role}, ip=ip)
+    new_active = (body.is_active if body.is_active is not None
+                  and body.is_active != member.is_active else None)
+    if new_active is not None:
+        member.is_active = new_active
+        record(session, "member.reactivated" if new_active else "member.deactivated",
+               tenant_id=admin.tenant.id, actor_id=admin.user.id, target_id=user.id, ip=ip)
     session.commit()
+    if new_role is not None:
+        notify.role_changed(mailer, user, admin.tenant, old_role, new_role, admin.user)
+    if new_active is False:
+        notify.deactivated(mailer, user, admin.tenant, admin.user)
     return _user_out(user, member, _github_login(session, user.id))
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_user(user_id: uuid.UUID, session: SessionDep, admin: AdminDep) -> Response:
+def remove_user(user_id: uuid.UUID, request: Request, session: SessionDep, admin: AdminDep,
+                mailer: MailerDep) -> Response:
     """Gỡ thành viên khỏi workspace (mất luôn quyền repo trong workspace này). Tài khoản vẫn
-    còn; muốn quay lại phải được mời lại."""
-    _user, member = _member(session, admin.tenant.id, user_id)
+    còn; muốn quay lại phải được mời lại. Người bị gỡ nhận thư báo."""
+    user, member = _member(session, admin.tenant.id, user_id)
     _forbid_unless_manageable(admin, member)
     try:
         ensure_owner_remains(session, member, remove=True)
     except WorkspaceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    record(session, "member.removed", tenant_id=admin.tenant.id, actor_id=admin.user.id,
+           target_id=user.id, details={"role": member.role}, ip=client_ip(request))
     session.delete(member)
     session.commit()
+    notify.removed(mailer, user, admin.tenant, admin.user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _audit_user(user: User | None) -> AuditUserOut | None:
+    return AuditUserOut(id=user.id, email=user.email, name=user.name) if user else None
+
+
+def _audit_out(row: AuditRow) -> AuditEventOut:
+    e = row.event
+    return AuditEventOut(id=e.id, action=e.action, created_at=e.created_at,
+                         actor=_audit_user(row.actor), target=_audit_user(row.target),
+                         details=dict(e.details or {}), ip=e.ip)
+
+
+LimitParam = Query(default=50, ge=1, le=MAX_PAGE)
+BeforeParam = Query(default=None)
+ActionParam = Query(default=None)
+
+
+@router.get("/audit")
+def audit(session: SessionDep, admin: AdminDep, limit: int = LimitParam,
+          before: uuid.UUID | None = BeforeParam,
+          action: AuditAction | None = ActionParam) -> AuditPage:
+    """Nhật ký hoạt động của workspace đang chọn, mới nhất trước. Phân trang bằng `before`
+    (id sự kiện cuối của trang trước, lấy từ `next_before`)."""
+    rows = list_events(session, admin.tenant.id, limit=limit, before=before, action=action)
+    items = [_audit_out(r) for r in rows]
+    return AuditPage(items=items, next_before=items[-1].id if len(items) == limit else None)
 
 
 @router.get("/invites")
@@ -147,14 +201,21 @@ def new_invite(body: InviteCreate, request: Request, session: SessionDep, admin:
         code = (status.HTTP_409_CONFLICT if str(exc) == "đã là thành viên"
                 else status.HTTP_400_BAD_REQUEST)
         raise HTTPException(code, str(exc)) from exc
+    record(session, "invite.created", tenant_id=admin.tenant.id, actor_id=admin.user.id,
+           details={"email": inv.email, "role": inv.role}, ip=client_ip(request))
     session.commit()
     sent = send_invite(session, mailer, inv, raw, admin.user)
     return InviteCreated(**_invite_out(inv).model_dump(), link=invite_link(raw), email_sent=sent)
 
 
 @router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_invite(invite_id: uuid.UUID, session: SessionDep, admin: AdminDep) -> Response:
+def delete_invite(invite_id: uuid.UUID, request: Request, session: SessionDep,
+                  admin: AdminDep) -> Response:
     if not revoke_invite(session, admin.tenant.id, invite_id):
         raise NotFoundError("invite")
+    inv = session.get(Invite, invite_id)  # revoke_invite đã kiểm tra thuộc workspace này
+    assert inv is not None
+    record(session, "invite.revoked", tenant_id=admin.tenant.id, actor_id=admin.user.id,
+           details={"email": inv.email, "role": inv.role}, ip=client_ip(request))
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

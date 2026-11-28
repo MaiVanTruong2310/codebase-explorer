@@ -284,6 +284,19 @@ export function RemoteMembersPage() {
                         {formatDate(m.last_login_at)}
                       </span>
                     </div>
+                    {m.email_verified ? (
+                      <Badge variant="success" size="sm" title="Email đã được xác minh">
+                        Đã xác minh
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="warn"
+                        size="sm"
+                        title="Chưa chứng minh được email này thuộc về người dùng. Cân nhắc trước khi trao quyền cao."
+                      >
+                        Chưa xác minh email
+                      </Badge>
+                    )}
                     {!m.is_active ? (
                       <Badge variant="warn" size="sm">
                         Đã khoá

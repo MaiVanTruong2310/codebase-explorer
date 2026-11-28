@@ -10,6 +10,8 @@ export const CONSOLE_PATHS = {
   repos: "/console/repos",
   settings: "/console/settings",
   members: "/console/members",
+  /** Nhật ký hoạt động của workspace (owner/admin). */
+  audit: "/console/audit",
   /** Cài đặt workspace đang chọn: tên, rời, xoá (như Organization settings của Supabase). */
   workspace: "/console/workspace",
   newWorkspace: "/console/workspaces/new",

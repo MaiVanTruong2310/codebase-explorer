@@ -6,6 +6,8 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
+from ...auth import notify
+from ...auth.audit import record
 from ...auth.email_flow import is_verified, send_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.onboarding import (
@@ -125,9 +127,11 @@ def onboarding(body: OnboardingIn, session: SessionDep, account: AccountDep) -> 
 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(body: PasswordChangeIn, session: SessionDep,
-                    account: AccountDep) -> Response:
-    """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại)."""
+def change_password(body: PasswordChangeIn, request: Request, session: SessionDep,
+                    account: AccountDep, mailer: MailerDep) -> Response:
+    """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại). Gửi thư báo tới
+    email của tài khoản: nếu kẻ khác đang giữ phiên và đổi mật khẩu, chủ thật biết để đặt
+    lại."""
     current = _require_session(account)
     user: User = account.user
     if not verify_password(user.password_hash, body.current_password):
@@ -137,7 +141,10 @@ def change_password(body: PasswordChangeIn, session: SessionDep,
     except WeakPasswordError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     revoke_all(session, user.id, keep=current)
+    record(session, "account.password_changed", actor_id=user.id, target_id=user.id,
+           ip=client_ip(request))
     session.commit()
+    notify.password_changed(mailer, user, via_reset=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

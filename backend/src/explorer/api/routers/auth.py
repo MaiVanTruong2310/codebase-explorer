@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from ...auth import notify
 from ...auth.accounts import AccountError, authenticate, create_tenant_with_admin
+from ...auth.audit import record
 from ...auth.email_flow import (
     request_password_reset,
     reset_password,
@@ -150,9 +152,10 @@ def forgot_password(body: ForgotPasswordIn, request: Request, session: SessionDe
 
 
 @router.post("/auth/password/reset", status_code=status.HTTP_204_NO_CONTENT)
-def reset_password_with_token(body: ResetPasswordIn, session: SessionDep) -> Response:
+def reset_password_with_token(body: ResetPasswordIn, request: Request, session: SessionDep,
+                              mailer: MailerDep) -> Response:
     """Đặt mật khẩu mới bằng token trong link. Mọi phiên cũ bị thu hồi; người dùng đăng nhập
-    lại bằng mật khẩu mới."""
+    lại bằng mật khẩu mới. Gửi thư báo mật khẩu đã đổi."""
     try:
         user = reset_password(session, body.token, body.password)
     except WeakPasswordError as exc:
@@ -162,7 +165,10 @@ def reset_password_with_token(body: ResetPasswordIn, session: SessionDep) -> Res
         session.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "link đặt lại mật khẩu không hợp lệ, đã dùng hoặc đã hết hạn")
+    record(session, "account.password_reset", actor_id=user.id, target_id=user.id,
+           ip=client_ip(request))
     session.commit()
+    notify.password_changed(mailer, user, via_reset=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

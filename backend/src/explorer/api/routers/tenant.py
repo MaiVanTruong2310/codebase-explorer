@@ -7,11 +7,12 @@ thanh toán.
 
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
+from ...auth.audit import record
 from ...core.plans import PlanLimits, limits_of
 from ...tenancy import count_repos
-from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep
+from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep, client_ip
 from ..schemas import PlanIn, PlanOut
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
@@ -29,9 +30,14 @@ def get_plan(tenant: TenantDep, session: SessionDep, ctx: ContextDep) -> PlanOut
 
 
 @router.put("/plan")
-def set_plan(body: PlanIn, admin: OwnerDep, session: SessionDep) -> PlanOut:
+def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDep) -> PlanOut:
     """Hạ gói không xóa repo: repo vượt hạn mức vẫn xem được call graph trong giới hạn gói
     mới, nhưng không thêm được repo mới cho tới khi số repo nằm trong hạn mức."""
+    old = admin.tenant.plan
     admin.tenant.plan = body.plan
+    if body.plan != old:
+        record(session, "workspace.plan_changed", tenant_id=admin.tenant.id,
+               actor_id=admin.user.id, details={"from": old, "to": body.plan},
+               ip=client_ip(request))
     session.commit()
     return _plan_out(limits_of(admin.tenant.plan), count_repos(session, admin.context))

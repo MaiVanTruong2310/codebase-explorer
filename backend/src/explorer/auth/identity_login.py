@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session
 
 from ..store.models import User, UserIdentity
 from .accounts import AccountError, create_account, find_user_by_email
+from .audit import record
 from .email_flow import mark_verified
 from .invites import accept_invite, find_pending, join_invite
 from .sessions import now, revoke_all
@@ -110,6 +111,8 @@ def _claim_unverified(db: Session, user: User, provider: Provider,
     revoke_all(db, user.id)
     mark_verified(user)
     _attach(db, user, provider, ext)
+    record(db, "account.reclaimed", actor_id=user.id, target_id=user.id,
+           details={"provider": provider})
 
 
 def _existing_owner_account(db: Session, provider: Provider, ext: ExternalIdentity,

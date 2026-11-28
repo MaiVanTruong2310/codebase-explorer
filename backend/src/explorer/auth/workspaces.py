@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from ..store.models import Membership, Tenant, User
 from .accounts import AccountError, unique_slug
+from .audit import record
 from .rbac import OWNER
 
 
@@ -43,6 +44,8 @@ def create_workspace(db: Session, user: User, name: str) -> WorkspaceRow:
     db.flush()
     membership = Membership(tenant_id=tenant.id, user_id=user.id, role=OWNER, is_active=True)
     db.add(membership)
+    record(db, "workspace.created", tenant_id=tenant.id, actor_id=user.id,
+           details={"name": tenant.name})
     db.flush()
     return WorkspaceRow(tenant, membership)
 

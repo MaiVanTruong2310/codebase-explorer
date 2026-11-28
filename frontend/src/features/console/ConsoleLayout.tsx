@@ -5,6 +5,7 @@ import {
   BookOpenIcon,
   BrandMark,
   BuildingIcon,
+  ClockIcon,
   FileCodeIcon,
   KeyIcon,
   LayersIcon,
@@ -87,6 +88,12 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         to: CONSOLE_PATHS.members,
         label: "Thành viên & quyền repo",
         icon: <UsersIcon size={16} />,
+        adminOnly: true,
+      },
+      {
+        to: CONSOLE_PATHS.audit,
+        label: "Nhật ký hoạt động",
+        icon: <ClockIcon size={16} />,
         adminOnly: true,
       },
       {

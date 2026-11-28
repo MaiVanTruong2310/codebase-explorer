@@ -199,6 +199,33 @@ class UserOut(BaseModel):
     created_at: datetime
     last_login_at: datetime | None
     joined_at: datetime | None = None
+    # Email đã được chứng minh thuộc về người này (auth/email_flow.py). False: có thể là người
+    # khác đăng ký bằng email đó; admin nên xem xét trước khi trao quyền cao.
+    email_verified: bool = False
+
+
+class AuditUserOut(BaseModel):
+    """Người thực hiện hoặc người bị tác động. None khi tài khoản đã bị xoá."""
+
+    id: uuid.UUID
+    email: str
+    name: str
+
+
+class AuditEventOut(BaseModel):
+    id: uuid.UUID
+    action: str  # xem auth/audit.py::AuditAction
+    created_at: datetime
+    actor: AuditUserOut | None
+    target: AuditUserOut | None
+    details: dict[str, object]
+    ip: str | None
+
+
+class AuditPage(BaseModel):
+    items: list[AuditEventOut]
+    # id của sự kiện cuối trang, truyền vào `before` để lấy trang sau; None khi hết.
+    next_before: uuid.UUID | None
 
 
 class UserPatch(BaseModel):
