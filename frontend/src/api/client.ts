@@ -12,6 +12,8 @@ import type {
   Me,
   NodeInfo,
   Repo,
+  RepoUpdates,
+  ScanUpdates,
   TenantPlan,
   TestsFor,
   Trace,
@@ -120,6 +122,11 @@ export const api = {
       body: JSON.stringify({ url, name: name || undefined, ref: ref || undefined }),
     }),
   rescan: (repoId: string) => request<Repo>(`/repos/${repoId}/scan`, { method: "POST" }),
+  /** Nguồn có commit mới hơn đồ thị không (backend worker/upstream.py). */
+  repoUpdates: (repoId: string) => request<RepoUpdates>(`/repos/${repoId}/updates`),
+  /** Node thêm/sửa/xoá ở lần quét gần nhất so với lần trước. */
+  scanChanges: (repoId: string, limit = 2000) =>
+    request<ScanUpdates>(`/repos/${repoId}/scan-changes?${query({ limit })}`),
   tree: (repoId: string, parent: string) =>
     request<NodeInfo[]>(`/repos/${repoId}/tree?${query({ parent })}`),
   search: (repoId: string, q: string, limit = 20) =>

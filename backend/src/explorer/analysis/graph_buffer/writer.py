@@ -25,7 +25,7 @@ def write_graph(scope: RepoScope, graph: Graph) -> None:
             {"tenant_id": t, "repo_id": r, "id": n.id, "kind": n.kind, "name": n.name,
              "path": n.path, "parent_id": n.parent, "qualname": n.qualname, "line": n.line,
              "end_line": n.end_line, "has_error": n.has_error, "decorators": n.decorators,
-             "is_test": n.is_test}
+             "is_test": n.is_test, "body_hash": n.body_hash}
             for n in graph.nodes])
     if graph.edges:
         session.execute(insert(Edge).execution_options(render_nulls=True), [

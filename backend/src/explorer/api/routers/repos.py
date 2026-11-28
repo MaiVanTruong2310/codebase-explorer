@@ -19,8 +19,9 @@ from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
 from ...github.tarball import parse_github_url, validate_ref
-from ...store.models import Membership, Repo, RepoAccess
-from ...store.queries import children
+from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
+from ...store.queries import children, scan_updates
+from ...store.queries.scan_updates import MAX_ITEMS as MAX_SCAN_CHANGES
 from ...tenancy import (
     TenantContext,
     count_repos,
@@ -29,7 +30,8 @@ from ...tenancy import (
     list_repos,
     open_repo,
 )
-from ...worker.scan_orchestrator import SCANNING, scan_repo
+from ...worker.scan_orchestrator import FAILED, SCANNING, scan_repo
+from ...worker.upstream import Upstream
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
 from ..deps import (
     AdminDep,
@@ -39,9 +41,18 @@ from ..deps import (
     PrincipalDep,
     ScopeDep,
     SessionDep,
+    UpstreamDep,
     client_ip,
 )
-from ..schemas import NodeOut, RepoCreate, RepoGitHubCreate, RepoOut
+from ..schemas import (
+    NodeOut,
+    RepoCreate,
+    RepoGitHubCreate,
+    RepoOut,
+    RepoUpdatesOut,
+    ScanChangeOut,
+    ScanUpdatesOut,
+)
 
 router = APIRouter(prefix="/repos", tags=["repos"])
 
@@ -155,20 +166,28 @@ def patch_repo(body: RepoPatch, request: Request, scope: ScopeDep, session: Sess
 
 @router.post("/{repo_id}/scan")
 def rescan(request: Request, scope: ScopeDep, session: SessionDep, principal: PrincipalDep,
-           plan: PlanDep) -> RepoOut:
+           plan: PlanDep, upstream: UpstreamDep) -> RepoOut:
     """Quét lại theo gói hiện tại: repo vượt số file của gói thì quét lỗi (422) nhưng đồ thị
     của lần quét thành công trước vẫn giữ nguyên để xem.
 
     Owner, admin, developer, và maintainer của repo được quét lại (auth/rbac.py). Quét chạy
-    đồng bộ và tốn tài nguyên, nên người không phải owner/admin không quét được khi repo
-    đang quét (409) hoặc vừa quét thành công trong `RESCAN_COOLDOWN` (429)."""
+    đồng bộ và tốn tài nguyên, nên với người không phải owner/admin (`_check_member_rescan`):
+
+    - repo đang quét: 409;
+    - biết được commit mới nhất của nguồn (worker/upstream.py): chỉ quét khi có commit mới,
+      không có thì 409;
+    - không biết (thư mục không phải repo git, GitHub lỗi) hoặc lần quét trước lỗi: quét
+      được nếu đã qua `RESCAN_COOLDOWN` kể từ lần quét thành công gần nhất, chưa thì 429.
+
+    Sau khi quét, `changes_summary` của repo và `GET /scan-changes` cho biết node nào thêm,
+    sửa, xoá so với lần trước."""
     ctx = principal.context
     access = session.get(RepoAccess, (scope.tenant_id, scope.repo_id, ctx.user_id))
     if not can_rescan(ctx, access.role if access else None):
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "cần vai trò developer, hoặc quyền maintainer trên repo này")
     if not is_admin(ctx):
-        _check_rescan_rate(scope.repo)
+        _check_member_rescan(scope.repo, upstream.get(scope.repo))
     scan_repo(session, scope, _scan_limits(plan))
     record(session, "repo.rescanned", tenant_id=scope.tenant_id, actor_id=ctx.user_id,
            details={"repo_id": str(scope.repo_id), "name": scope.repo.name,
@@ -177,19 +196,53 @@ def rescan(request: Request, scope: ScopeDep, session: SessionDep, principal: Pr
     return RepoOut.model_validate(scope.repo)
 
 
-# Khoảng chờ giữa hai lần quét lại do người không phải owner/admin yêu cầu.
+# Khoảng chờ giữa hai lần quét lại do người không phải owner/admin yêu cầu, khi không biết
+# nguồn có commit mới hay không.
 RESCAN_COOLDOWN = timedelta(minutes=10)
 
 
-def _check_rescan_rate(repo: Repo) -> None:
+def _check_member_rescan(repo: Repo, up: Upstream) -> None:
     if repo.status == SCANNING:
         raise HTTPException(status.HTTP_409_CONFLICT, "repo đang được quét, thử lại sau")
+    if repo.status != FAILED and up.latest is not None:
+        if up.latest == repo.commit_sha:
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "repo chưa có bản mới so với lần quét gần nhất")
+        return
     if repo.scanned_at is not None:
         wait = repo.scanned_at + RESCAN_COOLDOWN - datetime.now(UTC)
         if wait > timedelta(0):
             minutes = max(1, int(wait.total_seconds() // 60) + 1)
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                                 f"repo vừa được quét, thử lại sau khoảng {minutes} phút")
+
+
+@router.get("/{repo_id}/updates")
+def updates(scope: ScopeDep, upstream: UpstreamDep) -> RepoUpdatesOut:
+    """Nguồn của repo có commit mới hơn đồ thị đang có không. Kết quả được giữ vài phút cho
+    mỗi repo (worker/upstream.py), nên gọi khi mở repo không tốn lượt gọi GitHub mỗi lần."""
+    repo = scope.repo
+    up = upstream.get(repo)
+    has_update = None if up.latest is None else up.latest != repo.commit_sha
+    return RepoUpdatesOut(source=up.source, current_commit=repo.commit_sha,
+                          latest_commit=up.latest, has_update=has_update,
+                          checked_at=up.checked_at, error=up.error)
+
+
+ChangeParam = Query(default=None, description="lọc: added, modified, removed")
+ChangeLimitParam = Query(default=500, ge=1, le=MAX_SCAN_CHANGES)
+
+
+@router.get("/{repo_id}/scan-changes")
+def scan_changes(scope: ScopeDep, change: list[str] | None = ChangeParam,
+                 limit: int = ChangeLimitParam) -> ScanUpdatesOut:
+    """Node thêm, sửa, xoá ở lần quét gần nhất so với lần trước, kèm giới hạn của cách so."""
+    result = scan_updates(scope, change or SCAN_CHANGE_KINDS, limit)
+    return ScanUpdatesOut(summary=result.summary,
+                          items=[ScanChangeOut(node_id=i.node_id, change=i.change, kind=i.kind,
+                                               name=i.name, path=i.path, line=i.line)
+                                 for i in result.items],
+                          total=result.total, limitations=result.limitations)
 
 
 @router.get("/{repo_id}/tree")

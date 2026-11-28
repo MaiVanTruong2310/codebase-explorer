@@ -16,6 +16,7 @@ import { RepoOverviewView } from "../../features/overview/RepoOverviewView";
 import { TestsForView } from "../../features/tests-for/TestsForView";
 import { TraceView } from "../../features/trace/TraceView";
 import { RepoTree } from "../../features/tree/RepoTree";
+import { UpdatesBar } from "../../features/updates/UpdatesBar";
 import { currentUserOf, useAuthStore } from "../../features/auth/authStore";
 import {
   PlanLockedView,
@@ -140,6 +141,14 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         ) : null}
       </TopBar>
       {rescan.error && <ErrorBox error={rescan.error} />}
+      <UpdatesBar
+        repoId={repoId}
+        repo={repo.data}
+        canRescan={canRescan}
+        rescanning={rescan.isPending}
+        onRescan={() => rescan.mutate()}
+        onPick={select}
+      />
       {repo.data?.status === "failed" && !rescan.error && (
         <div className="callout callout-warn" role="status">
           Lần quét gần nhất lỗi: {repo.data.error}. Đang xem đồ thị của lần quét thành công trước đó.

@@ -61,7 +61,8 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # Tăng khi thay đổi làm đồ thị của cùng một mã nguồn khác đi; lưu theo từng lần quét.
 # 4: thêm Java (node, cạnh OVERRIDES). Đồ thị của mã nguồn Python không đổi so với 3.
 # 5: Java giữ tham số generic (thêm cạnh qua `List<T>.get`, Optional...), `Foo::new`.
-PIPELINE_VERSION = "5"
+# 6: thêm `body_hash` cho file/class/hàm/method (fingerprint.py); node và cạnh không đổi.
+PIPELINE_VERSION = "6"
 
 PYTHON = "python"
 JAVA = "java"
@@ -90,6 +91,8 @@ class Node:
     has_error: bool = False  # chỉ với file: tree-sitter gặp lỗi cú pháp
     decorators: list[str] = field(default_factory=list)  # chỉ với class/hàm/method
     is_test: bool = False  # bài test, xem test_detection
+    # Hash thân node (file, class, hàm, method), xem fingerprint.py; None với node khác.
+    body_hash: str | None = None
 
 
 @dataclass(slots=True)

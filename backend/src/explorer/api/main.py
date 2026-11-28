@@ -21,6 +21,7 @@ from ..github.tarball import GitHubSourceError
 from ..mail import make_mailer
 from ..ops.maintenance import MaintenanceCache
 from ..store.db import make_engine, make_session_factory
+from ..worker.upstream import UpstreamCache
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
 from .maintenance_gate import MaintenanceGate
@@ -69,6 +70,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.state.mailer = make_mailer(settings)
     app.state.send_limiter = SendLimiter(settings.email_max_per_target_hour,
                                          settings.email_max_per_ip_hour, 3600)
+    app.state.upstream = UpstreamCache()
     if settings.dev_auth_fallback:
         log.warning("DEV_AUTH_FALLBACK đang bật: request không có cookie chạy dưới tài khoản "
                     "test. Tắt khi triển khai.")

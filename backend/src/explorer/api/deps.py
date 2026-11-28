@@ -20,6 +20,7 @@ from ..core.plans import PlanLimits, limits_of
 from ..mail import Mailer
 from ..store.models import AuthSession, Membership, Tenant, User
 from ..tenancy import RepoScope, TenantContext, dev_context, open_repo
+from ..worker.upstream import UpstreamCache
 
 
 def get_session(request: Request) -> Iterator[Session]:
@@ -168,6 +169,15 @@ def get_send_limiter(request: Request) -> SendLimiter:
 
 
 SendLimitDep = Annotated[SendLimiter, Depends(get_send_limiter)]
+
+
+def get_upstream(request: Request) -> UpstreamCache:
+    """Bộ đệm kiểm tra commit mới của nguồn repo (worker/upstream.py); test thay `checker`."""
+    cache: UpstreamCache = request.app.state.upstream
+    return cache
+
+
+UpstreamDep = Annotated[UpstreamCache, Depends(get_upstream)]
 
 
 def client_ip(request: Request) -> str:

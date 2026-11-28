@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .discover import ScanLimits, list_source_files
+from .fingerprint import fingerprint
 from .graph import Graph, GraphBuilder
 from .languages import LANGUAGES, Language, SourceText, language_for
 
@@ -35,6 +36,7 @@ def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = Non
         if by_language[lang.name]:
             lang.contribute(by_language[lang.name], builder)
     graph = builder.build()
+    fingerprint(graph, {s.rel_path: s.data for texts in by_language.values() for s in texts})
     graph.stats["skipped_large_files"] = listing.skipped_large
     graph.stats["skipped_symlinks"] = listing.skipped_symlinks
     graph.stats["unreadable_files"] = unreadable
