@@ -1,7 +1,8 @@
 """Đăng nhập bằng GitHub (user authorization của GitHub App, luồng web OAuth + PKCE).
 
-Chỉ dùng để xác minh danh tính: lấy id số, login và email đã xác minh. Không cho quyền vào
-tenant hay repo, và cách A không lưu token GitHub (dùng xong bỏ).
+Dùng để xác minh danh tính: lấy id số, login và email đã xác minh. Không lưu token GitHub
+(dùng xong bỏ). Chế độ `install` dùng thêm token đó, trong cùng request, để hỏi GitHub các
+installation của App mà người dùng truy cập được (github/installations.py).
 Không ghi `code`, token hay secret vào log.
 """
 
@@ -25,7 +26,7 @@ _API_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version":
 
 STATE_COOKIE = "cbx_oauth"
 STATE_TTL_SECONDS = 600
-MODES = ("login", "link")
+MODES = ("login", "link", "install")
 
 
 class GitHubAuthError(Exception):
@@ -48,9 +49,13 @@ class OAuthState:
     verifier: str
     mode: str = "login"
     invite: str | None = None
+    # Chế độ `install`: workspace sẽ gắn installation, chốt lúc bắt đầu để đổi workspace giữa
+    # chừng không làm gắn nhầm.
+    tenant: str | None = None
 
     def encode(self) -> str:
-        data = {"s": self.state, "v": self.verifier, "m": self.mode, "i": self.invite}
+        data = {"s": self.state, "v": self.verifier, "m": self.mode, "i": self.invite,
+                "t": self.tenant}
         return base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
 
     @classmethod
@@ -58,16 +63,18 @@ class OAuthState:
         try:
             data = json.loads(base64.urlsafe_b64decode(raw.encode()))
             state, verifier, mode, invite = data["s"], data["v"], data["m"], data["i"]
-        except (ValueError, KeyError, TypeError):
+            tenant = data.get("t")
+        except (ValueError, KeyError, TypeError, AttributeError):
             return None
         if not (isinstance(state, str) and isinstance(verifier, str) and mode in MODES
-                and (invite is None or isinstance(invite, str))):
+                and (invite is None or isinstance(invite, str))
+                and (tenant is None or isinstance(tenant, str))):
             return None
-        return cls(state, verifier, mode, invite)
+        return cls(state, verifier, mode, invite, tenant)
 
     @classmethod
-    def new(cls, mode: str, invite: str | None) -> OAuthState:
-        return cls(secrets.token_urlsafe(24), secrets.token_urlsafe(48), mode, invite)
+    def new(cls, mode: str, invite: str | None, tenant: str | None = None) -> OAuthState:
+        return cls(secrets.token_urlsafe(24), secrets.token_urlsafe(48), mode, invite, tenant)
 
 
 def code_challenge(verifier: str) -> str:

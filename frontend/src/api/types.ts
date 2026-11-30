@@ -73,7 +73,51 @@ export interface Repo {
   pipeline_version: string | null;
   /** Tóm tắt thay đổi so với lần quét trước (backend worker/scan_changes.py). */
   changes_summary?: ScanChangesSummary | null;
+  /** Repo đọc qua GitHub App (có thể private); null với repo công khai hoặc thư mục. */
+  github_repo_id?: number | null;
   created_at: string;
+}
+
+/** Một lần cài GitHub App gắn với workspace (khớp `GitHubInstallationOut`). */
+export interface GitHubInstallation {
+  installation_id: number;
+  account_login: string;
+  account_type: string;
+  suspended_at: string | null;
+  created_at: string;
+}
+
+/** GET /github/status (khớp `GitHubStatusOut`). */
+export interface GitHubStatus {
+  /** Máy chủ đã cấu hình GitHub App. */
+  app_enabled: boolean;
+  connected: boolean;
+  /** Phải kết nối GitHub trước khi thêm repo. */
+  connect_required: boolean;
+  /** Owner/admin: được kết nối và gỡ kết nối. */
+  can_manage: boolean;
+  installations: GitHubInstallation[];
+}
+
+/** Repo App được đọc (khớp `GitHubRepoOut`). */
+export interface GitHubRepo {
+  id: number;
+  owner: string;
+  name: string;
+  full_name: string;
+  private: boolean;
+  default_branch: string | null;
+  url: string;
+  /** Repo đã thêm vào workspace (id repo của workspace). */
+  added_repo_id: string | null;
+}
+
+/** GET /github/repos (khớp `GitHubReposOut`). */
+export interface GitHubRepos {
+  repos: GitHubRepo[];
+  truncated: boolean;
+  /** Login các tài khoản mà App đã bị gỡ hoặc tạm ngưng. */
+  unavailable: string[];
 }
 
 export type ScanChangeKind = "added" | "modified" | "removed";

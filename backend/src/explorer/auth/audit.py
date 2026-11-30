@@ -48,6 +48,9 @@ AuditAction = Literal[
     "repo.access_mode_changed",
     "repo.access_granted",
     "repo.access_revoked",
+    # GitHub App
+    "github.connected",
+    "github.disconnected",
     # Tài khoản (tenant_id None)
     "account.password_changed",
     "account.password_reset",

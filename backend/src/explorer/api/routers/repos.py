@@ -1,5 +1,5 @@
-"""Repo: liệt kê, thêm (thư mục cục bộ hoặc repo GitHub công khai), quét lại, cây thư mục,
-quyền xem repo."""
+"""Repo: liệt kê, thêm (thư mục cục bộ hoặc repo GitHub, kể cả private qua GitHub App), quét
+lại, cây thư mục, quyền xem repo."""
 
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ from ...auth.rbac import can_rescan, is_admin
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
-from ...github.tarball import parse_github_url, validate_ref
+from ...github.installations import find_repo_access, has_installation
+from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
 from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
 from ...store.queries import children, scan_updates
 from ...store.queries.scan_updates import MAX_ITEMS as MAX_SCAN_CHANGES
@@ -53,6 +54,7 @@ from ..schemas import (
     ScanChangeOut,
     ScanUpdatesOut,
 )
+from .auth import GitHubAppDep
 
 router = APIRouter(prefix="/repos", tags=["repos"])
 
@@ -94,11 +96,24 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
     return _scan_new(session, admin, repo, plan, client_ip(request))
 
 
+# Mã lỗi ổn định để giao diện đưa người dùng tới bước "Kết nối GitHub".
+GITHUB_NOT_CONNECTED = "github_not_connected"
+
+
 @router.post("/github", status_code=status.HTTP_201_CREATED)
 def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDep,
-                    admin: AdminDep, plan: PlanDep) -> RepoOut:
-    """Thêm một repo GitHub công khai và quét ngay (đồng bộ), giống `add_repo`. Chỉ admin,
-    và theo hạn mức gói của workspace như `add_repo`.
+                    admin: AdminDep, plan: PlanDep, app: GitHubAppDep) -> RepoOut:
+    """Thêm một repo GitHub và quét ngay (đồng bộ), giống `add_repo`. Chỉ admin, và theo hạn
+    mức gói của workspace như `add_repo`.
+
+    Khi máy chủ đã cấu hình GitHub App (docs/design/github-private-repos-plan.md):
+
+    - workspace chưa kết nối GitHub thì 409 `github_not_connected`, kể cả repo công khai;
+    - repo mà một installation của workspace đọc được (kể cả private) được gắn installation
+      đó và quét bằng token của nó. Repo private mặc định ở chế độ quyền `manual`: chỉ
+      owner/admin thấy cho tới khi được cấp thêm, vì thành viên khác có thể không có quyền
+      repo đó trên GitHub;
+    - repo không installation nào đọc được thì thử như repo công khai (không token).
 
     Chỉ lưu URL đã chuẩn hoá (không có thông tin đăng nhập) và nhánh/tag. Repo lớn có thể
     quét lâu hơn timeout của proxy; khi đó cần hàng đợi (làm sau).
@@ -109,9 +124,26 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
     check_new_repo(plan, count_repos(session, ctx))
     source = parse_github_url(body.url)
     ref = validate_ref(body.ref) if body.ref is not None else None
+    installation_id: int | None = None
+    github_repo_id: int | None = None
+    private = False
+    if app is not None:
+        if not has_installation(session, ctx.tenant_id):
+            raise HTTPException(status.HTTP_409_CONFLICT, GITHUB_NOT_CONNECTED)
+        found = find_repo_access(session, app, ctx.tenant_id, source.owner, source.name)
+        if found is not None:
+            installation_id, info = found
+            github_repo_id, private = info.id, info.private
+            source = GitHubRepo(info.owner, info.name)  # tên chuẩn theo GitHub
+            if session.scalar(select(Repo.id).where(Repo.tenant_id == ctx.tenant_id,
+                                                    Repo.github_repo_id == info.id)):
+                raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm")
     name = body.name or source.name
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref)
+    repo.github_installation_id, repo.github_repo_id = installation_id, github_repo_id
+    if private:
+        repo.access_mode = "manual"
     return _scan_new(session, admin, repo, plan, client_ip(request))
 
 
@@ -134,10 +166,12 @@ def _scan_new(session: Session, admin: Principal, repo: Repo, plan: PlanLimits,
         session.delete(repo)
         session.commit()
         raise
-    details = {"repo_id": str(repo.id), "name": repo.name,
-               "source": "github" if repo.source_url else "local"}
+    details: dict[str, object] = {"repo_id": str(repo.id), "name": repo.name,
+                                  "source": "github" if repo.source_url else "local"}
     if repo.source_url:
         details["url"] = repo.source_url
+    if repo.github_installation_id is not None:
+        details["via"] = "github_app"
     record(session, "repo.added", tenant_id=ctx.tenant_id, actor_id=admin.user.id,
            details=details, ip=ip)
     session.commit()

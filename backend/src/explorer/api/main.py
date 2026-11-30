@@ -26,7 +26,7 @@ from ..worker.upstream import UpstreamCache
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
 from .maintenance_gate import MaintenanceGate
-from .routers import admin_users, auth, me, mfa, nodes, ops, repos, tenant, workspaces
+from .routers import admin_users, auth, github, me, mfa, nodes, ops, repos, tenant, workspaces
 
 log = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -133,7 +133,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, mfa, me, workspaces, tenant, admin_users, repos, nodes, ops):
+    for module in (auth, mfa, me, workspaces, tenant, admin_users, repos, nodes, ops, github):
         api.include_router(module.router)
     app.include_router(api)
 

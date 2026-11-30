@@ -90,6 +90,15 @@ class Settings(BaseSettings):
     github_client_secret: SecretStr = SecretStr("")
     # Để trống thì dùng {app_base_url}/api/auth/github/callback.
     github_oauth_redirect_url: str = ""
+    # Cài GitHub App để đọc repo (kể cả private) của người dùng
+    # (docs/design/github-private-repos-plan.md). Thiếu một trong ba giá trị đầu thì tắt.
+    # `github_app_slug`: phần cuối của https://github.com/apps/<slug>.
+    github_app_id: str = ""
+    github_app_slug: str = ""
+    # Khoá riêng PEM của App. Đặt qua biến môi trường; chấp nhận `\n` viết dạng chữ.
+    github_app_private_key: SecretStr = SecretStr("")
+    # Secret kiểm chữ ký webhook. Để trống thì endpoint webhook trả 404.
+    github_webhook_secret: SecretStr = SecretStr("")
 
     # Đăng nhập Google (OAuth client loại "Web application" trên Google Cloud). Để trống thì
     # tắt. Redirect URI phải khai báo trên Google Cloud trùng với google_redirect_url.
@@ -106,6 +115,12 @@ class Settings(BaseSettings):
     def github_redirect_url(self) -> str:
         return (self.github_oauth_redirect_url
                 or f"{self.app_base_url.rstrip('/')}/api/auth/github/callback")
+
+    @property
+    def github_app_enabled(self) -> bool:
+        """Cài App cần cả đăng nhập GitHub (để xác minh installation thuộc người dùng)."""
+        return bool(self.github_enabled and self.github_app_id and self.github_app_slug
+                    and self.github_app_private_key.get_secret_value())
 
     @property
     def google_enabled(self) -> bool:

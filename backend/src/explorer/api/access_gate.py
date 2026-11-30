@@ -16,7 +16,8 @@ import hmac
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-EXEMPT_PATHS = frozenset({"/api/health"})
+# Webhook GitHub tự kiểm chữ ký HMAC (github/webhook_verify.py), GitHub không gửi được Basic.
+EXEMPT_PATHS = frozenset({"/api/health", "/api/github/webhook"})
 REALM = 'Basic realm="codebase-explorer", charset="UTF-8"'
 
 

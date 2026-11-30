@@ -1,9 +1,10 @@
 """Phát hiện repo có bản mới (commit mới) so với đồ thị đang có.
 
-- Repo GitHub công khai: hỏi GitHub commit hiện tại của nhánh đã chọn (`source_ref`, hoặc
-  `HEAD` là nhánh mặc định). API không xác thực chỉ cho 60 lượt mỗi giờ cho mỗi IP, và mọi
-  workspace dùng chung IP của máy chủ, nên kết quả được giữ `TTL_SECONDS` giây cho mỗi repo
-  và chỉ hỏi khi có người mở repo. Webhook "có push mới" cần GitHub App (làm sau).
+- Repo GitHub: hỏi GitHub commit hiện tại của nhánh đã chọn (`source_ref`, hoặc `HEAD` là
+  nhánh mặc định). Repo công khai gọi API không xác thực, chỉ 60 lượt mỗi giờ cho mỗi IP và mọi
+  workspace dùng chung IP của máy chủ; repo đọc qua GitHub App dùng token của installation.
+  Kết quả được giữ `TTL_SECONDS` giây cho mỗi repo và chỉ hỏi khi có người mở repo. Webhook
+  "có push mới" làm sau.
 - Thư mục cục bộ: đọc commit HEAD trong `.git` (analysis/discover/git_head.py). Thư mục
   không phải repo git thì không biết có bản mới hay không (`latest = None`).
 
@@ -21,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ..analysis.discover.git_head import read_head_commit
+from ..github import app_auth
 from ..github.tarball import GitHubSourceError, make_client, parse_github_url, resolve_commit
 from ..store.models import Repo
 
@@ -39,9 +41,10 @@ def check_upstream(repo: Repo) -> Upstream:
     now = datetime.now(UTC)
     if repo.source_url:
         try:
+            token = app_auth.token_for_repo(repo)
             with make_client() as client:
                 sha = resolve_commit(client, parse_github_url(repo.source_url),
-                                     repo.source_ref or "HEAD")
+                                     repo.source_ref or "HEAD", token)
         except GitHubSourceError as exc:
             return Upstream("github", None, now, str(exc))
         return Upstream("github", sha, now)

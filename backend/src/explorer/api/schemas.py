@@ -50,6 +50,8 @@ class RepoOut(_Out):
     source_ref: str | None = None
     # Tóm tắt thay đổi của lần quét gần nhất so với lần trước (worker/scan_changes.py).
     changes_summary: dict[str, Any] | None = None
+    # Repo đọc qua GitHub App (có thể là private). Không trả id installation ra API.
+    github_repo_id: int | None = None
     created_at: datetime
 
 
@@ -88,7 +90,8 @@ class RepoCreate(BaseModel):
 
 class RepoGitHubCreate(BaseModel):
     url: str = Field(min_length=1, max_length=300,
-                     description="https://github.com/<owner>/<repo>, repo công khai")
+                     description="https://github.com/<owner>/<repo>; repo private cần đã "
+                                 "kết nối GitHub App")
     ref: str | None = Field(default=None, min_length=1, max_length=200,
                             description="nhánh hoặc tag; bỏ trống là nhánh mặc định")
     name: str | None = Field(default=None, min_length=1, max_length=200)
@@ -255,3 +258,42 @@ class CodeOut(_Out):
     end_line: int
     text: str
     truncated: bool
+
+
+class GitHubInstallationOut(_Out):
+    installation_id: int
+    account_login: str
+    account_type: str
+    suspended_at: datetime | None
+    created_at: datetime
+
+
+class GitHubStatusOut(BaseModel):
+    """Trạng thái kết nối GitHub của workspace đang chọn.
+
+    `connect_required`: workspace phải kết nối GitHub trước khi thêm repo (App đã cấu hình và
+    chưa có installation nào). Upload thư mục là cách thứ hai nhưng chưa làm."""
+
+    app_enabled: bool
+    connected: bool
+    connect_required: bool
+    can_manage: bool  # owner/admin: được kết nối và gỡ kết nối
+    installations: list[GitHubInstallationOut]
+
+
+class GitHubRepoOut(BaseModel):
+    id: int
+    owner: str
+    name: str
+    full_name: str
+    private: bool
+    default_branch: str | None
+    url: str
+    added_repo_id: uuid.UUID | None  # repo này đã được thêm vào workspace
+
+
+class GitHubReposOut(BaseModel):
+    repos: list[GitHubRepoOut]
+    truncated: bool  # tài khoản có quá nhiều repo, danh sách bị cắt
+    # Installation không đọc được (đã gỡ hoặc tạm ngưng trên GitHub), theo login tài khoản.
+    unavailable: list[str]

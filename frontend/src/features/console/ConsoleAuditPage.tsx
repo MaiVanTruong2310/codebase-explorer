@@ -38,6 +38,8 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "repo.access_mode_changed": "Đổi chế độ quyền repo",
   "repo.access_granted": "Cấp quyền repo",
   "repo.access_revoked": "Thu hồi quyền repo",
+  "github.connected": "Kết nối GitHub",
+  "github.disconnected": "Gỡ kết nối GitHub",
   "account.password_changed": "Đổi mật khẩu",
   "account.password_reset": "Đặt lại mật khẩu",
   "account.reclaimed": "Lấy lại tài khoản",
@@ -64,6 +66,8 @@ const FILTERS: AuditAction[] = [
   "repo.access_mode_changed",
   "repo.access_granted",
   "repo.access_revoked",
+  "github.connected",
+  "github.disconnected",
   "workspace.renamed",
   "workspace.plan_changed",
 ];
@@ -118,6 +122,10 @@ function describe(e: AuditEvent): string {
       return `${str(d.name)} · ${who(e.target)} · ${str(d.role)}`;
     case "repo.access_revoked":
       return `${str(d.name)} · ${who(e.target)}`;
+    case "github.connected":
+      return str(d.account);
+    case "github.disconnected":
+      return `${str(d.account)}${d.reason === "uninstalled" ? " · App bị gỡ trên GitHub" : ""}`;
     case "workspace.created":
       return str(d.name);
     case "workspace.renamed":
