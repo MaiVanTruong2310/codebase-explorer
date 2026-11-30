@@ -1,0 +1,266 @@
+"""Đổi specifier của import TS/JS (`./a`, `@/lib/x`, `react`) thành file trong repo.
+
+Thứ tự (plan TS/JS, mục "Resolve module"), dừng ở bước đầu tiên tìm ra file:
+1. URL hoặc module dựng sẵn của Node (`node:fs`, `fs`): external.
+2. Đường dẫn tương đối: thử đúng tên, đổi đuôi `.js` thành `.ts/.tsx` (quy ước ESM của TS),
+   thêm đuôi, rồi `/index.<đuôi>`.
+3. Alias `compilerOptions.paths` rồi `baseUrl` của `tsconfig.json` hoặc `jsconfig.json` ở thư
+   mục cha gần nhất của file đang xét, theo `extends` tương đối tối đa 5 cấp.
+4. Còn lại: external (package trong `node_modules`, không đọc).
+
+Không đọc `node_modules`, alias của Vite/Webpack, `extends` trỏ vào package (`@tsconfig/...`)
+và workspace của `package.json` (giai đoạn 3).
+
+Ý tưởng thứ tự thử đuôi, `index` và đọc `paths`/`baseUrl` theo thư mục cha gần nhất lấy từ
+codebase-memory-mcp (`path_alias.h`, `pass_pkgmap.c`, xem
+`docs/reference-codebase-memory-mcp.md`); cài đặt là của dự án này.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+from dataclasses import dataclass
+from typing import Any
+
+# Kết quả `ModuleResolver.resolve` (`ModuleTarget.kind`).
+IN_REPO = "file"
+EXTERNAL = "external"
+MISSING = "missing"  # đường dẫn tương đối hoặc alias khớp nhưng không có file mã nguồn
+
+CODE_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# Specifier viết đuôi JS nhưng file thật là TS (`import "./a.js"` -> `a.ts`).
+_JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
+CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
+MAX_EXTENDS = 5
+
+NODE_BUILTINS = frozenset({
+    "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants",
+    "crypto", "dgram", "diagnostics_channel", "dns", "domain", "events", "fs", "http", "http2",
+    "https", "inspector", "module", "net", "os", "path", "perf_hooks", "process", "punycode",
+    "querystring", "readline", "repl", "stream", "string_decoder", "sys", "timers", "tls",
+    "trace_events", "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib",
+})
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleTarget:
+    kind: str  # IN_REPO | EXTERNAL | MISSING
+    path: str = ""  # file trong repo với IN_REPO
+    package: str = ""  # tên package cấp đầu với EXTERNAL (`react`, `@nestjs/common`)
+
+
+def is_config_file(name: str) -> bool:
+    """File cấu hình được đọc cùng mã nguồn: `tsconfig*.json`, `jsconfig*.json` (gồm
+    `tsconfig.base.json`, `tsconfig.app.json` thường được `extends`)."""
+    return name.endswith(".json") and name.startswith(("tsconfig", "jsconfig"))
+
+
+def strip_jsonc(text: str) -> str:
+    """Bỏ chú thích `//`, `/* */` và dấu phẩy thừa trước `}`/`]`, giữ nguyên chuỗi."""
+    out: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def parse_jsonc(data: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(strip_jsonc(data.decode("utf-8-sig", "replace")))
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Options:
+    """`compilerOptions` đã gộp theo `extends`. Đường dẫn tương đối với gốc repo."""
+
+    base_url: str | None  # thư mục của `baseUrl`
+    paths: tuple[tuple[str, tuple[str, ...]], ...]  # mẫu -> các đích, theo thứ tự khai báo
+    paths_base: str  # thư mục mà đích của `paths` tính từ đó
+
+
+def _norm(path: str) -> str | None:
+    """Chuẩn hoá đường dẫn tương đối với gốc repo; None nếu ra ngoài repo."""
+    p = posixpath.normpath(path)
+    if p == ".":
+        return ""
+    if p == ".." or p.startswith(("../", "/")):
+        return None
+    return p
+
+
+def _join(base: str, rel: str) -> str | None:
+    return _norm(posixpath.join(base, rel) if base else rel)
+
+
+class ModuleResolver:
+    def __init__(self, files: set[str], configs: dict[str, dict[str, Any]]) -> None:
+        """`files`: mọi file mã nguồn TS/JS đã quét. `configs`: đường dẫn file tsconfig hoặc
+        jsconfig -> nội dung đã parse."""
+        self.files = files
+        self.configs = configs
+        self._options: dict[str, _Options | None] = {}
+        self._nearest: dict[str, str | None] = {}
+        self._cache: dict[tuple[str, str], ModuleTarget] = {}
+
+    def resolve(self, from_file: str, specifier: str) -> ModuleTarget:
+        key = (posixpath.dirname(from_file), specifier)
+        hit = self._cache.get(key)
+        if hit is None:
+            hit = self._cache[key] = self._resolve(key[0], specifier)
+        return hit
+
+    def _resolve(self, from_dir: str, spec: str) -> ModuleTarget:
+        if not spec or "://" in spec or spec.startswith(("node:", "data:")):
+            return ModuleTarget(EXTERNAL, package=spec.split(":", 1)[0] if spec else "")
+        if spec.startswith(("./", "../")) or spec in (".", ".."):
+            base = _join(from_dir, spec)
+            found = self._try(base) if base is not None else None
+            return ModuleTarget(IN_REPO, found) if found else ModuleTarget(MISSING)
+        if spec.startswith("/"):
+            return ModuleTarget(MISSING)
+        package = _package_name(spec)
+        if package in NODE_BUILTINS:
+            return ModuleTarget(EXTERNAL, package=package)
+        options = self._options_for(from_dir)
+        if options is not None:
+            found_alias = self._alias(options, spec)
+            if found_alias is not None:
+                return found_alias
+        return ModuleTarget(EXTERNAL, package=package)
+
+    def _alias(self, options: _Options, spec: str) -> ModuleTarget | None:
+        best: tuple[int, str, tuple[str, ...]] | None = None
+        for pattern, targets in options.paths:
+            star = pattern.find("*")
+            if star < 0:
+                if pattern == spec:
+                    best = (len(pattern) + 1, "", targets)
+                    break
+                continue
+            prefix, suffix = pattern[:star], pattern[star + 1:]
+            if (spec.startswith(prefix) and spec.endswith(suffix)
+                    and len(spec) >= len(prefix) + len(suffix)
+                    and (best is None or len(prefix) > best[0])):
+                best = (len(prefix), spec[len(prefix):len(spec) - len(suffix)], targets)
+        if best is not None:
+            for target in best[2]:
+                base = _join(options.paths_base, target.replace("*", best[1], 1))
+                found = self._try(base) if base is not None else None
+                if found:
+                    return ModuleTarget(IN_REPO, found)
+            return ModuleTarget(MISSING)
+        if options.base_url is not None:
+            base = _join(options.base_url, spec)
+            found = self._try(base) if base is not None else None
+            if found:
+                return ModuleTarget(IN_REPO, found)
+        return None
+
+    def _try(self, base: str) -> str | None:
+        if base in self.files:
+            return base
+        root, ext = posixpath.splitext(base)
+        for alt in _JS_TO_TS.get(ext, ()):
+            if root + alt in self.files:
+                return root + alt
+        for ext in CODE_EXTENSIONS:
+            if base + ext in self.files:
+                return base + ext
+        for ext in CODE_EXTENSIONS:
+            candidate = posixpath.join(base, "index" + ext) if base else "index" + ext
+            if candidate in self.files:
+                return candidate
+        return None
+
+    # --- tsconfig ---------------------------------------------------------------------------
+
+    def _options_for(self, from_dir: str) -> _Options | None:
+        config = self._nearest_config(from_dir)
+        if config is None:
+            return None
+        if config not in self._options:
+            self._options[config] = self._load(config)
+        return self._options[config]
+
+    def _nearest_config(self, directory: str) -> str | None:
+        if directory in self._nearest:
+            return self._nearest[directory]
+        found: str | None = None
+        for name in CONFIG_NAMES:
+            candidate = posixpath.join(directory, name) if directory else name
+            if candidate in self.configs:
+                found = candidate
+                break
+        if found is None and directory:
+            found = self._nearest_config(posixpath.dirname(directory))
+        self._nearest[directory] = found
+        return found
+
+    def _load(self, config: str) -> _Options:
+        """Gộp `compilerOptions` theo chuỗi `extends`: file con ghi đè file cha."""
+        chain: list[str] = []
+        current: str | None = config
+        while current is not None and current not in chain and len(chain) <= MAX_EXTENDS:
+            chain.append(current)
+            current = self._extends(current)
+        base_url: str | None = None
+        paths: dict[str, tuple[str, ...]] = {}
+        paths_base = ""
+        paths_set = False
+        for path in reversed(chain):  # cha trước, con ghi đè
+            options = self.configs[path].get("compilerOptions")
+            if not isinstance(options, dict):
+                continue
+            here = posixpath.dirname(path)
+            if isinstance(options.get("baseUrl"), str):
+                base_url = _join(here, options["baseUrl"])
+            raw = options.get("paths")
+            if isinstance(raw, dict):
+                paths = {k: tuple(v for v in vs if isinstance(v, str))
+                         for k, vs in raw.items() if isinstance(k, str) and isinstance(vs, list)}
+                paths_base = here
+                paths_set = True
+        if paths_set and base_url is not None:
+            paths_base = base_url  # `paths` tính từ `baseUrl` nếu có
+        return _Options(base_url, tuple(paths.items()), paths_base)
+
+    def _extends(self, config: str) -> str | None:
+        ext = self.configs[config].get("extends")
+        if isinstance(ext, list):  # TS 5: nhiều file, lấy file cuối (được ưu tiên nhất)
+            ext = next((e for e in reversed(ext) if isinstance(e, str)), None)
+        if not isinstance(ext, str) or not ext.startswith(("./", "../")):
+            return None
+        target = _join(posixpath.dirname(config), ext)
+        if target is None:
+            return None
+        if target not in self.configs and target + ".json" in self.configs:
+            target += ".json"
+        return target if target in self.configs else None
+
+
+def _package_name(spec: str) -> str:
+    """`@scope/pkg/sub` -> `@scope/pkg`, `lodash/fp` -> `lodash`."""
+    parts = spec.split("/")
+    if spec.startswith("@") and len(parts) > 1:
+        return "/".join(parts[:2])
+    return parts[0]

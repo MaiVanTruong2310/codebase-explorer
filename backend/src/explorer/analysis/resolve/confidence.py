@@ -1,6 +1,7 @@
 """Gắn mức tin cậy cho cạnh CALLS theo cách lời gọi được resolve.
 
-- high: tìm qua phạm vi, import, self/super, `from x import *`.
+- high: tìm qua phạm vi, import, self/super, `from x import *`, thẻ JSX `<Comp />` tìm qua
+  phạm vi hoặc import (TS/JS).
 - medium: suy kiểu nhẹ (`x = Foo(); x.m()`, `Foo().m()`) hoặc đoán theo tên toàn repo
   nhưng chỉ có một ứng viên.
 - low: nhiều ứng viên cùng tên (ambiguous), mỗi ứng viên thành một cạnh; hoặc đoán theo
@@ -19,7 +20,7 @@ MEDIUM = "medium"
 LOW = "low"
 LEVELS = (HIGH, MEDIUM, LOW)
 
-_HIGH_VIA = frozenset({"scope", "import", "self", "super", "star_import"})
+_HIGH_VIA = frozenset({"scope", "import", "self", "super", "star_import", "jsx"})
 
 
 def confidence(res: Resolution) -> str | None:

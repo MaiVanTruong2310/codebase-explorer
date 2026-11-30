@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from .parsing.python import entry_decorator as python_entry_decorator
 
+_TS_JS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
 # Annotation Java chỉ đánh dấu hoặc bọc method, không làm framework gọi nó. So theo phần cuối
 # của tên (`org.junit.Test` -> `Test`).
 _JAVA_MARKERS = frozenset({
@@ -38,4 +40,8 @@ def entry_decorator_for(path: str, decorators: list[str]) -> str | None:
     """Điểm vào theo ngôn ngữ của file chứa node."""
     if path.endswith(".java"):
         return java_entry_annotation(decorators)
+    if path.endswith(_TS_JS_EXTENSIONS):
+        # Decorator NestJS/Angular và quy ước Next.js là giai đoạn 2 của plan TS/JS; chưa
+        # báo điểm vào để không áp quy tắc decorator của Python lên TS/JS.
+        return None
     return python_entry_decorator(decorators)

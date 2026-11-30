@@ -31,6 +31,12 @@ TEST_LIMITATIONS = (
      "trong repo được gắn một trong các annotation đó. Test JUnit 3 (kế thừa TestCase, method "
      "test* không annotation), annotation test định nghĩa ngoài repo và test chạy qua runner "
      "tự viết bị bỏ sót."),
+    ("TypeScript/JavaScript: mỗi lời gọi it/test (kèm .only, .skip, .each...) trong file "
+     "*.test.*, *.spec.*, *-spec.*, *_test.*, *.cy.* hoặc dưới thư mục __tests__, e2e, cypress "
+     "là một bài test ảo, đặt tên theo tiêu đề describe và it. Không đọc cấu hình Jest, Vitest "
+     "hay Playwright. Tiêu đề không phải chuỗi cố định được đặt tên test@<thứ tự>, nên ID đổi "
+     "khi chèn bài test mới. Lời gọi trong beforeEach/afterEach... được nối vào bài test qua "
+     "cạnh USES_FIXTURE; test.step không tách thành node riêng."),
 )
 
 UNITTEST_BASE_SUFFIX = "TestCase"
@@ -59,6 +65,24 @@ def java_test_annotations(annotation_types: dict[str, list[str]]) -> frozenset[s
                 found.add(name)
                 changed = True
     return frozenset(found)
+
+
+_TS_TEST_SUFFIXES = (".test", ".spec", "-spec", "_test", ".cy")
+_TS_TEST_DIRS = frozenset({"__tests__", "e2e", "cypress"})
+_TS_EXTENSIONS = frozenset({"ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"})
+
+
+def is_ts_test_file(path: str) -> bool:
+    """File test TS/JS theo quy ước thường gặp của Jest, Vitest, Mocha, Playwright, Cypress:
+    `*.test.ts`, `*.spec.tsx`, `app.e2e-spec.ts`, `*_test.js`, `*.cy.ts`, hoặc file dưới thư
+    mục `__tests__/`, `e2e/`, `cypress/`. Trừ mọi thứ dưới thư mục `fixtures`."""
+    *dirs, name = path.split("/")
+    if "fixtures" in dirs:
+        return False
+    stem, _, ext = name.rpartition(".")
+    if not stem or ext not in _TS_EXTENSIONS:
+        return False
+    return stem.endswith(_TS_TEST_SUFFIXES) or any(d in _TS_TEST_DIRS for d in dirs)
 
 
 def _file_name(path: str) -> str | None:

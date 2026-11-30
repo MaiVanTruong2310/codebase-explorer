@@ -5,8 +5,9 @@ from __future__ import annotations
 from .base import Language, SourceText
 from .java import JavaLanguage
 from .python import PythonLanguage
+from .typescript import TypeScriptLanguage
 
-LANGUAGES: tuple[Language, ...] = (PythonLanguage(), JavaLanguage())
+LANGUAGES: tuple[Language, ...] = (PythonLanguage(), JavaLanguage(), TypeScriptLanguage())
 
 
 def language_for(rel_path: str, languages: tuple[Language, ...] = LANGUAGES) -> Language | None:
@@ -17,5 +18,20 @@ def language_for(rel_path: str, languages: tuple[Language, ...] = LANGUAGES) -> 
     return None
 
 
+def config_language(file_name: str,
+                    languages: tuple[Language, ...] = LANGUAGES) -> Language | None:
+    """Ngôn ngữ cần đọc file cấu hình này (ví dụ `tsconfig.json` cho TS/JS), hoặc None.
+
+    Không nằm trong `Language` vì đa số ngôn ngữ không cần: ngôn ngữ nào cần thì có thêm
+    method `is_config(file_name) -> bool`. File cấu hình được đưa vào `contribute` cùng mã
+    nguồn, ngôn ngữ tự tách ra.
+    """
+    for lang in languages:
+        is_config = getattr(lang, "is_config", None)
+        if is_config is not None and is_config(file_name):
+            return lang
+    return None
+
+
 __all__ = ["LANGUAGES", "JavaLanguage", "Language", "PythonLanguage", "SourceText",
-           "language_for"]
+           "TypeScriptLanguage", "config_language", "language_for"]
