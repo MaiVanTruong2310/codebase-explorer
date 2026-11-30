@@ -1,0 +1,127 @@
+"""Kết quả trích xuất một file TypeScript/JavaScript: định nghĩa, lời gọi, import, export.
+
+Chỉ giữ tên, số dòng và đường dẫn tương đối, không giữ nội dung code. Xem
+`docs/design/typescript-javascript-plan.md`.
+
+Tên trong file (qualname):
+- class, interface, enum, hàm cấp module: tên (`A`, `f`); hàm hoặc class không tên được
+  `export default` có tên `default`;
+- method, getter, setter, field là arrow function: `<class>.<tên>` (`A.m`, `A.constructor`);
+- hàm có tên lồng trong hàm hoặc method: `<cha>.<tên>` (`f.inner`, `A.m.helper`);
+- trong `namespace NS { }`: tiền tố `NS.`;
+- bài test ảo: tiêu đề các `describe` và của `it/test` nối bằng ` > `; hook: `<describe> >
+  beforeEach`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+# Loại lời gọi (`TsCall.kind`).
+CALL = "call"  # `f()`, `a.b.c()`
+NEW = "new"  # `new A()`
+JSX = "jsx"  # `<Comp />`, `<Item.Row>`
+SUPER_CALL = "super()"  # `super(...)` trong constructor
+
+# Tên cục bộ đầu tiên của đường dẫn lời gọi được khai báo ở đâu (`TsCall.binding`).
+B_DEF = "def"  # hàm, class hoặc namespace khai báo trong file (`binding_qual` là qualname)
+B_IMPORT = "import"  # binding import cấp module (không tính `import type`)
+B_LOCAL = "local"  # biến, tham số: giá trị không biết là gì
+B_FREE = "free"  # không khai báo ở đâu trong file: biến toàn cục (console, window...)
+B_THIS = "this"
+B_SUPER = "super"
+B_NONE = "none"  # receiver không phải chuỗi tên (`f().g()`, `a[0].b()`)
+
+# Loại import (`TsImport.kind`).
+STATIC = "static"  # `import ... from`, `import x = require()`
+REQUIRE = "require"  # `require("m")` của CommonJS
+DYNAMIC = "dynamic"  # `import("m")` với chuỗi cố định
+SIDE_EFFECT = "side_effect"  # `import "m"`
+
+NAMESPACE = "*"  # `imported` của `import * as ns`, `require()` gán cho một tên, `export *`
+DEFAULT = "default"
+
+# Loại định nghĩa trong `TsDef.form`.
+F_CLASS = "class"
+F_INTERFACE = "interface"
+F_ENUM = "enum"
+F_FUNCTION = "function"
+F_METHOD = "method"
+F_NAMESPACE = "namespace"  # không thành node, chỉ để resolve `NS.f()`
+F_TEST = "test"  # bài test ảo
+F_HOOK = "hook"  # beforeEach/afterAll... của một describe
+
+
+@dataclass(slots=True)
+class TsDef:
+    qualname: str
+    name: str
+    form: str  # F_*
+    line: int
+    end_line: int
+    parent: str | None  # qualname của định nghĩa chứa nó; None là file
+    decorators: list[str] = field(default_factory=list)
+    # Tên lớp cha (class) hoặc interface cha (interface) như viết trong mã: `B`, `ns.B`.
+    extends: list[str] = field(default_factory=list)
+    implements: list[str] = field(default_factory=list)
+    is_static: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TsCall:
+    scope: str  # qualname của định nghĩa có tên gần nhất chứa lời gọi; "" là cấp file
+    line: int
+    kind: str  # CALL | NEW | JSX | SUPER_CALL
+    # Chuỗi tên của biểu thức được gọi: `f()` -> ("f",), `ns.a.f()` -> ("ns", "a", "f"),
+    # `this.m()` -> ("this", "m"). Rỗng khi binding là B_NONE.
+    path: tuple[str, ...]
+    name: str  # tên cuối cùng được gọi (`f`, `m`); "" nếu không biết
+    binding: str  # B_*
+    binding_qual: str = ""  # với B_DEF: qualname của định nghĩa mà tên đầu trỏ tới
+    cls: str | None = None  # class bao quanh (cho `this`/`super`), None ngoài class
+
+
+@dataclass(frozen=True, slots=True)
+class TsImport:
+    specifier: str
+    kind: str  # STATIC | REQUIRE | DYNAMIC | SIDE_EFFECT
+    line: int
+    local: str = ""  # tên cục bộ; "" nếu không gán cho tên nào
+    imported: str = ""  # tên được export: DEFAULT, NAMESPACE hoặc tên; "" nếu không gán
+    type_only: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class TsExport:
+    """Một tên được export. Re-export có `specifier`; export cục bộ có `local`.
+
+    - `export function f` -> ("f", local="f"); `export default Foo` -> ("default", "Foo");
+    - `export { a as b }` -> ("b", local="a");
+    - `export { x as y } from "m"` -> ("y", specifier="m", imported="x");
+    - `export * from "m"` -> ("*", specifier="m", imported="*");
+    - `export * as ns from "m"` -> ("ns", specifier="m", imported="*").
+    """
+
+    exported: str
+    local: str | None = None
+    specifier: str | None = None
+    imported: str | None = None
+
+
+@dataclass(slots=True)
+class TsFile:
+    rel_path: str
+    language: str  # "typescript" | "javascript"
+    lines: int
+    has_error: bool
+    defs: list[TsDef] = field(default_factory=list)
+    calls: list[TsCall] = field(default_factory=list)
+    imports: list[TsImport] = field(default_factory=list)
+    exports: list[TsExport] = field(default_factory=list)
+    # Tên cấp module là binding import (không tính `import type`): tên cục bộ -> import.
+    import_bindings: dict[str, TsImport] = field(default_factory=dict)
+    # Tên cấp module khai báo là định nghĩa: tên -> qualname (gồm namespace).
+    module_defs: dict[str, str] = field(default_factory=dict)
+    # Cạnh USES_FIXTURE: (qualname bài test, qualname hook).
+    fixture_uses: list[tuple[str, str]] = field(default_factory=list)
+    is_test_file: bool = False

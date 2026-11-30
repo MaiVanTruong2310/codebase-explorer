@@ -62,10 +62,13 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 4: thêm Java (node, cạnh OVERRIDES). Đồ thị của mã nguồn Python không đổi so với 3.
 # 5: Java giữ tham số generic (thêm cạnh qua `List<T>.get`, Optional...), `Foo::new`.
 # 6: thêm `body_hash` cho file/class/hàm/method (fingerprint.py); node và cạnh không đổi.
-PIPELINE_VERSION = "6"
+# 7: thêm TypeScript/JavaScript (file, node, cạnh mới). Đồ thị Python và Java không đổi.
+PIPELINE_VERSION = "7"
 
 PYTHON = "python"
 JAVA = "java"
+TYPESCRIPT = "typescript"  # .ts .tsx .mts .cts
+JAVASCRIPT = "javascript"  # .js .jsx .mjs .cjs; cùng họ ngôn ngữ với TYPESCRIPT
 
 
 def mcp_node_id(kind: str, key: str) -> str:

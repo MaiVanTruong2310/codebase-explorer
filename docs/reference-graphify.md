@@ -3,8 +3,11 @@
 Dịch vụ: https://graphify.com (bản hosted, mã nguồn đóng). Repo này được index trên Graphify
 và truy vấn qua MCP.
 
-Tài liệu này chỉ ghi **hành vi quan sát được qua các tool MCP** của bản hosted. Không có mã
-nguồn nào của Graphify được đọc hay dùng; mọi cài đặt trong dự án là tự viết.
+Tài liệu này chủ yếu ghi **hành vi quan sát được qua các tool MCP** của bản hosted. Riêng
+khi thiết kế TS/JS (30/11/2026), bản mã nguồn mở (https://github.com/Graphify-Labs/graphify,
+Apache-2.0, commit `5d962d2`) được đọc ngoài repo để học ý tưởng; xem mục "Nguồn tham khảo"
+trong `docs/design/typescript-javascript-plan.md`. Không có mã nào được sao chép; mọi cài đặt
+trong dự án là tự viết.
 
 ## Hai dự án khác nhau ở đâu
 
@@ -38,6 +41,11 @@ nguồn nào của Graphify được đọc hay dùng; mọi cài đặt trong d
 - **Số liệu tổng của đồ thị** (`graph_stats`): `store/queries/architecture.py`.
 - **Nói rõ giới hạn trong kết quả** (ví dụ "không phải độ phủ khi chạy", "không phải kết luận
   kiểm chứng"): trường `limitations` của `tests_for`, và docstring của các truy vấn.
+- **TypeScript/JavaScript** (bản mã nguồn mở, commit `5d962d2`): parse `.tsx` bằng grammar
+  TSX để không mất lời gọi trong JSX -> `parsing/typescript/__init__.py`; coi `<Comp />` như
+  lời gọi -> cạnh CALLS `via = "jsx"`; nối symbol qua re-export -> `TsIndex.export_target` trong
+  `resolve/ts_resolver.py`; viết lại `export type * from` -> `extractor.preprocess`. Không áp
+  dụng điểm tin cậy dạng số và bước dùng model.
 
 ## Không áp dụng (chưa)
 

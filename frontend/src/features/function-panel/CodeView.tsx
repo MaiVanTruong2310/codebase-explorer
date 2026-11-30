@@ -1,3 +1,4 @@
+import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
 import type { Extension } from "@codemirror/state";
 import { EditorView, basicSetup } from "codemirror";
@@ -12,12 +13,17 @@ const theme = EditorView.theme({
 });
 
 /**
- * Tô màu cú pháp theo phần mở rộng file. Chỉ dùng luật Python cho file .py; ngôn ngữ chưa có
- * gói CodeMirror (hiện là Java, cần @codemirror/lang-java) hiện dạng chữ thường thay vì tô
- * sai bằng luật của ngôn ngữ khác.
+ * Tô màu cú pháp theo phần mở rộng file: Python cho .py; TypeScript/JavaScript (kèm JSX theo
+ * đuôi) cho .ts .tsx .mts .cts .js .jsx .mjs .cjs. Ngôn ngữ chưa có gói CodeMirror (hiện là
+ * Java, cần @codemirror/lang-java) hiện dạng chữ thường thay vì tô sai bằng luật khác.
  */
 function languageFor(path: string | undefined): Extension[] {
-  if (!path || path.toLowerCase().endsWith(".py")) return [python()];
+  const lower = path?.toLowerCase() ?? "";
+  if (!path || lower.endsWith(".py")) return [python()];
+  const ext = lower.slice(lower.lastIndexOf("."));
+  if ([".ts", ".mts", ".cts"].includes(ext)) return [javascript({ typescript: true })];
+  if (ext === ".tsx") return [javascript({ typescript: true, jsx: true })];
+  if ([".js", ".mjs", ".cjs", ".jsx"].includes(ext)) return [javascript({ jsx: true })];
   return [];
 }
 

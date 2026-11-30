@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,6 +28,8 @@ PythonFile = SourceFile
 @dataclass(slots=True)
 class FileListing:
     files: list[SourceFile] = field(default_factory=list)
+    # File cấu hình mà một ngôn ngữ cần đọc (tsconfig.json); không tính vào giới hạn số file.
+    configs: list[SourceFile] = field(default_factory=list)
     skipped_large: list[str] = field(default_factory=list)
     skipped_symlinks: list[str] = field(default_factory=list)
 
@@ -37,9 +39,11 @@ def _describe(extensions: Collection[str]) -> str:
 
 
 def list_source_files(root: Path, extensions: Collection[str],
-                      limits: ScanLimits | None = None) -> FileListing:
+                      limits: ScanLimits | None = None,
+                      is_config: Callable[[str], bool] | None = None) -> FileListing:
     """Duyệt repo theo thứ tự ổn định, lấy file có đuôi trong `extensions` (gồm dấu chấm,
-    ví dụ `.py`), bỏ qua thư mục trong SKIP_DIRS.
+    ví dụ `.py`), bỏ qua thư mục trong SKIP_DIRS. File có tên mà `is_config` nhận được đưa vào
+    `configs`.
 
     Không đi theo symlink (cả thư mục lẫn file) để không đọc ra ngoài repo. Giới hạn số file
     tính chung cho mọi ngôn ngữ.
@@ -50,7 +54,8 @@ def list_source_files(root: Path, extensions: Collection[str],
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for fname in sorted(filenames):
-            if not fname.endswith(wanted):
+            config = is_config is not None and is_config(fname)
+            if not config and not fname.endswith(wanted):
                 continue
             path = Path(dirpath) / fname
             rel = path.relative_to(root).as_posix()
@@ -63,6 +68,9 @@ def list_source_files(root: Path, extensions: Collection[str],
                 continue
             if size > limits.max_file_bytes:
                 out.skipped_large.append(rel)
+                continue
+            if config:
+                out.configs.append(SourceFile(path, rel))
                 continue
             out.files.append(SourceFile(path, rel))
             if len(out.files) > limits.max_files:

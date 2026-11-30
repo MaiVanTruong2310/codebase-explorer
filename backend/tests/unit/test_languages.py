@@ -64,7 +64,7 @@ def test_language_for_uses_extension() -> None:
     assert language_for("pkg/a.py", langs) is langs[0]
     assert language_for("pkg/b.fake", langs) is langs[1]
     assert language_for("pkg/c.java", langs) is None
-    assert [lang.name for lang in LANGUAGES] == ["python", "java"]
+    assert [lang.name for lang in LANGUAGES] == ["python", "java", "typescript"]
 
 
 def test_language_skip_dirs_only_apply_to_that_language(tmp_path: Path) -> None:

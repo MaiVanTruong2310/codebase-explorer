@@ -7,7 +7,7 @@ from pathlib import Path
 from .discover import ScanLimits, list_source_files
 from .fingerprint import fingerprint
 from .graph import Graph, GraphBuilder
-from .languages import LANGUAGES, Language, SourceText, language_for
+from .languages import LANGUAGES, Language, SourceText, config_language, language_for
 
 
 def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = None,
@@ -17,11 +17,14 @@ def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = Non
     if not root.is_dir():
         raise NotADirectoryError(f"không phải thư mục: {root.name}")
     extensions = sorted({ext for lang in languages for ext in lang.extensions})
-    listing = list_source_files(root, extensions, limits)
+    listing = list_source_files(
+        root, extensions, limits,
+        is_config=lambda fname: config_language(fname, languages) is not None)
     by_language: dict[str, list[SourceText]] = {lang.name: [] for lang in languages}
     unreadable: list[str] = []
-    for sf in listing.files:
-        lang = language_for(sf.rel_path, languages)
+    for sf in [*listing.files, *listing.configs]:
+        lang = language_for(sf.rel_path, languages) or config_language(
+            sf.rel_path.rsplit("/", 1)[-1], languages)
         if lang is None or lang.skip_dirs.intersection(sf.rel_path.split("/")[:-1]):
             continue
         try:

@@ -33,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     elapsed = time.perf_counter() - start
 
     s = graph.stats
-    print(f"{graph.repo}: {s['python_files']} file .py trong {elapsed:.2f}s, "
+    total = sum(s["files_by_language"].values())
+    print(f"{graph.repo}: {total} file trong {elapsed:.2f}s, "
           f"theo ngôn ngữ: {s['files_by_language']}")
     print(f"  node: {s['nodes']}")
     print(f"  lời gọi: {s['calls']} (ambiguous > {s['max_ambiguous_candidates']} "

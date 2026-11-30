@@ -29,6 +29,14 @@ Repo: https://github.com/DeusData/codebase-memory-mcp (MIT).
 - **Ứng viên code chết** (hàm không có caller, trừ điểm vào; lời khuyên kiểm tra dispatch động và quy ước framework trước khi xóa): `store/queries/dead_code.py`, trả kèm `limitations`.
 - **Tổng quan kiến trúc** (`get_architecture`: hotspots, cycles): `store/queries/architecture.py`. Vòng import tìm bằng thuật toán Tarjan tự cài đặt. Chưa có phân cụm (Louvain).
 - **Cạnh kế thừa và tham chiếu hàm** (`INHERITS`; `CALL_REFERENCE` cho callable dùng ở vị trí giá trị): cạnh `INHERITS` và `REFERENCES` trong `analysis/graph.py`. `REFERENCES` chỉ nhận đối số của lời gọi và giá trị trả về, tìm qua phạm vi hoặc import.
+- **TypeScript/JavaScript** (commit `d5e39e5`): bảng đuôi file (`src/discover/language.c`) ->
+  `parsing/typescript/__init__.py`; thứ tự thử đuôi, `index` và đọc `paths`/`baseUrl` theo
+  tsconfig gần nhất (`path_alias.h`, `pass_pkgmap.c`) -> `resolve/ts_modules.py`; nhận file
+  `.test/.spec` và `describe/it/test` (`pass_tests.c`) -> `parsing/typescript/tests.py`,
+  `test_detection.is_ts_test_file`; đặt tên arrow function theo `variable_declarator`
+  (`extract_defs.c`) -> `parsing/typescript/extractor.py`. Node test ảo, hook và cạnh
+  `USES_FIXTURE`, cách tính binding theo frame là của dự án này. Không áp dụng tầng suy kiểu
+  kiểu tsserver (`lsp/ts_lsp.c`).
 - **Tài liệu bảo mật và quy trình CI riêng** (`SECURITY.md`, `scripts/ci`): `docs/security/`, `scripts/ci/`.
 
 ## Chưa áp dụng, nằm trong lộ trình
