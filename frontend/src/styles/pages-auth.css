@@ -92,6 +92,54 @@
   min-width: 0;
 }
 
+/* Tag "Khuyến nghị" nằm đè lên cạnh trên nút GitHub, kiểu bông tuyết của logo. */
+.ce-sso-recommended {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.ce-reco-tag {
+  position: absolute;
+  top: 0;
+  right: 10px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px 1px 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  color: var(--brand-2);
+  background:
+    linear-gradient(var(--surface, #16161a), var(--surface, #16161a)) padding-box,
+    linear-gradient(120deg, var(--brand-1), var(--brand-2), var(--brand-3)) border-box;
+  border: 1px solid transparent;
+  box-shadow: 0 0 10px color-mix(in srgb, var(--brand-2) 35%, transparent);
+}
+
+.ce-reco-tag .ce-flake-stage {
+  flex: none;
+  animation: ce-reco-spin 12s linear infinite;
+}
+
+@keyframes ce-reco-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-reco-tag .ce-flake-stage {
+    animation: none;
+  }
+}
+
 .ce-auth-links {
   display: flex;
   flex-wrap: wrap;

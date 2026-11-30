@@ -18,10 +18,12 @@ from ...auth.onboarding import (
     profile_gaps,
 )
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
+from ...auth.rbac import MANAGER_ROLES
 from ...auth.sessions import list_sessions, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
+from ...github.installations import has_active_installation
 from ...store.models import User
 from ..auth_schemas import (
     LoginIpsOut,
@@ -54,6 +56,11 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
     google = identity_of(session, user, "google")
     has_workspace = tenant is not None
     step = onboarding_step(user, has_workspace=has_workspace)
+    connect_required = (
+        tenant is not None and membership is not None
+        and membership.role in MANAGER_ROLES
+        and get_settings().github_app_enabled
+        and not has_active_installation(session, tenant.id))
     return MeOut(id=user.id, email=user.email, name=user.name, job_title=user.job_title,
                  role=workspace_role(membership.role) if membership else None,
                  tenant_id=tenant.id if tenant else None,
@@ -67,7 +74,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  onboarding=_onboarding_step(step),
                  profile_missing=profile_gaps(user, has_workspace=has_workspace),
                  email_verified=user.email_verified_at is not None,
-                 mfa_enabled=mfa.is_enabled(session, user.id))
+                 mfa_enabled=mfa.is_enabled(session, user.id),
+                 github_connect_required=connect_required)
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:

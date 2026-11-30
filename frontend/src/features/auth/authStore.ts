@@ -70,6 +70,8 @@ export interface RemoteMe {
   email_verified?: boolean;
   /** Đã bật xác thực 2 lớp bằng ứng dụng Authenticator chưa (backend auth/mfa.py). */
   mfa_enabled?: boolean;
+  /** Owner/admin phải kết nối GitHub cho workspace đang chọn (backend MeOut). */
+  github_connect_required?: boolean;
 }
 
 export type ProfileGap = "workspace" | "name" | "terms";

@@ -84,7 +84,7 @@ export function ConnectSourceCard({ status }: { status: GitHubStatus }) {
       <p className="muted">
         {reconnect
           ? "GitHub App đã bị gỡ hoặc tạm ngưng trên tài khoản của bạn. Kết nối lại để quét repo."
-          : "Chọn cách đưa code vào workspace. Repo private được đọc qua GitHub App với quyền chỉ đọc, chỉ những repo bạn chọn."}
+          : "Bước bắt buộc trước khi thêm repo: chọn cách đưa code vào workspace. Repo private được đọc qua GitHub App với quyền chỉ đọc, chỉ những repo bạn chọn. Đã cài App trên GitHub thì lần sau đăng nhập bằng GitHub, repo sẽ tự hiện."}
       </p>
       <div className="gh-connect-options">
         <div className="gh-option">

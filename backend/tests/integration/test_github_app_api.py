@@ -16,13 +16,14 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from test_auth_api import FakeGitHub, invite_and_accept, register
+from test_auth_api import FakeGitHub, github_flow, invite_and_accept, register
 
 from explorer.api.routers import auth as auth_router
 from explorer.auth.github import GitHubOAuth
 from explorer.core.config import Settings, get_settings
 from explorer.github import app_auth
 from explorer.github.app_auth import (
+    GitHubAppError,
     InstallationGoneError,
     InstallationRepo,
     RepoListing,
@@ -76,7 +77,11 @@ def gh(app_factory: Callable[[], TestClient], monkeypatch: pytest.MonkeyPatch,
     oauth_fake, app_fake = FakeGitHub(), FakeApp()
     settings = Settings(github_client_id="cid", github_client_secret=SecretStr("csecret"))
     oauth = GitHubOAuth(settings, transport=httpx.MockTransport(oauth_fake.handler))
-    monkeypatch.setattr(get_settings(), "github_app_slug", "explorer-test")
+    # Đủ cấu hình để `github_app_enabled` bật (MeOut.github_connect_required đọc cờ này).
+    for key, value in (("github_client_id", "cid"), ("github_client_secret", SecretStr("cs")),
+                       ("github_app_id", "1"), ("github_app_private_key", SecretStr("k")),
+                       ("github_app_slug", "explorer-test")):
+        monkeypatch.setattr(get_settings(), key, value)
     monkeypatch.setattr(get_settings(), "github_webhook_secret", SecretStr(WEBHOOK_SECRET))
     monkeypatch.setattr(app_auth, "get_github_app", lambda settings=None: app_fake)
     app: Any = app_factory().app
@@ -233,3 +238,82 @@ def test_member_cannot_connect(app_factory: Callable[[], TestClient],
     assert member.get("/api/auth/github/install").status_code == 403
     assert member.get("/api/github/repos").status_code == 403
     assert member.get("/api/github/status").json()["can_manage"] is False
+
+
+def _create_workspace(c: TestClient) -> dict[str, Any]:
+    """Hoàn tất hồ sơ sau lần đăng nhập GitHub đầu tiên: tạo workspace (là owner)."""
+    res = c.post("/api/me/onboarding", json={"name": "Chủ Repo", "company_name": "Cá nhân",
+                                             "accept_terms": True})
+    assert res.status_code == 200, res.text
+    body: dict[str, Any] = res.json()
+    return body
+
+
+def test_connect_required_flag_after_login(app_factory: Callable[[], TestClient],
+                                           gh: tuple[FakeGitHub, FakeApp]) -> None:
+    """Owner/admin chưa kết nối: /api/me báo `github_connect_required` để giao diện đưa thẳng
+    tới bước kết nối. Thành viên thường không bị yêu cầu."""
+    oauth, app = gh
+    admin = app_factory()
+    me = register(admin)
+    assert me["github_connect_required"] is True
+    member = app_factory()
+    assert invite_and_accept(admin, member, "dev@acme.vn")["github_connect_required"] is False
+
+    oauth.add("f1", 31, "me", [("me@example.com", True)])
+    app.by_user["tok-f1"] = [_user_inst(310, 31, "me")]
+    connect(admin, "f1", step="authorize")
+    assert admin.get("/api/me").json()["github_connect_required"] is False
+
+
+def test_github_login_links_installed_app(app_factory: Callable[[], TestClient],
+                                          gh: tuple[FakeGitHub, FakeApp]) -> None:
+    """Đăng nhập bằng GitHub khi App đã cài trên tài khoản: repo hiện ngay, không cần bấm
+    "Kết nối GitHub". Lần đăng nhập đầu chưa có workspace nên chưa gắn được."""
+    oauth, app = gh
+    oauth.add("g1", 4100, "solo", [("solo@example.com", True)])
+    app.by_user["tok-g1"] = [_user_inst(410, 4100, "solo"),
+                             _user_inst(411, 999, "corp", "Organization")]
+    app.repos[410] = [InstallationRepo(id=7001, owner="solo", name="secret", private=True,
+                                       default_branch="main")]
+
+    first = app_factory()
+    assert _location(github_flow(first, "g1")).path == "/welcome"
+    assert _create_workspace(first)["github_connect_required"] is True  # chưa có token lúc này
+
+    again = app_factory()
+    assert _location(github_flow(again, "g1")).path == "/welcome"
+    me = again.get("/api/me").json()
+    assert me["github_connect_required"] is False
+    status = again.get("/api/github/status").json()
+    assert [i["installation_id"] for i in status["installations"]] == [410]  # không gắn org
+    assert [r["full_name"] for r in again.get("/api/github/repos").json()["repos"]] == [
+        "solo/secret"]
+    actions = [(e["action"], e["details"].get("via"))
+               for e in again.get("/api/admin/audit").json()["items"]]
+    assert ("github.connected", "login") in actions
+
+    # Đăng nhập lần nữa: không gắn trùng, không ghi thêm nhật ký.
+    _location(github_flow(app_factory(), "g1"))
+    later = [e["action"] for e in again.get("/api/admin/audit").json()["items"]]
+    assert later.count("github.connected") == 1
+
+
+def test_github_login_ignores_app_errors(app_factory: Callable[[], TestClient],
+                                         gh: tuple[FakeGitHub, FakeApp],
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub lỗi khi hỏi installation thì vẫn đăng nhập được, chỉ chưa gắn App."""
+    oauth, app = gh
+    oauth.add("e1", 4200, "flaky", [("flaky@example.com", True)])
+    _location(github_flow(app_factory(), "e1"))
+    first = app_factory()
+    _location(github_flow(first, "e1"))
+    _create_workspace(first)
+
+    def boom(user_token: str) -> list[UserInstallation]:
+        raise GitHubAppError("GitHub lỗi")
+
+    monkeypatch.setattr(app, "user_installations", boom)
+    c = app_factory()
+    assert _location(github_flow(c, "e1")).path == "/welcome"
+    assert c.get("/api/me").json()["github_connect_required"] is True

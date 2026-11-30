@@ -53,6 +53,18 @@ const LEGACY_TARGETS: Record<string, string> = {
  * - Không quay lại trang xác thực; đường dẫn cũ (/profile) đổi sang console.
  * - Mặc định vào trang chủ console.
  */
+/**
+ * Trang đích sau đăng nhập, đăng ký hoặc hoàn tất hồ sơ. Owner/admin của workspace chưa kết
+ * nối GitHub (backend `MeOut.github_connect_required`) được đưa thẳng tới trang Repo, nơi
+ * bước "Kết nối nguồn code" thay cho ô thêm repo (docs/design/github-private-repos-plan.md).
+ */
+export function withGitHubConnectStep(
+  me: { github_connect_required?: boolean } | null | undefined,
+  target: string,
+): string {
+  return me?.github_connect_required ? CONSOLE_PATHS.repos : target;
+}
+
 export function resolvePostAuthTarget(rawReturnTo: string | null): string {
   const safe = sanitizeReturnTo(rawReturnTo, CONSOLE_PATHS.home);
   const [pathPart] = safe.split(/[?#]/);

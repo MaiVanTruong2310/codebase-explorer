@@ -19,6 +19,7 @@ import {
   ShieldCheckIcon,
 } from "../../components/ui/Icons";
 import { InputField } from "../../components/ui/InputField";
+import { SnowflakeStage } from "../../components/ui/SnowflakeStage";
 import { toast } from "../../components/ui/Toast";
 import {
   AuthBackdrop,
@@ -28,7 +29,11 @@ import {
 import { AuthShowcase } from "../../features/auth/AuthShowcase";
 import { FormCardDecor } from "../../features/auth/FormCardDecor";
 import { DemoQuickLogin } from "../../features/auth/DemoQuickLogin";
-import { CONSOLE_PATHS, resolvePostAuthTarget } from "../../features/console/consolePaths";
+import {
+  CONSOLE_PATHS,
+  resolvePostAuthTarget,
+  withGitHubConnectStep,
+} from "../../features/console/consolePaths";
 import { useAuthStore } from "../../features/auth/authStore";
 import {
   type OAuthProvider,
@@ -123,10 +128,11 @@ export function LoginPage() {
     });
   }
 
-  /** Chuyển trang sau khi thành công, chờ hiệu ứng nền sáng bừng (trừ khi giảm chuyển động). */
-  function finishLogin() {
+  /** Chuyển trang sau khi thành công, chờ hiệu ứng nền sáng bừng (trừ khi giảm chuyển động).
+   * `me`: hồ sơ backend (đăng nhập thật); chưa kết nối GitHub thì tới bước kết nối. */
+  function finishLogin(me?: { github_connect_required?: boolean }) {
     setCompleted(true);
-    const go = () => navigate(safeReturnTo, { replace: true });
+    const go = () => navigate(withGitHubConnectStep(me, safeReturnTo), { replace: true });
     if (prefersReducedMotion()) go();
     else timerRef.current = window.setTimeout(go, BACKDROP_COMPLETE_MS);
   }
@@ -180,7 +186,7 @@ export function LoginPage() {
         }
         const s = applyRemoteSession(res, remember);
         toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
-        finishLogin();
+        finishLogin(res);
       })
       .catch((err: unknown) => {
         setFormError(authErrorMessage(err));
@@ -215,7 +221,7 @@ export function LoginPage() {
       .then((me) => {
         const s = applyRemoteSession(me, remember);
         toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
-        finishLogin();
+        finishLogin(me);
       })
       .catch((err: unknown) => {
         const { text, expired } = mfaErrorMessage(err);
@@ -391,16 +397,23 @@ export function LoginPage() {
                     <div className="ce-auth-divider">hoặc tiếp tục với</div>
 
                     <div className="ce-sso-grid">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="md"
-                        leftIcon={<GitBranchIcon size={15} />}
-                        onClick={() => handleOAuthClick("github")}
-                        title={providers && !providers.github ? "Chưa cấu hình trên máy chủ" : undefined}
-                      >
-                        GitHub
-                      </Button>
+                      {/* GitHub được khuyến nghị: đăng nhập xong vẫn phải kết nối GitHub để thêm repo. */}
+                      <div className="ce-sso-recommended">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          leftIcon={<GitBranchIcon size={15} />}
+                          onClick={() => handleOAuthClick("github")}
+                          title={providers && !providers.github ? "Chưa cấu hình trên máy chủ" : undefined}
+                        >
+                          GitHub
+                        </Button>
+                        <span className="ce-reco-tag">
+                          <SnowflakeStage stage={4} size={11} />
+                          Khuyến nghị
+                        </span>
+                      </div>
                       <Button
                         type="button"
                         variant="secondary"
@@ -420,7 +433,7 @@ export function LoginPage() {
                       </div>
                     ) : null}
 
-                    <DemoQuickLogin onSuccess={finishLogin} />
+                    <DemoQuickLogin onSuccess={() => finishLogin()} />
                   </>
                 ) : (
                   <form className="ce-auth-form" onSubmit={handleMfaSubmit} noValidate>

@@ -63,6 +63,11 @@ class MeOut(BaseModel):
     email_verified: bool = False
     # Đã bật xác thực 2 lớp bằng ứng dụng Authenticator chưa (auth/mfa.py).
     mfa_enabled: bool = False
+    # Owner/admin phải kết nối GitHub cho workspace đang chọn trước khi dùng Repo & Explorer:
+    # máy chủ đã cấu hình GitHub App và workspace chưa có installation nào đọc được repo.
+    # Giao diện đưa thẳng tới bước kết nối ngay sau đăng nhập
+    # (docs/design/github-private-repos-plan.md).
+    github_connect_required: bool = False
 
 
 class MfaRequiredOut(BaseModel):
