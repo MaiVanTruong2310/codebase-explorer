@@ -3,6 +3,7 @@ quyền repo của tenant khác. Mọi trường hợp trả 404, giống như �
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 from explorer.api.main import create_app
 from explorer.core.config import get_settings
 from explorer.store.db import make_session_factory
+from explorer.store.models import Tenant
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]
 PASSWORD = "mat-khau-du-dai-1"
@@ -43,8 +45,14 @@ def _register(c: TestClient, email: str, company: str) -> dict[str, Any]:
                                              "email": email, "password": PASSWORD})
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
-    # Starter chỉ có 1 seat: chuyển sang Teams để mời được thành viên.
-    assert c.put("/api/tenant/plan", json={"plan": "teams"}).status_code == 200
+    # Starter chỉ có 1 seat: chuyển sang Teams để mời được thành viên. Ghi thẳng DB vì nâng
+    # gói qua API cần Operator duyệt (billing/plan_requests.py).
+    tenant_id = uuid.UUID(c.get("/api/me").json()["tenant_id"])
+    with c.app.state.session_factory() as db:  # type: ignore[attr-defined]
+        tenant = db.get(Tenant, tenant_id)
+        assert tenant is not None
+        tenant.plan = "teams"
+        db.commit()
     return body
 
 

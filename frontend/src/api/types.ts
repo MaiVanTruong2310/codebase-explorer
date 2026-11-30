@@ -47,6 +47,48 @@ export interface TenantPlan {
   seats_used: number;
 }
 
+export type BillingCycleId = "monthly" | "annual";
+export type PlanRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+/** Thông tin chuyển khoản VietQR của yêu cầu đang chờ (khớp `PaymentOut`). */
+export interface PlanPayment {
+  bank_bin: string;
+  bank_name: string;
+  account_no: string;
+  account_name: string;
+  amount_vnd: number;
+  /** Nội dung chuyển khoản; phải ghi đúng để Operator đối chiếu. */
+  memo: string;
+  qr_payload: string;
+  /** Ảnh QR dạng data URI SVG. */
+  qr_svg: string;
+}
+
+/** Yêu cầu nâng gói (khớp `PlanRequestOut`); chỉ Operator duyệt mới đổi gói. */
+export interface PlanRequest {
+  id: string;
+  from_plan: ApiPlanId;
+  to_plan: ApiPlanId;
+  cycle: BillingCycleId;
+  seats: number;
+  amount_vnd: number;
+  reference: string;
+  status: PlanRequestStatus;
+  operator_note: string | null;
+  created_at: string;
+  decided_at: string | null;
+  payment: PlanPayment | null;
+}
+
+/** Bản cho Operator (khớp `OpsPlanRequestOut`). */
+export interface OpsPlanRequest extends PlanRequest {
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  tenant_plan: ApiPlanId;
+  requested_by_email: string | null;
+}
+
 export interface RepoStats {
   /** Khóa cũ, chỉ đếm file Python; dùng files_by_language nếu có. */
   python_files: number;

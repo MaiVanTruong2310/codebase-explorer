@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
+from test_auth_api import force_plan
 
 from explorer.api.main import create_app
 from explorer.store.db import make_session_factory
@@ -87,8 +88,12 @@ def test_starter_blocks_advanced_features(client: TestClient, repo_id: str) -> N
     assert client.get(f"{base}/file-neighbors",
                       params={"node": "app/util.py"}).status_code == 200
 
-    # Nâng gói là dùng được ngay.
-    _set_plan(client, "pro")
+    # Owner không tự nâng gói được: phải qua yêu cầu thanh toán và Operator duyệt.
+    up = client.put("/api/tenant/plan", json={"plan": "pro"})
+    assert up.status_code == 402, up.text
+    assert client.get("/api/tenant/plan").json()["plan"] == "starter"
+    # Gói đã lên (Operator duyệt, xem test_plan_requests_api.py) thì dùng được ngay.
+    force_plan(client, "pro")
     assert client.get(f"{base}/impact", params={"node": HELPER}).status_code == 200
 
 

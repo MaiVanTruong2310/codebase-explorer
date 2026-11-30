@@ -18,6 +18,8 @@ import { OpsDashboardPage } from "../features/ops/OpsDashboardPage";
 import { OPS_PATHS, OpsLayout, RequireOperator } from "../features/ops/OpsLayout";
 import { OpsLoginPage } from "../features/ops/OpsLoginPage";
 import { OpsMaintenancePage } from "../features/ops/OpsMaintenancePage";
+import { OpsPlanRequestsPage } from "../features/ops/OpsPlanRequestsPage";
+import { BillingPage } from "../features/billing/BillingPage";
 import { MAINTENANCE_PATH } from "../features/maintenance/maintenance";
 import { MaintenancePage } from "../pages/maintenance/MaintenancePage";
 import { OpsPricingPage } from "../features/ops/OpsPricingPage";
@@ -233,6 +235,17 @@ export const APP_ROUTES: AppRoute[] = [
     ),
   },
   {
+    path: CONSOLE_PATHS.billing,
+    title: "Nâng gói — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <BillingPage />
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
     path: `${CONSOLE_PATHS.home}/*`,
     title: "Không tìm thấy — Codebase Explorer Console",
     element: (
@@ -279,6 +292,17 @@ export const APP_ROUTES: AppRoute[] = [
       <RequireOperator>
         <OpsLayout>
           <OpsPricingPage />
+        </OpsLayout>
+      </RequireOperator>
+    ),
+  },
+  {
+    path: OPS_PATHS.planRequests,
+    title: "Duyệt nâng gói — Operator",
+    element: (
+      <RequireOperator>
+        <OpsLayout>
+          <OpsPlanRequestsPage />
         </OpsLayout>
       </RequireOperator>
     ),

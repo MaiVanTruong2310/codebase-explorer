@@ -25,6 +25,10 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "workspace.created": "Tạo workspace",
   "workspace.renamed": "Đổi tên workspace",
   "workspace.plan_changed": "Đổi gói",
+  "billing.plan_requested": "Yêu cầu nâng gói",
+  "billing.plan_request_cancelled": "Huỷ yêu cầu nâng gói",
+  "billing.plan_request_approved": "Nâng gói được duyệt",
+  "billing.plan_request_rejected": "Yêu cầu nâng gói bị từ chối",
   "member.role_changed": "Đổi vai trò",
   "member.deactivated": "Khoá thành viên",
   "member.reactivated": "Mở khoá thành viên",
@@ -72,6 +76,9 @@ const FILTERS: AuditAction[] = [
   "github.disconnected",
   "workspace.renamed",
   "workspace.plan_changed",
+  "billing.plan_requested",
+  "billing.plan_request_approved",
+  "billing.plan_request_rejected",
 ];
 
 const ACCESS_MODE_LABEL: Record<string, string> = {
@@ -136,6 +143,13 @@ function describe(e: AuditEvent): string {
       return `${str(d.from)} → ${str(d.to)}`;
     case "workspace.plan_changed":
       return `${str(d.from)} → ${str(d.to)}`;
+    case "billing.plan_requested":
+    case "billing.plan_request_cancelled":
+    case "billing.plan_request_approved":
+    case "billing.plan_request_rejected":
+      return `${str(d.from)} → ${str(d.to)} · ${str(d.reference)}${
+        d.note ? ` · ${str(d.note)}` : ""
+      }`;
     default:
       return "";
   }

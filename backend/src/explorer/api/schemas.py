@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..core.plans import PlanId
+from ..core.plans import BillingCycle, PlanId
 
 Confidence = Literal["high", "medium", "low"]
 
@@ -33,6 +33,56 @@ class PlanOut(BaseModel):
 
 class PlanIn(BaseModel):
     plan: PlanId
+
+
+class PlanRequestIn(BaseModel):
+    """Yêu cầu nâng gói (billing/plan_requests.py). `seats` chỉ dùng cho Teams."""
+
+    plan: PlanId
+    cycle: BillingCycle = "monthly"
+    seats: int = Field(default=1, ge=1, le=10_000)
+
+
+class PlanRequestDecisionIn(BaseModel):
+    note: str | None = Field(default=None, max_length=500)
+
+
+class PaymentOut(BaseModel):
+    """Thông tin chuyển khoản và ảnh VietQR (data URI SVG) của một yêu cầu đang chờ."""
+
+    bank_bin: str
+    bank_name: str
+    account_no: str
+    account_name: str
+    amount_vnd: int
+    memo: str  # nội dung chuyển khoản, phải ghi đúng để Operator đối chiếu
+    qr_payload: str
+    qr_svg: str
+
+
+class PlanRequestOut(_Out):
+    id: uuid.UUID
+    from_plan: str
+    to_plan: str
+    cycle: str
+    seats: int
+    amount_vnd: int
+    reference: str
+    status: Literal["pending", "approved", "rejected", "cancelled"]
+    operator_note: str | None
+    created_at: datetime
+    decided_at: datetime | None
+    payment: PaymentOut | None = None  # chỉ có khi đang chờ
+
+
+class OpsPlanRequestOut(PlanRequestOut):
+    """Bản cho Operator: thêm workspace và email người yêu cầu để đối chiếu."""
+
+    tenant_id: uuid.UUID
+    tenant_name: str
+    tenant_slug: str
+    tenant_plan: str
+    requested_by_email: str | None
 
 
 class RepoOut(_Out):

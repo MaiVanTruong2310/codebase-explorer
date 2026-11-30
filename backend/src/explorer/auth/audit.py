@@ -32,6 +32,11 @@ AuditAction = Literal[
     "workspace.created",
     "workspace.renamed",
     "workspace.plan_changed",
+    # Nâng gói qua chuyển khoản (billing/plan_requests.py); approved/rejected do Operator
+    "billing.plan_requested",
+    "billing.plan_request_cancelled",
+    "billing.plan_request_approved",
+    "billing.plan_request_rejected",
     # Thành viên
     "member.role_changed",
     "member.deactivated",

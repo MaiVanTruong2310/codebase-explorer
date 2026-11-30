@@ -1,6 +1,7 @@
 import type {
   ApiPlanId,
   Architecture,
+  BillingCycleId,
   Changes,
   ChangesRequest,
   Code,
@@ -13,6 +14,7 @@ import type {
   Impact,
   Me,
   NodeInfo,
+  PlanRequest,
   Repo,
   RepoUpdates,
   ScanUpdates,
@@ -111,8 +113,18 @@ export interface DeadCodeOptions {
 export const api = {
   me: () => request<Me>("/me"),
   tenantPlan: () => request<TenantPlan>("/tenant/plan"),
+  /** Chỉ hạ gói; nâng gói trả 402 và phải đi qua createPlanRequest. */
   setTenantPlan: (plan: ApiPlanId) =>
     request<TenantPlan>("/tenant/plan", { method: "PUT", body: JSON.stringify({ plan }) }),
+  planRequests: () => request<PlanRequest[]>("/tenant/plan-requests"),
+  /** Tạo yêu cầu nâng gói, nhận mã VietQR; gói chỉ đổi khi Operator duyệt. */
+  createPlanRequest: (plan: ApiPlanId, cycle: BillingCycleId, seats: number) =>
+    request<PlanRequest>("/tenant/plan-requests", {
+      method: "POST",
+      body: JSON.stringify({ plan, cycle, seats }),
+    }),
+  cancelPlanRequest: (id: string) =>
+    request<PlanRequest>(`/tenant/plan-requests/${id}/cancel`, { method: "POST" }),
   repos: () => request<Repo[]>("/repos"),
   repo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   addRepo: (path: string, name?: string) =>

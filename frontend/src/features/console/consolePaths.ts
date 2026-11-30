@@ -17,7 +17,19 @@ export const CONSOLE_PATHS = {
   /** Cài đặt workspace đang chọn: tên, rời, xoá (như Organization settings của Supabase). */
   workspace: "/console/workspace",
   newWorkspace: "/console/workspaces/new",
+  /** Nâng gói bằng chuyển khoản VietQR, chờ Operator duyệt (owner). */
+  billing: "/console/billing",
 } as const;
+
+/** Đường tới trang nâng gói, chọn sẵn gói / chu kỳ / số seat. */
+export function billingPath(plan?: string, cycle?: string, seats?: number): string {
+  const q = new URLSearchParams();
+  if (plan) q.set("plan", plan);
+  if (cycle) q.set("cycle", cycle);
+  if (seats) q.set("seats", String(seats));
+  const s = q.toString();
+  return s ? `${CONSOLE_PATHS.billing}?${s}` : CONSOLE_PATHS.billing;
+}
 
 /** Trang xác thực: không bao giờ quay lại đây sau khi đăng nhập (tránh vòng lặp). */
 const AUTH_PATHS = new Set([

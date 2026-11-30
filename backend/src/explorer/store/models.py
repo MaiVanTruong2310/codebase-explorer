@@ -315,6 +315,45 @@ class EmailToken(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+PLAN_REQUEST_STATUSES = ("pending", "approved", "rejected", "cancelled")
+PLAN_REQUEST_CYCLES = ("monthly", "annual")
+
+
+class PlanRequest(Base):
+    """Yêu cầu nâng gói trả bằng chuyển khoản VietQR (billing/plan_requests.py).
+
+    Owner tạo yêu cầu và chuyển khoản với nội dung `reference`. `tenants.plan` chỉ đổi khi
+    Operator đối chiếu sao kê rồi duyệt. Mỗi workspace có tối đa một yêu cầu `pending`.
+    `amount_vnd` chốt lúc tạo, đổi bảng giá sau đó không làm đổi số tiền."""
+
+    __tablename__ = "plan_requests"
+    __table_args__ = (
+        CheckConstraint(_in("status", PLAN_REQUEST_STATUSES), name="ck_plan_requests_status"),
+        CheckConstraint(_in("cycle", PLAN_REQUEST_CYCLES), name="ck_plan_requests_cycle"),
+        CheckConstraint("amount_vnd > 0 AND seats > 0", name="ck_plan_requests_positive"),
+        Index("uq_plan_requests_one_pending", "tenant_id", unique=True,
+              postgresql_where=text("status = 'pending'")),
+        Index("ix_plan_requests_status", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    from_plan: Mapped[str] = mapped_column(String(20))
+    to_plan: Mapped[str] = mapped_column(String(20))
+    cycle: Mapped[str] = mapped_column(String(10))
+    seats: Mapped[int] = mapped_column(Integer)
+    amount_vnd: Mapped[int] = mapped_column(BigInteger)
+    reference: Mapped[str] = mapped_column(String(20), unique=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending",
+                                        server_default="pending")
+    operator_note: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuditEvent(Base):
     """Nhật ký hoạt động: ai làm gì, với ai, lúc nào (auth/audit.py).
 

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { ApiPlanId, PlanFeature, TenantPlan } from "../../api/types";
+import { Link } from "../../app/router";
+import { CONSOLE_PATHS, billingPath } from "../console/consolePaths";
 import { PLAN_SUMMARY } from "../pricing/pricingData";
 
 /**
@@ -29,7 +31,8 @@ export function hasFeature(plan: TenantPlan | undefined, feature: PlanFeature): 
   return plan === undefined || plan.features.includes(feature);
 }
 
-/** Đổi gói rồi tải lại mọi dữ liệu (kết quả phụ thuộc gói, ví dụ độ sâu). */
+/** Hạ gói rồi tải lại mọi dữ liệu (kết quả phụ thuộc gói, ví dụ độ sâu). Nâng gói không đi
+ * qua đây: backend trả 402, phải tạo yêu cầu thanh toán (features/billing). */
 export function useSetTenantPlan() {
   const client = useQueryClient();
   return useMutation({
@@ -44,7 +47,6 @@ export function useSetTenantPlan() {
 /** Thay cho một view khi gói không có tính năng đó. */
 export function PlanLockedView({ features }: { features: PlanFeature[] }) {
   const plan = useTenantPlan().data;
-  const setPlan = useSetTenantPlan();
   const name = plan ? PLAN_SUMMARY[plan.plan].name : "hiện tại";
   return (
     <section className="impact-pane" aria-label="Tính năng cần nâng cấp gói">
@@ -53,50 +55,35 @@ export function PlanLockedView({ features }: { features: PlanFeature[] }) {
           <strong>{features.map((f) => FEATURE_LABEL[f]).join(", ")}</strong> chưa có trong gói{" "}
           {name}. Gói Pro trở lên có đầy đủ; có thể dùng thử trong Demo Sandbox.
         </p>
-        <p>Bản Beta chưa thu phí: đổi gói có hiệu lực ngay cho cả workspace.</p>
+        <p>
+          Nâng gói bằng chuyển khoản VietQR; gói đổi sau khi đội vận hành xác nhận đã nhận tiền.
+        </p>
         <div className="toolbar">
-          <button
-            type="button"
-            className="primary"
-            disabled={setPlan.isPending}
-            onClick={() => setPlan.mutate("pro")}
-          >
-            {setPlan.isPending ? "Đang đổi gói…" : "Nâng lên Pro"}
-          </button>
+          <Link className="btn-soft" to={billingPath("pro")}>
+            Nâng lên Pro
+          </Link>
           <a className="btn-soft" href="/pricing">
             Xem bảng giá
           </a>
         </div>
-        {setPlan.error ? <p role="alert">{String(setPlan.error.message)}</p> : null}
       </div>
     </section>
   );
 }
 
-/** Ô chọn gói trên thanh trên cùng của Explorer. */
+/** Gói hiện tại trên thanh trên cùng của Explorer, kèm lối tới trang nâng gói. */
 export function PlanSwitcher() {
   const { data } = useTenantPlan();
-  const setPlan = useSetTenantPlan();
   if (!data) return null;
   const repoLimit = data.max_repos === null ? "không giới hạn" : String(data.max_repos);
   return (
-    <label
+    <span
       className="plan-switcher"
       title={`Gói của workspace: ${data.repo_count}/${repoLimit} repo, tối đa ${data.max_files.toLocaleString("vi-VN")} file mỗi repo, độ sâu ${data.max_depth}`}
     >
       <span>Gói</span>
-      <select
-        value={data.plan}
-        disabled={setPlan.isPending}
-        onChange={(e) => setPlan.mutate(e.target.value as ApiPlanId)}
-        aria-label="Gói dịch vụ của workspace"
-      >
-        {PLAN_ORDER.map((id) => (
-          <option key={id} value={id}>
-            {PLAN_SUMMARY[id].name}
-          </option>
-        ))}
-      </select>
-    </label>
+      <strong>{PLAN_SUMMARY[data.plan].name}</strong>
+      {data.plan !== "enterprise" ? <Link to={CONSOLE_PATHS.billing}>Nâng cấp</Link> : null}
+    </span>
   );
 }

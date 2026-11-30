@@ -23,8 +23,8 @@ export const TECH_LIMITS = {
 
 export const PLAN_LIMITS_NOTE =
   `Hạn mức theo gói được áp ở backend: số repo, số file mỗi repo, độ sâu đồ thị, tính năng ` +
-  `phân tích và số người (gồm cả lời mời đang chờ). Bản Beta chưa thu phí: owner đổi gói có hiệu lực ` +
-  `ngay. Mọi gói dùng chung giới hạn kỹ thuật ${TECH_LIMITS.maxFileSize} mỗi file ` +
+  `phân tích và số người (gồm cả lời mời đang chờ). Nâng gói trả bằng chuyển khoản VietQR và có hiệu ` +
+  `lực khi đội vận hành xác nhận đã nhận tiền; hạ gói có hiệu lực ngay. Mọi gói dùng chung giới hạn kỹ thuật ${TECH_LIMITS.maxFileSize} mỗi file ` +
   `và ${TECH_LIMITS.maxCodeLines} dòng mỗi lần đọc code.`;
 
 /** Tóm tắt một gói, dùng ở trang Đăng ký và Hồ sơ. */
@@ -361,7 +361,7 @@ export const PRICING_FAQS: PricingFaqItem[] = [
     id: "faq-beta",
     question: "Hiện tại có thu phí không?",
     answer:
-      "Chưa. Codebase Explorer đang ở giai đoạn Beta. Giá trên trang là giá dự kiến khi phát hành chính thức; các tính năng gắn nhãn \"Sắp có\" chưa nằm trong sản phẩm. " +
+      "Starter miễn phí. Pro và Teams thu phí theo giá trên trang, trả bằng chuyển khoản qua mã VietQR trong Console; chưa có thanh toán thẻ tự động. Các tính năng gắn nhãn \"Sắp có\" chưa nằm trong sản phẩm. " +
       PLAN_LIMITS_NOTE,
   },
   {

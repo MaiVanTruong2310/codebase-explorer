@@ -88,6 +88,14 @@ class Settings(BaseSettings):
     # API Operator tắt (404).
     ops_key_sha256: str = ""
 
+    # Tài khoản nhận tiền khi nâng gói bằng chuyển khoản VietQR (billing/vietqr.py). Đây là
+    # thông tin công khai in trên mã QR, không phải bí mật. Thiếu BIN hoặc số tài khoản thì
+    # không tạo được yêu cầu nâng gói (503).
+    billing_bank_bin: str = ""  # BIN 6 số của ngân hàng (danh sách NAPAS)
+    billing_account_no: str = ""
+    billing_account_name: str = ""  # chữ in hoa không dấu, chỉ để hiển thị
+    billing_bank_name: str = ""  # tên ngân hàng, chỉ để hiển thị
+
     # Đăng nhập GitHub qua GitHub App (user authorization). Để trống thì tắt.
     github_client_id: str = ""
     github_client_secret: SecretStr = SecretStr("")

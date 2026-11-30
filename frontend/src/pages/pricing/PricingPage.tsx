@@ -1,5 +1,8 @@
 import { useState } from "react";
 import "../../styles/pages-marketing.css";
+import { ApiError } from "../../api/client";
+import { useRouter } from "../../app/router";
+import { billingPath } from "../../features/console/consolePaths";
 import { SiteLayout } from "../../components/layout/SiteLayout";
 import { Accordion } from "../../components/ui/Accordion";
 import { Badge } from "../../components/ui/Badge";
@@ -44,6 +47,7 @@ export function PricingPage() {
   const storedCycle = useAuthStore((s) => s.billingCycle);
   const setPlan = useAuthStore((s) => s.setPlan);
   const setWorkspacePlan = useSetTenantPlan();
+  const { navigate } = useRouter();
 
   const [cycle, setCycle] = useState<BillingCycle>(storedCycle);
   const [seats, setSeats] = useState<number>(2);
@@ -65,7 +69,8 @@ export function PricingPage() {
       return;
     }
     const cycleLabel = cycle === "annual" ? `theo năm (-${annualDiscount}%)` : "theo tháng";
-    // Gói thật của workspace nằm ở backend (quyền được chặn theo gói này).
+    // Gói thật của workspace nằm ở backend. Hạ gói có hiệu lực ngay; nâng gói backend trả 402
+    // và phải chuyển khoản VietQR rồi chờ Operator duyệt (trang /console/billing).
     setWorkspacePlan.mutate(tier.id, {
       onSuccess: () => {
         setPlan(tier.id, cycle);
@@ -74,7 +79,13 @@ export function PricingPage() {
           `Workspace ${session?.tenantName ?? ""} đang dùng gói ${tier.name} (${cycleLabel}).`,
         );
       },
-      onError: (err) => toast.warn("Chưa đổi được gói", err.message),
+      onError: (err) => {
+        if (err instanceof ApiError && err.status === 402) {
+          navigate(billingPath(tier.id, cycle, tier.id === "teams" ? seats : undefined));
+          return;
+        }
+        toast.warn("Chưa đổi được gói", err.message);
+      },
     });
   }
 
@@ -93,7 +104,7 @@ export function PricingPage() {
             <div className="ce-mkt-eyebrow">
               <span className="ce-dev-shiny-badge">
                 <SparklesIcon size={13} />
-                <span>Beta: chưa thu phí, giá dưới đây là giá dự kiến</span>
+                <span>Beta: thanh toán bằng chuyển khoản VietQR</span>
               </span>
             </div>
             <h1 className="site-h1">

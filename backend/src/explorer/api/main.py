@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..analysis.discover import RepoTooLargeError
 from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
+from ..billing.plan_requests import PlanRequestError
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..github.tarball import GitHubSourceError
@@ -96,6 +97,12 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         # `code` giúp giao diện phân biệt lỗi gói với 403 khác và hiện nút nâng cấp.
         return JSONResponse({"detail": str(exc), "code": "plan_limit", "plan": exc.plan},
                             status.HTTP_403_FORBIDDEN)
+
+    @app.exception_handler(PlanRequestError)
+    async def plan_request_error(_request: Request, exc: PlanRequestError) -> JSONResponse:
+        # 404 dùng chung thông điệp để không lộ yêu cầu của workspace khác.
+        detail = "không tìm thấy" if exc.status == status.HTTP_404_NOT_FOUND else str(exc)
+        return JSONResponse({"detail": detail, "code": exc.code}, exc.status)
 
     @app.exception_handler(MfaError)
     async def mfa_error(_request: Request, exc: MfaError) -> JSONResponse:

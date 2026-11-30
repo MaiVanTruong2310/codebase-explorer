@@ -1128,12 +1128,12 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 {isAdmin ? (
                   <div>
                     <ButtonLink
-                      to="/pricing"
+                      to={CONSOLE_PATHS.billing}
                       variant="primary"
                       size="md"
                       rightIcon={<ArrowRightIcon size={15} />}
                     >
-                      Thay đổi gói dịch vụ
+                      Nâng gói dịch vụ
                     </ButtonLink>
                   </div>
                 ) : (

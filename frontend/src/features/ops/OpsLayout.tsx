@@ -24,6 +24,7 @@ export const OPS_PATHS = {
   home: "/ops",
   tenants: "/ops/tenants",
   pricing: "/ops/pricing",
+  planRequests: "/ops/plan-requests",
   audit: "/ops/audit",
   maintenance: "/ops/maintenance",
 } as const;
@@ -35,6 +36,7 @@ const NAV = [
   { to: OPS_PATHS.home, label: "Tổng quan", icon: <LayersIcon size={16} /> },
   { to: OPS_PATHS.tenants, label: "Công ty", icon: <BuildingIcon size={16} /> },
   { to: OPS_PATHS.pricing, label: "Bảng giá", icon: <CreditCardIcon size={16} /> },
+  { to: OPS_PATHS.planRequests, label: "Duyệt nâng gói", icon: <CreditCardIcon size={16} /> },
   { to: OPS_PATHS.audit, label: "Nhật ký thao tác", icon: <ClockIcon size={16} /> },
   { to: OPS_PATHS.maintenance, label: "Bảo trì", icon: <SlidersIcon size={16} /> },
 ];
