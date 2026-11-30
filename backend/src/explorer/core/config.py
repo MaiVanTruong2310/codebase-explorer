@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     login_max_failures: int = 10
     login_window_minutes: int = 15
 
+    # Khoá Operator (chủ nền tảng) cho API /api/ops (chế độ bảo trì): chỉ lưu SHA-256 dạng hex
+    # của khoá, không lưu khoá gốc. Tạo bằng `python -m explorer.cli ops-key`. Để trống thì
+    # API Operator tắt (404).
+    ops_key_sha256: str = ""
+
     # Đăng nhập GitHub qua GitHub App (user authorization). Để trống thì tắt.
     github_client_id: str = ""
     github_client_secret: SecretStr = SecretStr("")

@@ -52,6 +52,9 @@ AuditAction = Literal[
     "account.password_changed",
     "account.password_reset",
     "account.reclaimed",
+    # Nền tảng (Operator, tenant_id và actor đều None)
+    "platform.maintenance_enabled",
+    "platform.maintenance_disabled",
 ]
 AUDIT_ACTIONS: tuple[AuditAction, ...] = get_args(AuditAction)
 

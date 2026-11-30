@@ -16,6 +16,9 @@ import { OpsAuditPage } from "../features/ops/OpsAuditPage";
 import { OpsDashboardPage } from "../features/ops/OpsDashboardPage";
 import { OPS_PATHS, OpsLayout, RequireOperator } from "../features/ops/OpsLayout";
 import { OpsLoginPage } from "../features/ops/OpsLoginPage";
+import { OpsMaintenancePage } from "../features/ops/OpsMaintenancePage";
+import { MAINTENANCE_PATH } from "../features/maintenance/maintenance";
+import { MaintenancePage } from "../pages/maintenance/MaintenancePage";
 import { OpsPricingPage } from "../features/ops/OpsPricingPage";
 import { OpsTenantsPage } from "../features/ops/OpsTenantsPage";
 import { CoreBridgePage } from "../pages/app-bridge/CoreBridgePage";
@@ -276,6 +279,22 @@ export const APP_ROUTES: AppRoute[] = [
         </OpsLayout>
       </RequireOperator>
     ),
+  },
+  {
+    path: OPS_PATHS.maintenance,
+    title: "Bảo trì — Operator",
+    element: (
+      <RequireOperator>
+        <OpsLayout>
+          <OpsMaintenancePage />
+        </OpsLayout>
+      </RequireOperator>
+    ),
+  },
+  {
+    path: MAINTENANCE_PATH,
+    title: "Đang bảo trì — Codebase Explorer",
+    element: <MaintenancePage />,
   },
   {
     path: `${OPS_PATHS.home}/*`,

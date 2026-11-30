@@ -235,6 +235,19 @@ class AuditEvent(Base):
                                                  server_default=func.now())
 
 
+class PlatformSetting(Base):
+    """Cài đặt của cả nền tảng, không thuộc workspace nào (ops/maintenance.py). Chỉ Operator
+    đổi được, qua API /api/ops. Ví dụ `key = 'maintenance'`."""
+
+    __tablename__ = "platform_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict,
+                                                  server_default=text("'{}'::jsonb"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
 class UserIdentity(Base):
     """Danh tính bên ngoài (GitHub, Google) gắn với user. Khoá là id cố định của nhà cung
     cấp (id số của GitHub, `sub` của Google), không đổi khi người dùng đổi tên hay email.
@@ -283,6 +296,9 @@ class Repo(Base):
     # phiên bản pipeline nào. Cho biết kết quả truy vấn mô tả mã nguồn ở thời điểm nào.
     commit_sha: Mapped[str | None] = mapped_column(String(64))
     pipeline_version: Mapped[str | None] = mapped_column(String(16))
+    # Tóm tắt thay đổi của lần quét gần nhất so với lần trước (worker/scan_changes.py): commit
+    # và pipeline của hai bản, số node thêm/sửa/xoá, giới hạn. None trước khi có lần quét lại.
+    changes_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 
@@ -342,6 +358,36 @@ class Node(Base):
     is_test: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     decorators: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list,
                                                   server_default="{}")
+    # Hash thân node (analysis/fingerprint.py), không phải nội dung code. NULL với thư mục,
+    # node MCP, và đồ thị quét trước pipeline 6.
+    body_hash: Mapped[str | None] = mapped_column(String(16))
+
+
+SCAN_CHANGE_KINDS = ("added", "modified", "removed")
+
+
+class ScanChange(Base):
+    """Node thêm, sửa hoặc xoá so với lần quét thành công trước đó của repo
+    (worker/scan_changes.py). Mỗi lần quét thành công thay toàn bộ các dòng của repo.
+
+    Không có khoá ngoại tới `nodes`: node đã xoá không còn trong đồ thị. `name`, `path`,
+    `line` là của bản mới (thêm, sửa) hoặc bản cũ (xoá)."""
+
+    __tablename__ = "scan_changes"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "repo_id"], ["repos.tenant_id", "repos.id"],
+                             ondelete="CASCADE"),
+        CheckConstraint(_in("change", SCAN_CHANGE_KINDS), name="ck_scan_changes_change"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    repo_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    node_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    change: Mapped[str] = mapped_column(String(10))
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(Text)
+    path: Mapped[str] = mapped_column(Text)
+    line: Mapped[int | None] = mapped_column(Integer)
 
 
 class Edge(Base):

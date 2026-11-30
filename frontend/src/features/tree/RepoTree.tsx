@@ -5,6 +5,7 @@ import type { NodeInfo } from "../../api/types";
 import { ErrorBox, KindBadge, Spinner } from "../../components/common";
 import { SidebarIcon } from "../../components/Resizer";
 import { useExplorer } from "../../state/explorer";
+import { ChangeChip, useChangeMap } from "../updates/UpdatesBar";
 
 /** Cây thư mục > file > class > hàm. Mỗi cấp chỉ tải khi được mở. */
 export function RepoTree({ repoId, onHide }: { repoId: string; onHide: () => void }) {
@@ -55,6 +56,8 @@ function TreeRow({ repoId, node, depth }: { repoId: string; node: NodeInfo; dept
   const rowRef = useRef<HTMLDivElement>(null);
   const canExpand = node.has_children === true;
   const isDef = node.qualname !== null;
+  // Nhãn Mới / Đã sửa so với lần quét trước (cùng một truy vấn cho mọi dòng của cây).
+  const change = useChangeMap(repoId).get(node.id);
 
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView({ block: "nearest" });
@@ -87,6 +90,7 @@ function TreeRow({ repoId, node, depth }: { repoId: string; node: NodeInfo; dept
               !
             </span>
           )}
+          {change && <ChangeChip change={change} />}
           {isDef && node.line !== null && <span className="tree-line">{node.line}</span>}
         </button>
       </div>
