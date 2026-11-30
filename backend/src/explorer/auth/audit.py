@@ -69,6 +69,8 @@ AuditAction = Literal[
     # Nền tảng (Operator, tenant_id và actor đều None)
     "platform.maintenance_enabled",
     "platform.maintenance_disabled",
+    "platform.billing_payee_updated",
+    "platform.billing_payee_cleared",
     "platform.operator_login",
     "platform.operator_login_failed",
     "platform.operator_logout",

@@ -4,7 +4,8 @@ Chưa có cổng thanh toán tự động nên không có gì xác nhận tiền
 
 - Owner chỉ tạo được yêu cầu (`create`). Hệ thống chốt số tiền theo bảng giá
   (`core/plans.py::upgrade_amount_vnd`) và sinh mã nội dung chuyển khoản `reference`, rồi
-  hiện mã VietQR (billing/vietqr.py). `tenants.plan` chưa đổi.
+  hiện mã VietQR (billing/vietqr.py) cho tài khoản nhận tiền ở billing/payee.py.
+  `tenants.plan` chưa đổi.
 - Operator (khoá `X-Ops-Key`) đối chiếu sao kê theo `reference` và số tiền, rồi `approve`
   (đổi gói) hoặc `reject`. Owner có thể huỷ yêu cầu đang chờ (`cancel`).
 - Hạ gói không cần trả tiền nên owner vẫn tự làm được (api/routers/tenant.py).
@@ -27,7 +28,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth.audit import record
-from ..core.config import get_settings
 from ..core.plans import (
     PAID_PLAN_PRICES_VND,
     PLAN_NAMES,
@@ -39,6 +39,7 @@ from ..core.plans import (
     upgrade_amount_vnd,
 )
 from ..store.models import PlanRequest, Tenant
+from . import payee as payee_mod
 from . import vietqr
 
 # Bỏ ký tự dễ nhầm (0/O, 1/I/L) vì Operator đọc mã này trên sao kê.
@@ -57,16 +58,8 @@ class PlanRequestError(Exception):
 
 
 @dataclass(frozen=True, slots=True)
-class Payee:
-    bank_bin: str
-    bank_name: str
-    account_no: str
-    account_name: str
-
-
-@dataclass(frozen=True, slots=True)
 class PaymentInfo:
-    payee: Payee
+    payee: payee_mod.Payee
     amount_vnd: int
     memo: str
     qr_payload: str
@@ -77,19 +70,17 @@ def new_reference() -> str:
     return REFERENCE_PREFIX + "".join(secrets.choice(_ALPHABET) for _ in range(REFERENCE_LEN))
 
 
-def payee() -> Payee:
-    """Tài khoản nhận tiền từ cấu hình; chưa cấu hình thì 503."""
-    s = get_settings()
-    if not s.billing_bank_bin or not s.billing_account_no:
+def payee(db: Session) -> payee_mod.Payee:
+    """Tài khoản nhận tiền (billing/payee.py); chưa cấu hình thì 503."""
+    to = payee_mod.current(db)
+    if to is None:
         raise PlanRequestError("Chưa cấu hình tài khoản nhận thanh toán; liên hệ hỗ trợ.",
                                "billing_unavailable", 503)
-    return Payee(bank_bin=s.billing_bank_bin.strip(), bank_name=s.billing_bank_name.strip(),
-                 account_no=s.billing_account_no.strip(),
-                 account_name=s.billing_account_name.strip())
+    return to
 
 
-def payment_info(req: PlanRequest) -> PaymentInfo:
-    to = payee()
+def payment_info(db: Session, req: PlanRequest) -> PaymentInfo:
+    to = payee(db)
     transfer = vietqr.Transfer(bank_bin=to.bank_bin, account_no=to.account_no,
                                amount_vnd=req.amount_vnd, memo=req.reference)
     try:
@@ -114,7 +105,7 @@ def list_for_tenant(db: Session, tenant_id: uuid.UUID, limit: int = 20) -> list[
 
 def create(db: Session, tenant: Tenant, *, actor_id: uuid.UUID, plan: PlanId,
            cycle: BillingCycle, seats: int, ip: str | None) -> PlanRequest:
-    payee()  # chưa cấu hình thì dừng trước khi ghi gì
+    payee(db)  # chưa cấu hình thì dừng trước khi ghi gì
     if plan not in PAID_PLAN_PRICES_VND:
         raise PlanRequestError(
             f"Gói {PLAN_NAMES[plan]} không mua trực tiếp được; gửi yêu cầu qua trang Liên hệ.",

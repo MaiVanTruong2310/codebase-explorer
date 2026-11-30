@@ -32,9 +32,18 @@ phí, dù hệ thống chưa thu tiền.
 
 ## Cấu hình
 
-`BILLING_BANK_BIN` (6 số), `BILLING_ACCOUNT_NO`, `BILLING_ACCOUNT_NAME`, `BILLING_BANK_NAME`.
-Thiếu BIN hoặc số tài khoản thì tạo yêu cầu trả `503 billing_unavailable`. Các API duyệt cần
-`OPS_KEY_SHA256`.
+Tài khoản nhận tiền (`billing/payee.py`) được đọc theo thứ tự:
+
+1. Operator nhập ở trang `/ops/plan-requests` (thẻ "Tài khoản nhận tiền"), qua API
+   `GET|PUT|DELETE /api/ops/billing-payee`. Giá trị lưu ở dòng `billing_payee` của bảng
+   `platform_settings`, có hiệu lực ngay và không cần triển khai lại. Backend kiểm tra BIN và
+   số tài khoản trước khi lưu. Nhật ký `platform.billing_payee_updated` chỉ ghi 4 số cuối.
+2. Biến môi trường `BILLING_BANK_BIN` (6 số), `BILLING_ACCOUNT_NO`, `BILLING_ACCOUNT_NAME`,
+   `BILLING_BANK_NAME`.
+
+Nếu cả hai đều thiếu thì tạo yêu cầu trả `503 billing_unavailable`. `GET /api/tenant/billing`
+(`{available}`) cho trang `/console/billing` biết trước, để trang báo và khoá nút tạo mã. Các
+API duyệt cần phiên Operator hoặc `OPS_KEY_SHA256`.
 
 ## Giới hạn
 

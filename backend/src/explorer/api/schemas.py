@@ -47,6 +47,12 @@ class PlanRequestDecisionIn(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class BillingStatusOut(BaseModel):
+    """Đã cấu hình tài khoản nhận tiền chưa (billing/payee.py); chưa thì không tạo được QR."""
+
+    available: bool
+
+
 class PaymentOut(BaseModel):
     """Thông tin chuyển khoản và ảnh VietQR (data URI SVG) của một yêu cầu đang chờ."""
 

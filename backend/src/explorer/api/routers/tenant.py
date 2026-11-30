@@ -15,12 +15,12 @@ from sqlalchemy.orm import Session
 
 from ...auth.audit import record
 from ...auth.seats import seats_used
-from ...billing import plan_requests
+from ...billing import payee, plan_requests
 from ...core.plans import PlanLimits, limits_of, plan_rank
 from ...store.models import PlanRequest
 from ...tenancy import count_repos
 from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep, client_ip
-from ..schemas import PaymentOut, PlanIn, PlanOut, PlanRequestIn, PlanRequestOut
+from ..schemas import BillingStatusOut, PaymentOut, PlanIn, PlanOut, PlanRequestIn, PlanRequestOut
 
 router = APIRouter(prefix="/tenant", tags=["tenant"])
 
@@ -33,11 +33,11 @@ def _plan_out(session: Session, limits: PlanLimits, tenant_id: uuid.UUID,
                    max_members=limits.max_members, seats_used=seats_used(session, tenant_id))
 
 
-def request_out(req: PlanRequest, *, with_payment: bool) -> PlanRequestOut:
+def request_out(session: Session, req: PlanRequest, *, with_payment: bool) -> PlanRequestOut:
     out = PlanRequestOut.model_validate(req)
     if with_payment and req.status == "pending":
         try:
-            info = plan_requests.payment_info(req)
+            info = plan_requests.payment_info(session, req)
         except plan_requests.PlanRequestError:
             return out  # bỏ cấu hình tài khoản nhận tiền sau khi tạo: vẫn liệt kê được
 
@@ -81,11 +81,18 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
                      count_repos(session, admin.context))
 
 
+@router.get("/billing")
+def billing_status(_owner: OwnerDep, session: SessionDep) -> BillingStatusOut:
+    """Cho trang nâng gói biết trước có tạo được mã VietQR không, để không cho owner điền
+    form rồi mới nhận 503. Không trả số tài khoản: số đó chỉ hiện cùng một yêu cầu cụ thể."""
+    return BillingStatusOut(available=payee.current(session) is not None)
+
+
 @router.get("/plan-requests")
 def list_plan_requests(owner: OwnerDep, session: SessionDep) -> list[PlanRequestOut]:
     """Yêu cầu nâng gói gần đây của workspace; yêu cầu đang chờ kèm mã VietQR."""
     rows = plan_requests.list_for_tenant(session, owner.tenant.id)
-    return [request_out(r, with_payment=True) for r in rows]
+    return [request_out(session, r, with_payment=True) for r in rows]
 
 
 @router.post("/plan-requests", status_code=status.HTTP_201_CREATED)
@@ -94,7 +101,7 @@ def create_plan_request(body: PlanRequestIn, request: Request, owner: OwnerDep,
     req = plan_requests.create(session, owner.tenant, actor_id=owner.user.id, plan=body.plan,
                                cycle=body.cycle, seats=body.seats, ip=client_ip(request))
     session.commit()
-    return request_out(req, with_payment=True)
+    return request_out(session, req, with_payment=True)
 
 
 @router.post("/plan-requests/{request_id}/cancel")
@@ -103,4 +110,4 @@ def cancel_plan_request(request_id: uuid.UUID, request: Request, owner: OwnerDep
     req = plan_requests.cancel(session, owner.tenant.id, request_id, actor_id=owner.user.id,
                                ip=client_ip(request))
     session.commit()
-    return request_out(req, with_payment=False)
+    return request_out(session, req, with_payment=False)

@@ -20,6 +20,7 @@ import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
  */
 
 export const PLAN_REQUESTS_KEY = ["plan-requests"] as const;
+const BILLING_STATUS_KEY = ["billing-status"] as const;
 
 /** Gói tự mua được; Enterprise báo giá theo hợp đồng (trang Liên hệ). */
 const PURCHASABLE: ApiPlanId[] = ["pro", "teams"];
@@ -121,6 +122,8 @@ export function BillingPage() {
   const [params] = useSearchParams();
   const plan = useTenantPlan().data;
   const requests = useQuery({ queryKey: PLAN_REQUESTS_KEY, queryFn: api.planRequests });
+  const billing = useQuery({ queryKey: BILLING_STATUS_KEY, queryFn: api.billingStatus });
+  const unavailable = billing.data?.available === false;
 
   const wanted = params.get("plan");
   const [target, setTarget] = useState<ApiPlanId>(wanted === "teams" ? "teams" : "pro");
@@ -139,7 +142,10 @@ export function BillingPage() {
       toast.success("Đã tạo yêu cầu nâng gói", "Quét mã VietQR để chuyển khoản.");
       refresh();
     },
-    onError: (err) => toast.warn("Chưa tạo được yêu cầu", errorText(err)),
+    onError: (err) => {
+      toast.warn("Chưa tạo được yêu cầu", errorText(err));
+      void client.invalidateQueries({ queryKey: BILLING_STATUS_KEY });
+    },
   });
   const cancel = useMutation({
     mutationFn: (id: string) => api.cancelPlanRequest(id),
@@ -188,6 +194,12 @@ export function BillingPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {unavailable ? (
+              <p role="alert" className="ce-text-sm">
+                Hệ thống chưa có tài khoản nhận thanh toán nên chưa tạo được mã VietQR. Vui lòng
+                báo cho đội vận hành qua trang <a href="/contact">Liên hệ</a>.
+              </p>
+            ) : null}
             {canUpgrade ? (
               <form className="site-stack site-stack--sm" onSubmit={(e) => {
                 e.preventDefault();
@@ -210,7 +222,7 @@ export function BillingPage() {
                 </div>
                 <div>
                   <Button type="submit" variant="primary"
-                    disabled={create.isPending || targetDisabled}>
+                    disabled={create.isPending || targetDisabled || unavailable}>
                     {create.isPending ? "Đang tạo…" : "Tạo mã VietQR"}
                   </Button>
                 </div>

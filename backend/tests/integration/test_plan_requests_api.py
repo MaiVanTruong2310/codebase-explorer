@@ -153,3 +153,76 @@ def test_billing_not_configured(app_factory: Callable[[], TestClient], no_fallba
     register(owner, email="owner@acme.vn", plan="starter")
     res = owner.post("/api/tenant/plan-requests", json={"plan": "pro"})
     assert res.status_code == 503 and res.json()["code"] == "billing_unavailable"
+    assert owner.get("/api/tenant/billing").json() == {"available": False}
+
+
+def test_operator_sets_payee_then_qr_appears(app_factory: Callable[[], TestClient],
+                                             no_fallback: None, session: Session,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Chưa có biến môi trường BILLING_*: Operator nhập tài khoản ở /ops là tạo được mã QR."""
+    s = get_settings()
+    monkeypatch.setattr(s, "ops_key_sha256", hash_key(KEY))
+    monkeypatch.setattr(s, "billing_bank_bin", "")
+    monkeypatch.setattr(s, "billing_account_no", "")
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+
+    got = ops.get("/api/ops/billing-payee", headers=OPS).json()
+    assert got["configured"] is False and got["source"] is None
+    assert got["env_configured"] is False
+    assert owner.get("/api/tenant/billing").json() == {"available": False}
+
+    bad = ops.put("/api/ops/billing-payee", headers=OPS,
+                  json={"bank_bin": "97043A", "account_no": "0011002233"})
+    assert bad.status_code in (400, 422), bad.text
+    bad = ops.put("/api/ops/billing-payee", headers=OPS,
+                  json={"bank_bin": "970436", "account_no": "12-34"})
+    assert bad.status_code in (400, 422), bad.text
+    # Không có khoá Operator thì không đổi được.
+    assert owner.put("/api/ops/billing-payee",
+                     json={"bank_bin": "970436", "account_no": "0011002233"}).status_code == 401
+
+    res = ops.put("/api/ops/billing-payee", headers=OPS,
+                  json={"bank_bin": "970436", "account_no": "0011 0022 33",
+                        "bank_name": " Vietcombank ", "account_name": "CONG TY  TEST"})
+    assert res.status_code == 200, res.text
+    saved = res.json()
+    assert saved["configured"] is True and saved["source"] == "settings"
+    assert saved["account_no"] == "0011002233" and saved["bank_name"] == "Vietcombank"
+    assert saved["account_name"] == "CONG TY TEST"
+    assert owner.get("/api/tenant/billing").json() == {"available": True}
+
+    req = _request(owner, plan="pro")
+    pay = req["payment"]
+    assert pay is not None and pay["bank_bin"] == "970436"
+    assert pay["account_no"] == "0011002233" and pay["memo"] == req["reference"]
+    assert pay["qr_svg"].startswith("data:image/svg+xml")
+
+    # Nhật ký chỉ ghi 4 số cuối của số tài khoản.
+    details = session.scalars(select(AuditEvent.details).where(
+        AuditEvent.action == "platform.billing_payee_updated")).one()
+    assert details["account"] == "******2233"
+
+    # Xoá bản trong DB, không có biến môi trường: ngừng tạo QR, yêu cầu đang chờ vẫn liệt kê.
+    cleared = ops.delete("/api/ops/billing-payee", headers=OPS).json()
+    assert cleared["configured"] is False
+    assert owner.get("/api/tenant/billing").json() == {"available": False}
+    rows = owner.get("/api/tenant/plan-requests").json()
+    assert len(rows) == 1 and rows[0]["payment"] is None
+
+
+def test_settings_payee_overrides_env(app_factory: Callable[[], TestClient],
+                                      no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+    got = ops.get("/api/ops/billing-payee", headers=OPS).json()
+    assert got["source"] == "env" and got["account_no"] == "113366668888"
+
+    ops.put("/api/ops/billing-payee", headers=OPS,
+            json={"bank_bin": "970436", "account_no": "0011002233"})
+    assert _request(owner, plan="pro")["payment"]["account_no"] == "0011002233"
+
+    back = ops.delete("/api/ops/billing-payee", headers=OPS).json()
+    assert back["source"] == "env" and back["account_no"] == "113366668888"
