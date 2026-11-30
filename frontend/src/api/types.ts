@@ -80,6 +80,24 @@ export interface PlanRequest {
   payment: PlanPayment | null;
 }
 
+/** Đã có tài khoản nhận tiền chưa (khớp `BillingStatusOut`); chưa thì không tạo được QR. */
+export interface BillingStatus {
+  available: boolean;
+}
+
+/** Tài khoản nhận tiền in trên mã VietQR (khớp `BillingPayeeOut` ở api/routers/ops.py). */
+export interface BillingPayee {
+  configured: boolean;
+  /** settings: nhập ở /ops; env: biến môi trường BILLING_*; null: chưa cấu hình. */
+  source: "settings" | "env" | null;
+  bank_bin: string;
+  bank_name: string;
+  account_no: string;
+  account_name: string;
+  updated_at: string | null;
+  env_configured: boolean;
+}
+
 /** Bản cho Operator (khớp `OpsPlanRequestOut`). */
 export interface OpsPlanRequest extends PlanRequest {
   tenant_id: string;

@@ -7,6 +7,8 @@
   `OPS_KEY_SHA256` (ops/keys.py, cho script). Chưa cấu hình cả tài khoản lẫn khoá thì trả
   404 như không có API này.
 - `GET|PUT /ops/maintenance`: bật/tắt bảo trì.
+- `GET|PUT|DELETE /ops/billing-payee`: tài khoản nhận tiền in trên mã VietQR
+  (billing/payee.py). Chưa có thì owner không tạo được yêu cầu nâng gói.
 - `GET /ops/plan-requests`, `POST /ops/plan-requests/{id}/approve|reject`: duyệt yêu cầu
   nâng gói trả bằng chuyển khoản (billing/plan_requests.py). Đây là đường duy nhất để
   workspace lên gói cao hơn.
@@ -26,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.audit import record
-from ...billing import plan_requests
+from ...billing import payee, plan_requests
 from ...core.config import get_settings
 from ...ops import operator_auth
 from ...ops.keys import key_matches
@@ -195,6 +197,77 @@ def set_maintenance(body: MaintenanceIn, request: Request, session: SessionDep,
     session.commit()
     _cache(request).invalidate()
     return _out(state, with_updated=True)
+
+
+# --- Tài khoản nhận tiền nâng gói (in trên mã VietQR) ---
+
+class BillingPayeeIn(BaseModel):
+    bank_bin: str = Field(min_length=6, max_length=6)
+    account_no: str = Field(min_length=6, max_length=40)
+    bank_name: str | None = Field(default=None, max_length=payee.MAX_NAME)
+    account_name: str | None = Field(default=None, max_length=payee.MAX_NAME)
+
+
+class BillingPayeeOut(BaseModel):
+    """`source`: settings (nhập ở /ops), env (biến môi trường) hoặc None (chưa cấu hình,
+    owner không tạo được yêu cầu nâng gói). `env_configured`: còn cấu hình ở biến môi
+    trường để quay về nếu xoá bản trong DB."""
+
+    configured: bool
+    source: Literal["settings", "env"] | None
+    bank_bin: str
+    bank_name: str
+    account_no: str
+    account_name: str
+    updated_at: datetime | None
+    env_configured: bool
+
+
+def _payee_out(session: Session) -> BillingPayeeOut:
+    cur = payee.current(session)
+    env = payee.from_env() is not None
+    if cur is None:
+        return BillingPayeeOut(configured=False, source=None, bank_bin="", bank_name="",
+                               account_no="", account_name="", updated_at=None,
+                               env_configured=env)
+    return BillingPayeeOut(configured=True, source=cur.source, bank_bin=cur.bank_bin,
+                           bank_name=cur.bank_name, account_no=cur.account_no,
+                           account_name=cur.account_name, updated_at=cur.updated_at,
+                           env_configured=env)
+
+
+@router.get("/ops/billing-payee")
+def get_billing_payee(session: SessionDep, _op: OperatorDep) -> BillingPayeeOut:
+    return _payee_out(session)
+
+
+@router.put("/ops/billing-payee")
+def set_billing_payee(body: BillingPayeeIn, request: Request, session: SessionDep,
+                      _op: OperatorDep) -> BillingPayeeOut:
+    """Lưu tài khoản nhận tiền vào DB; có hiệu lực ngay với yêu cầu mới và với mã QR của yêu
+    cầu đang chờ (mã QR được tạo lại mỗi lần owner mở trang)."""
+    try:
+        saved = payee.save(session, bank_bin=body.bank_bin, account_no=body.account_no,
+                           bank_name=body.bank_name, account_name=body.account_name)
+    except payee.PayeeError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    record(session, "platform.billing_payee_updated",
+           details={"bank_bin": saved.bank_bin, "bank_name": saved.bank_name,
+                    "account": saved.masked_account},
+           ip=client_ip(request))
+    session.commit()
+    return _payee_out(session)
+
+
+@router.delete("/ops/billing-payee")
+def clear_billing_payee(request: Request, session: SessionDep,
+                        _op: OperatorDep) -> BillingPayeeOut:
+    """Xoá bản trong DB; còn biến môi trường thì quay về dùng nó, không thì ngừng nhận nâng
+    gói."""
+    if payee.clear(session):
+        record(session, "platform.billing_payee_cleared", ip=client_ip(request))
+        session.commit()
+    return _payee_out(session)
 
 
 # --- Duyệt yêu cầu nâng gói ---

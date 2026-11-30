@@ -14,6 +14,7 @@ import type {
   Impact,
   Me,
   NodeInfo,
+  BillingStatus,
   PlanRequest,
   Repo,
   RepoUpdates,
@@ -116,6 +117,8 @@ export const api = {
   /** Chỉ hạ gói; nâng gói trả 402 và phải đi qua createPlanRequest. */
   setTenantPlan: (plan: ApiPlanId) =>
     request<TenantPlan>("/tenant/plan", { method: "PUT", body: JSON.stringify({ plan }) }),
+  /** Đã có tài khoản nhận tiền chưa; chưa thì không tạo được mã VietQR (owner). */
+  billingStatus: () => request<BillingStatus>("/tenant/billing"),
   planRequests: () => request<PlanRequest[]>("/tenant/plan-requests"),
   /** Tạo yêu cầu nâng gói, nhận mã VietQR; gói chỉ đổi khi Operator duyệt. */
   createPlanRequest: (plan: ApiPlanId, cycle: BillingCycleId, seats: number) =>

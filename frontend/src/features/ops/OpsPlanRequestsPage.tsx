@@ -7,6 +7,7 @@ import { SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
 import { OpsApiError, opsFetch } from "../maintenance/maintenance";
 import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
+import { BillingPayeeCard } from "./BillingPayeeCard";
 import { useOpsAuth } from "./opsAuth";
 
 /**
@@ -89,6 +90,8 @@ export function OpsPlanRequestsPage() {
           nội dung chứa mã yêu cầu. Duyệt sẽ đổi gói của workspace ngay và ghi nhật ký.
         </p>
       </header>
+
+      <BillingPayeeCard />
 
       {(
         <Card variant="default" padding="md">
