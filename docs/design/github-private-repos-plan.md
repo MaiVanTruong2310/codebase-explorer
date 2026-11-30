@@ -35,7 +35,7 @@ owner/admin), `github_app_disabled`, `github_not_installed`, `github_pending` (c
 duyệt), `github_linked_elsewhere` (GitHub đã gắn người khác), `already_linked` (tài khoản đã gắn
 GitHub khác).
 
-## Dữ liệu (migration `0016_github_installations`)
+## Dữ liệu (migration `0018_github_installations`)
 
 - `github_installations (tenant_id, installation_id)`: account_id, account_login, account_type,
   linked_by, created_at, suspended_at. Một installation có thể gắn vào nhiều workspace của

@@ -9,8 +9,8 @@
 
 Thiết kế: docs/design/github-private-repos-plan.md.
 
-Revision ID: 0016_github_installations
-Revises: 0015_user_mfa
+Revision ID: 0018_github_installations
+Revises: 0017_plan_requests
 Create Date: 2026-11-30
 """
 
@@ -21,8 +21,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0016_github_installations"
-down_revision: str | None = "0015_user_mfa"
+revision: str = "0018_github_installations"
+down_revision: str | None = "0017_plan_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
