@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
+import { Link } from "../../app/router";
 import { Badge } from "../../components/ui/Badge";
 import { WORKSPACE_ROLE_LABEL, useAuthStore } from "../auth/authStore";
 import { deviceLabel } from "../auth/LoginIpsCard";
 import { type WorkspaceLoginIps, apiErrorMessage, authApi } from "../auth/remoteAuth";
 import "../../styles/ops.css";
+import { CONSOLE_PATHS } from "./consolePaths";
+
+/** Tab chứa thẻ "Phiên đăng nhập và IP" (LoginIpsCard) của chính người dùng. */
+const OWN_IPS_PATH = `${CONSOLE_PATHS.settings}?tab=security`;
 
 /**
  * IP đăng nhập của thành viên, theo từng người (owner/admin, workspace công ty Teams /
@@ -53,7 +58,8 @@ export function ConsoleLoginIpsPage() {
       ) : planBlocked ? (
         <p className="ce-text-sm">
           Chỉ workspace công ty (gói Teams hoặc Enterprise) mới xem được IP của thành viên.
-          Workspace cá nhân: xem IP của bạn ở trang Cài đặt tài khoản.
+          IP các phiên của chính bạn nằm ở{" "}
+          <Link to={OWN_IPS_PATH}>Bảo mật &amp; MFA → Phiên đăng nhập và IP</Link>.
         </p>
       ) : error ? (
         <p role="alert" className="ce-text-sm">

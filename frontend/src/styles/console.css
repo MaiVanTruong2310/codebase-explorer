@@ -376,8 +376,9 @@ button.ce-console-burger {
 
 .ce-console-hero {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  column-gap: 16px;
 }
 
 .ce-console-h1 {
@@ -388,6 +389,8 @@ button.ce-console-burger {
 }
 
 .ce-console-lead {
+  /* Luôn xuống dòng dưới tiêu đề: nằm cùng hàng thì đoạn dài ép tiêu đề vỡ nhiều dòng. */
+  flex-basis: 100%;
   margin: 4px 0 0;
   color: var(--muted);
 }
