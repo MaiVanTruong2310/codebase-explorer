@@ -48,7 +48,37 @@ class RepoOut(_Out):
     # Repo quét từ GitHub: URL (không chứa thông tin đăng nhập) và nhánh/tag đã chọn.
     source_url: str | None = None
     source_ref: str | None = None
+    # Tóm tắt thay đổi của lần quét gần nhất so với lần trước (worker/scan_changes.py).
+    changes_summary: dict[str, Any] | None = None
     created_at: datetime
+
+
+class RepoUpdatesOut(BaseModel):
+    """Repo có bản mới hơn đồ thị đang có không (worker/upstream.py)."""
+
+    source: str  # github | local
+    current_commit: str | None  # commit của đồ thị đang có
+    latest_commit: str | None  # commit mới nhất của nguồn; None: không biết
+    # None: không biết (thư mục không phải repo git, GitHub lỗi hay giới hạn tốc độ).
+    has_update: bool | None
+    checked_at: datetime
+    error: str | None = None
+
+
+class ScanChangeOut(BaseModel):
+    node_id: str
+    change: str  # added | modified | removed
+    kind: str
+    name: str
+    path: str
+    line: int | None
+
+
+class ScanUpdatesOut(BaseModel):
+    summary: dict[str, Any] | None
+    items: list[ScanChangeOut]
+    total: int
+    limitations: list[str]
 
 
 class RepoCreate(BaseModel):

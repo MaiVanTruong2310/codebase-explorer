@@ -52,7 +52,9 @@ def engine() -> Iterator[Engine]:
 def session(engine: Engine) -> Iterator[Session]:
     with engine.begin() as conn:
         # Tài khoản không thuộc tenant nào (memberships), nên phải xoá riêng bảng users.
-        conn.execute(text("TRUNCATE tenants, users CASCADE"))
+        # platform_settings không có khoá ngoại nên CASCADE không xoá; phải liệt kê (để chế độ
+        # bảo trì của test trước không lọt sang test sau).
+        conn.execute(text("TRUNCATE tenants, users, platform_settings CASCADE"))
     with make_session_factory(engine)() as s:
         yield s
 

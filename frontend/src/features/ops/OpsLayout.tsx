@@ -9,6 +9,7 @@ import {
   LayersIcon,
   LogOutIcon,
   MoonIcon,
+  SlidersIcon,
   SunIcon,
 } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
@@ -24,6 +25,7 @@ export const OPS_PATHS = {
   tenants: "/ops/tenants",
   pricing: "/ops/pricing",
   audit: "/ops/audit",
+  maintenance: "/ops/maintenance",
 } as const;
 
 const IDLE_LIMIT_MS = 15 * 60 * 1000;
@@ -34,6 +36,7 @@ const NAV = [
   { to: OPS_PATHS.tenants, label: "Công ty", icon: <BuildingIcon size={16} /> },
   { to: OPS_PATHS.pricing, label: "Bảng giá", icon: <CreditCardIcon size={16} /> },
   { to: OPS_PATHS.audit, label: "Nhật ký thao tác", icon: <ClockIcon size={16} /> },
+  { to: OPS_PATHS.maintenance, label: "Bảo trì", icon: <SlidersIcon size={16} /> },
 ];
 
 /** Chỉ render nội dung khi có phiên Operator; nếu không thì về trang đăng nhập Operator. */

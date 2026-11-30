@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter, useSearchParams } from "../../app/router";
+import { ApiError } from "../../api/client";
 import { SiteLayout } from "../../components/layout/SiteLayout";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -11,6 +12,7 @@ import {
   CheckCircleIcon,
   GitBranchIcon,
   InfoIcon,
+  KeyIcon,
   LockIcon,
   LogInIcon,
   MailIcon,
@@ -32,6 +34,7 @@ import {
   type OAuthProvider,
   authApi,
   authErrorMessage,
+  isMfaRequired,
   oauthErrorMessage,
   oauthStartUrl,
   useAuthProviders,
@@ -45,16 +48,35 @@ interface LoginFieldErrors {
   otp?: string | null;
 }
 
-const MOCK_MFA_CODE = "246810";
-
 /** Đích sau khi xác thực: quy tắc chung của console (chống open redirect). */
 function resolveSafeReturnTo(raw: string | null): string {
   return resolvePostAuthTarget(raw);
 }
 
+/** Thông điệp cho lỗi ở bước nhập mã. `expired`: phải quay lại bước 1. */
+function mfaErrorMessage(err: unknown): { text: string; expired: boolean } {
+  if (err instanceof ApiError) {
+    if (err.status === 401) {
+      return {
+        text: "Phiên xác thực đã hết hạn hoặc nhập sai quá nhiều lần. Vui lòng đăng nhập lại.",
+        expired: true,
+      };
+    }
+    if (err.status === 429) {
+      return { text: "Nhập sai quá nhiều lần. Thử lại sau ít phút.", expired: false };
+    }
+    if (err.status === 400) return { text: "Mã không đúng. Thử lại.", expired: false };
+    if (err.status >= 500) return { text: "Máy chủ đang lỗi. Thử lại sau.", expired: false };
+    return { text: err.message, expired: false };
+  }
+  return { text: "Không kết nối được máy chủ.", expired: false };
+}
+
 /**
  * Trang đăng nhập. Email + mật khẩu và GitHub / Google đi qua backend thật (cookie phiên
- * HttpOnly). Bước MFA chỉ còn cho tài khoản demo trên trình duyệt (backend chưa có MFA).
+ * HttpOnly). Tài khoản bật xác thực 2 lớp sang bước 2: nhập mã từ ứng dụng Authenticator hoặc
+ * mã khôi phục (backend api/routers/mfa.py). Sau GitHub/Google, backend chuyển về
+ * `/login?mfa=<provider>` kèm cookie bước chờ.
  */
 export function LoginPage() {
   const { navigate } = useRouter();
@@ -62,13 +84,15 @@ export function LoginPage() {
   const safeReturnTo = resolveSafeReturnTo(searchParams.get("returnTo"));
   const resetSuccess = searchParams.get("reset") === "success";
   const oauthError = searchParams.get("error");
+  // Quay về từ GitHub/Google với tài khoản bật MFA: vào thẳng bước nhập mã.
+  const oauthMfa = searchParams.get("mfa");
 
   const session = useAuthStore((s) => s.session);
   const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
-  const completeMfaLogin = useAuthStore((s) => s.completeMfaLogin);
   const providers = useAuthProviders();
 
-  const [step, setStep] = useState<"credentials" | "mfa">("credentials");
+  const [step, setStep] = useState<"credentials" | "mfa">(oauthMfa ? "mfa" : "credentials");
+  const [useRecovery, setUseRecovery] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   // Ô chỉ đọc tới khi người dùng bấm vào: trình duyệt không tự điền tài khoản đã lưu lúc mở
@@ -146,8 +170,15 @@ export function LoginPage() {
 
     authApi
       .login(email.trim(), password, remember)
-      .then((me) => {
-        const s = applyRemoteSession(me, remember);
+      .then((res) => {
+        if (isMfaRequired(res)) {
+          setStep("mfa");
+          setOtp("");
+          setUseRecovery(false);
+          focusField("login-otp");
+          return;
+        }
+        const s = applyRemoteSession(res, remember);
         toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
         finishLogin();
       })
@@ -162,7 +193,11 @@ export function LoginPage() {
     event.preventDefault();
     if (submitting) return;
 
-    const otpErr = validateOtp(otp);
+    const otpErr = useRecovery
+      ? otp.trim()
+        ? null
+        : "Vui lòng nhập mã khôi phục."
+      : validateOtp(otp);
 
     if (otpErr) {
       setFieldErrors({ otp: otpErr });
@@ -175,17 +210,26 @@ export function LoginPage() {
     setFormError(null);
     setSubmitting(true);
 
-    timerRef.current = window.setTimeout(() => {
-      setSubmitting(false);
-      const res = completeMfaLogin(email, otp.trim(), remember);
-      if (!res.ok) {
-        setFormError(res.error);
-        focusField("login-otp");
-        return;
-      }
-      toast.success("Xác thực MFA thành công", `Chào mừng ${res.session.name}`);
-      finishLogin();
-    }, 40);
+    authApi
+      .verifyMfa(useRecovery ? { recovery_code: otp.trim() } : { code: otp.trim() })
+      .then((me) => {
+        const s = applyRemoteSession(me, remember);
+        toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
+        finishLogin();
+      })
+      .catch((err: unknown) => {
+        const { text, expired } = mfaErrorMessage(err);
+        setFormError(text);
+        setOtp("");
+        if (expired) {
+          setStep("credentials");
+          setUseRecovery(false);
+          focusField("login-email");
+        } else {
+          focusField("login-otp");
+        }
+      })
+      .finally(() => setSubmitting(false));
   }
 
   // Tiến độ cho nền: email + mật khẩu hợp lệ sáng tới 75%; bước MFA sáng nốt theo số OTP.
@@ -222,7 +266,7 @@ export function LoginPage() {
               </CardTitle>
               <CardDescription>
                 {step === "mfa"
-                  ? "Tài khoản này đang bật MFA. Nhập mã OTP 6 chữ số để hoàn tất đăng nhập."
+                  ? "Tài khoản này đang bật xác thực 2 lớp. Nhập mã từ ứng dụng xác thực để hoàn tất đăng nhập."
                   : "Vào workspace để mở các repo đã quét và Explorer."}
               </CardDescription>
             </CardHeader>
@@ -383,25 +427,36 @@ export function LoginPage() {
                     <div className="ce-auth-otp-hint">
                       <ShieldCheckIcon size={17} />
                       <span>
-                        Tài khoản <strong>{email.trim()}</strong> đang bật MFA. Nhập mã OTP 6 chữ số{" "}
-                        <code className="site-mono">{MOCK_MFA_CODE}</code> để xác thực mô phỏng.
+                        {useRecovery
+                          ? "Nhập một mã khôi phục bạn đã lưu khi bật xác thực 2 lớp. Mỗi mã chỉ dùng được một lần."
+                          : "Mở Microsoft Authenticator, Google Authenticator hoặc ứng dụng bạn đã dùng khi bật, rồi nhập mã 6 chữ số đang hiện."}
+                        {email.trim() ? (
+                          <>
+                            {" "}
+                            Tài khoản: <strong>{email.trim()}</strong>.
+                          </>
+                        ) : null}
                       </span>
                     </div>
 
                     <InputField
                       id="login-otp"
-                      label="Mã OTP 6 chữ số"
+                      label={useRecovery ? "Mã khôi phục" : "Mã 6 chữ số"}
                       type="text"
-                      inputMode="numeric"
+                      inputMode={useRecovery ? "text" : "numeric"}
                       autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="246810"
+                      maxLength={useRecovery ? 11 : 6}
+                      placeholder={useRecovery ? "XXXXX-XXXXX" : "123456"}
                       required
-                      leftIcon={<ShieldCheckIcon size={16} />}
+                      leftIcon={useRecovery ? <KeyIcon size={16} /> : <ShieldCheckIcon size={16} />}
                       value={otp}
                       error={fieldErrors.otp}
                       onChange={(e) => {
-                        setOtp(e.target.value.replace(/\D/g, "").slice(0, 6));
+                        setOtp(
+                          useRecovery
+                            ? e.target.value.toUpperCase()
+                            : e.target.value.replace(/\D/g, "").slice(0, 6),
+                        );
                         if (fieldErrors.otp) {
                           setFieldErrors((prev) => ({ ...prev, otp: null }));
                         }
@@ -415,7 +470,21 @@ export function LoginPage() {
                       fullWidth
                       loading={submitting}
                     >
-                      {submitting ? "Đang xác thực MFA..." : "Xác nhận mã OTP"}
+                      {submitting ? "Đang xác thực..." : "Xác nhận"}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setUseRecovery((v) => !v);
+                        setOtp("");
+                        setFieldErrors({});
+                        focusField("login-otp");
+                      }}
+                    >
+                      {useRecovery ? "Dùng mã từ ứng dụng xác thực" : "Mất điện thoại? Dùng mã khôi phục"}
                     </Button>
 
                     <Button
@@ -425,6 +494,8 @@ export function LoginPage() {
                       leftIcon={<ArrowLeftIcon size={15} />}
                       onClick={() => {
                         setStep("credentials");
+                        setOtp("");
+                        setUseRecovery(false);
                         setFieldErrors({});
                         setFormError(null);
                         focusField("login-email");

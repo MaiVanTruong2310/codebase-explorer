@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from ...auth import notify
+from ...auth import mfa, notify
 from ...auth.audit import record
 from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
@@ -62,7 +62,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  auth="session" if who.session is not None else "test-account",
                  onboarding=_onboarding_step(step),
                  profile_missing=profile_gaps(user, has_workspace=has_workspace),
-                 email_verified=user.email_verified_at is not None)
+                 email_verified=user.email_verified_at is not None,
+                 mfa_enabled=mfa.is_enabled(session, user.id))
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:

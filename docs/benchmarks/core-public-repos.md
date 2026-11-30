@@ -76,3 +76,26 @@ Trên cả 4 repo, khoảng cách `trace` trả về bằng khoảng cách `test
 - Vòng import: django có 17 vòng, vòng lớn nhất 168 file. Con số tính cả import đặt trong hàm
   để tránh vòng lúc nạp module, nên cao hơn số vòng gây lỗi thật.
 - Chưa đo bộ nhớ, và chưa đo repo lớn hơn django.
+
+## Thay đổi giữa hai lần quét (3c, pipeline 6)
+
+Đo ngày 2026-11-29 trên django `a2a0b4f` (47.512 node, 91.605 cạnh), Postgres 16 trong Docker
+trên máy dev Windows, DB test. Mỗi số đo một lần, máy đã chạy repo này trước đó (I/O ấm).
+
+| Bước | Thời gian |
+|---|---|
+| `analyze` (gồm hash) | 26,1–27,8 s |
+| Riêng hash thân node (46.829 node có hash) | 0,69–0,75 s |
+| `snapshot`: đọc node cũ trước khi ghi đè | 0,97 s |
+| `diff` | 0,11 s (329 dòng) |
+| `record_changes`: xoá và ghi `scan_changes` | 0,20 s |
+| `scan_updates` (truy vấn API, `limit=2000`) | 27–46 ms |
+| `write_graph` (để so, không đổi so với main) | 22,6–27,2 s (main: 21,8–25,7 s) |
+
+Phần 3c thêm khoảng 2 s vào một lần quét lại, chủ yếu là đọc lại node cũ và tính hash. Lần
+`diff` này dùng bản mới giả lập (đổi hash của 1% hàm và method), không phải một commit thật.
+
+**Vấn đề có từ trước, chưa xử lý:** gọi `scan_repo` trên django vào DB test không xong trong
+280 s, với cả code của `main` lẫn nhánh này, trong khi `analyze` + `write_graph` gọi trực tiếp
+chỉ mất khoảng 50 s. Lúc treo, server Postgres chạy 100% CPU ở câu `INSERT INTO edges`. Chưa
+tìm ra nguyên nhân; bảng trên ghi lại số đo không qua `scan_repo`.

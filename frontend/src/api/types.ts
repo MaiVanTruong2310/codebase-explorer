@@ -71,7 +71,52 @@ export interface Repo {
   /** Commit mà đồ thị hiện có được dựng từ đó; null nếu thư mục không phải repo git. */
   commit_sha: string | null;
   pipeline_version: string | null;
+  /** Tóm tắt thay đổi so với lần quét trước (backend worker/scan_changes.py). */
+  changes_summary?: ScanChangesSummary | null;
   created_at: string;
+}
+
+export type ScanChangeKind = "added" | "modified" | "removed";
+
+/** `repos.changes_summary`: lần quét gần nhất so với lần trước. */
+export interface ScanChangesSummary {
+  /** true: lần quét đầu tiên, chưa có gì để so. */
+  baseline: boolean;
+  from_commit: string | null;
+  to_commit: string | null;
+  from_pipeline: string | null;
+  to_pipeline: string | null;
+  /** false: lần trước chưa có hash thân node nên chưa biết node nào đã sửa. */
+  modified_known: boolean;
+  counts: Record<ScanChangeKind, number>;
+}
+
+/** GET /repos/{id}/updates (khớp `RepoUpdatesOut`). */
+export interface RepoUpdates {
+  source: "github" | "local";
+  current_commit: string | null;
+  latest_commit: string | null;
+  /** null: không biết (thư mục không phải repo git, GitHub lỗi hoặc giới hạn tốc độ). */
+  has_update: boolean | null;
+  checked_at: string;
+  error: string | null;
+}
+
+export interface ScanChange {
+  node_id: string;
+  change: ScanChangeKind;
+  kind: NodeKind;
+  name: string;
+  path: string;
+  line: number | null;
+}
+
+/** GET /repos/{id}/scan-changes (khớp `ScanUpdatesOut`). */
+export interface ScanUpdates {
+  summary: ScanChangesSummary | null;
+  items: ScanChange[];
+  total: number;
+  limitations: string[];
 }
 
 export interface NodeInfo {

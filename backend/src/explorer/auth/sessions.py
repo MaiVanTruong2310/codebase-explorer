@@ -38,9 +38,11 @@ def now() -> datetime:
 
 
 def create_session(db: Session, user: User, *, remember: bool, user_agent: str | None,
-                   tenant_id: uuid.UUID | None = None) -> tuple[str, AuthSession]:
+                   tenant_id: uuid.UUID | None = None,
+                   mfa_verified: bool = False) -> tuple[str, AuthSession]:
     """Tạo phiên mới (luôn mới sau khi đăng nhập, chống session fixation). `tenant_id`: workspace
-    mở sẵn; bỏ trống thì vào workspace tham gia gần nhất (xem auth/workspaces.py)."""
+    mở sẵn; bỏ trống thì vào workspace tham gia gần nhất (xem auth/workspaces.py).
+    `mfa_verified`: phiên tạo sau khi đã nhập đúng mã xác thực 2 lớp (auth/mfa.py)."""
     from .workspaces import default_workspace  # tránh import vòng
 
     settings = get_settings()
@@ -49,7 +51,8 @@ def create_session(db: Session, user: User, *, remember: bool, user_agent: str |
     raw, digest = new_token()
     row = AuthSession(tenant_id=tenant_id or default_workspace(db, user.id), user_id=user.id,
                       token_hash=digest, user_agent=(user_agent or "")[:300] or None,
-                      expires_at=now() + ttl)
+                      expires_at=now() + ttl,
+                      mfa_verified_at=now() if mfa_verified else None)
     db.add(row)
     user.last_login_at = now()
     db.flush()

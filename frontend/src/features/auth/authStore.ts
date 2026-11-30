@@ -68,6 +68,8 @@ export interface RemoteMe {
   profile_missing?: ProfileGap[];
   /** Email đã xác minh chưa (backend auth/email_flow.py). */
   email_verified?: boolean;
+  /** Đã bật xác thực 2 lớp bằng ứng dụng Authenticator chưa (backend auth/mfa.py). */
+  mfa_enabled?: boolean;
 }
 
 export type ProfileGap = "workspace" | "name" | "terms";
@@ -846,6 +848,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       tenantSlug: me.tenant_slug ?? "",
       jobTitle: me.job_title ?? "",
       isActive: true,
+      // Trạng thái MFA thật từ backend; mã khôi phục không bao giờ lưu trên trình duyệt.
+      mfaEnabled: me.mfa_enabled ?? false,
+      recoveryCodes: [],
     };
     const users = existing
       ? get().users.map((u) => (u.id === me.id ? user : u))

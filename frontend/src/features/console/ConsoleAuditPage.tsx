@@ -41,6 +41,11 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "account.password_changed": "Đổi mật khẩu",
   "account.password_reset": "Đặt lại mật khẩu",
   "account.reclaimed": "Lấy lại tài khoản",
+  "account.mfa_enabled": "Bật xác thực 2 lớp",
+  "account.mfa_disabled": "Tắt xác thực 2 lớp",
+  "account.mfa_recovery_used": "Dùng mã khôi phục",
+  "account.mfa_recovery_regenerated": "Tạo lại mã khôi phục",
+  "account.mfa_challenge_locked": "Khoá bước nhập mã (sai nhiều lần)",
 };
 
 /** Sự kiện cần chú ý: tô màu cảnh báo. */

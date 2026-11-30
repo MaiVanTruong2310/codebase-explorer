@@ -332,5 +332,8 @@ Khác hoặc thêm so với mục 2:
 - `POST /api/auth/register` trả 409 khi email đã có tài khoản, nên lộ việc email đã đăng ký.
   Muốn tránh thì phải xác minh email trước, việc này cần dịch vụ gửi email.
 
-Chưa làm trong cách A: MFA, quên mật khẩu, xác minh email, đặt mật khẩu cho tài khoản chỉ có
+Chưa làm trong cách A: quên mật khẩu, xác minh email, đặt mật khẩu cho tài khoản chỉ có
 GitHub/Google, API đổi tên công ty, MCP token, và nối các trang console còn lại vào API.
+
+Xác thực 2 lớp bằng ứng dụng Authenticator (TOTP) đã làm, tùy chọn cho mọi gói: xem
+`docs/design/mfa-totp-plan.md`. Bắt buộc MFA theo workspace (Teams/Enterprise) chưa làm.

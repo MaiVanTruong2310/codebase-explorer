@@ -20,6 +20,7 @@ from ..core.config import get_settings
 from ..github.tarball import GitHubSourceError, fetch_snapshot
 from ..store.models import Repo
 from ..tenancy import RepoScope
+from .scan_changes import record_changes, snapshot
 
 READY = "ready"
 FAILED = "failed"
@@ -51,7 +52,10 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
     session.commit()
     try:
         graph, commit = _analyze_source(repo, limits)
+        # Chụp đồ thị cũ trước khi ghi đè để biết node nào thêm, sửa, xoá (scan_changes.py).
+        previous = snapshot(scope)
         write_graph(scope, graph)
+        summary = record_changes(scope, previous, graph, commit)
     except (NotADirectoryError, RepoTooLargeError, GitHubSourceError) as exc:
         session.rollback()
         repo.status, repo.error = FAILED, str(exc)
@@ -65,5 +69,6 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
         raise
     repo.status, repo.stats, repo.scanned_at = READY, graph.stats, datetime.now(UTC)
     repo.commit_sha, repo.pipeline_version = commit, PIPELINE_VERSION
+    repo.changes_summary = summary
     session.commit()
     return graph

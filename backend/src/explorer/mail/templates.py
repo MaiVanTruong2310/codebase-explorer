@@ -186,3 +186,51 @@ def password_changed(to: str, name: str, via_reset: bool, link: str) -> MailMess
                    note="Nếu chính bạn đổi mật khẩu, không cần làm gì thêm.")
     return MailMessage(to=to, subject=_subject(f"Mật khẩu {PRODUCT} của bạn đã thay đổi"),
                        text=text, html=html, kind="password_changed")
+
+
+def mfa_changed(to: str, name: str, enabled: bool, link: str) -> MailMessage:
+    """Báo bật hoặc tắt xác thực 2 lớp. `link` trỏ tới trang bảo mật của tài khoản."""
+    greeting = _greeting(name)
+    what = "đã được bật" if enabled else "đã bị tắt"
+    detail = ("Từ nay mỗi lần đăng nhập cần thêm mã 6 số từ ứng dụng Authenticator. Các phiên "
+              "đăng nhập khác đã bị đăng xuất." if enabled
+              else "Từ nay đăng nhập chỉ cần mật khẩu hoặc GitHub/Google.")
+    text = _plain(greeting,
+                  f"Xác thực 2 lớp của tài khoản {PRODUCT} {what}. {detail}",
+                  f"Nếu không phải bạn, hãy đổi mật khẩu và kiểm tra tài khoản ngay: {link}")
+    title = f"Xác thực 2 lớp {what}"
+    html = _render(title=title, kicker="Bảo mật",
+                   preheader="Nếu không phải bạn, hãy kiểm tra tài khoản ngay.",
+                   paragraphs=[escape(greeting),
+                               (f"Xác thực 2 lớp của tài khoản {escape(PRODUCT)} {what}. "
+                                f"{escape(detail)}")],
+                   callout="Nếu không phải bạn, hãy đổi mật khẩu và kiểm tra tài khoản ngay.",
+                   button_text="Mở trang bảo mật", link=link,
+                   tone="security" if enabled else "danger",
+                   note="Nếu chính bạn thực hiện, không cần làm gì thêm.")
+    return MailMessage(to=to, subject=_subject(f"{title} cho tài khoản {PRODUCT}"),
+                       text=text, html=html,
+                       kind="mfa_enabled" if enabled else "mfa_disabled")
+
+
+def mfa_recovery_used(to: str, name: str, left: int, link: str) -> MailMessage:
+    """Báo vừa đăng nhập hoặc thao tác bằng một mã khôi phục; `left` là số mã còn lại."""
+    greeting = _greeting(name)
+    remain = f"Bạn còn {left} mã khôi phục chưa dùng."
+    text = _plain(greeting,
+                  f"Một mã khôi phục của tài khoản {PRODUCT} vừa được dùng. {remain}",
+                  "Nếu bạn mất ứng dụng Authenticator, hãy tắt rồi bật lại xác thực 2 lớp trên "
+                  f"thiết bị mới và tạo bộ mã khôi phục mới: {link}",
+                  "Nếu không phải bạn, hãy đổi mật khẩu ngay.")
+    html = _render(title="Mã khôi phục vừa được dùng", kicker="Bảo mật",
+                   preheader=remain,
+                   paragraphs=[escape(greeting),
+                               (f"Một mã khôi phục của tài khoản {escape(PRODUCT)} vừa được "
+                                f"dùng. {escape(remain)}"),
+                               ("Nếu bạn mất ứng dụng Authenticator, hãy tắt rồi bật lại xác "
+                                "thực 2 lớp trên thiết bị mới và tạo bộ mã khôi phục mới.")],
+                   callout="Nếu không phải bạn, hãy đổi mật khẩu ngay.",
+                   button_text="Mở trang bảo mật", link=link, tone="danger",
+                   note="Mỗi mã khôi phục chỉ dùng được một lần.")
+    return MailMessage(to=to, subject=_subject(f"Mã khôi phục {PRODUCT} vừa được dùng"),
+                       text=text, html=html, kind="mfa_recovery_used")

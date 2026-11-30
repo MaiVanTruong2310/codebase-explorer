@@ -21,7 +21,7 @@ from fastapi import (
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from ...auth import notify
+from ...auth import mfa, notify
 from ...auth.accounts import AccountError, authenticate, create_tenant_with_admin
 from ...auth.audit import record
 from ...auth.email_flow import (
@@ -65,6 +65,7 @@ from ..auth_schemas import (
     InvitePreview,
     LoginIn,
     MeOut,
+    MfaRequiredOut,
     RegisterIn,
     ResetPasswordIn,
     TokenIn,
@@ -80,6 +81,7 @@ from ..deps import (
     client_ip,
 )
 from .me import me_out
+from .mfa import set_challenge_cookie
 
 router = APIRouter(tags=["auth"])
 
@@ -92,10 +94,12 @@ def _set_session_cookie(response: Response, raw: str, remember: bool) -> None:
 
 
 def _start_session(db: Session, request: Request, response: Response, user: User,
-                   remember: bool = True, tenant_id: uuid.UUID | None = None) -> MeOut:
+                   remember: bool = True, tenant_id: uuid.UUID | None = None,
+                   mfa_verified: bool = False) -> MeOut:
     """Tạo phiên mới, mở sẵn `tenant_id` (hoặc workspace tham gia gần nhất)."""
     raw, row = create_session(db, user, remember=remember,
-                              user_agent=request.headers.get("user-agent"), tenant_id=tenant_id)
+                              user_agent=request.headers.get("user-agent"), tenant_id=tenant_id,
+                              mfa_verified=mfa_verified)
     db.commit()
     _set_session_cookie(response, raw, remember)
     current = active_membership(db, row.tenant_id, user.id)
@@ -192,7 +196,9 @@ def reset_password_with_token(body: ResetPasswordIn, request: Request, session: 
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, response: Response, session: SessionDep,
-          limiter: LimiterDep) -> MeOut:
+          limiter: LimiterDep) -> MeOut | MfaRequiredOut:
+    """Đăng nhập bằng email và mật khẩu. Tài khoản bật xác thực 2 lớp thì chưa tạo phiên:
+    trả `mfa_required` và cookie bước chờ, giao diện hỏi mã rồi gọi `/auth/mfa/verify`."""
     email_key = f"email:{body.email.strip().lower()}"
     ip_key = f"ip:{request.client.host if request.client else '-'}"
     if limiter.blocked(email_key, ip_key):
@@ -203,6 +209,11 @@ def login(body: LoginIn, request: Request, response: Response, session: SessionD
         limiter.fail(email_key, ip_key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "email hoặc mật khẩu không đúng")
     limiter.reset(email_key)
+    if mfa.is_enabled(session, user.id):
+        raw = mfa.create_challenge(session, user, method="password", remember=body.remember)
+        session.commit()
+        set_challenge_cookie(response, raw)
+        return MfaRequiredOut(expires_in=int(mfa.CHALLENGE_TTL.total_seconds()))
     return _start_session(session, request, response, user, body.remember)
 
 
@@ -401,6 +412,18 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
         # Nhận lời mời khi workspace đã hết seat (hạ gói sau khi mời).
         db.rollback()
         return _redirect(fail_path, error="invite_seat_limit")
+    if mfa.is_enabled(db, result.user.id):
+        # Tài khoản bật xác thực 2 lớp: chưa tạo phiên, về trang đăng nhập để nhập mã.
+        try:
+            raw_challenge = mfa.create_challenge(db, result.user, method=provider,
+                                                 remember=True, tenant_id=result.tenant_id)
+        except mfa.MfaUnavailableError:
+            db.rollback()
+            return _redirect(fail_path, error="mfa_unavailable")
+        db.commit()
+        response = _redirect("/login", mfa=provider)
+        set_challenge_cookie(response, raw_challenge)
+        return response
     # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me. Luôn về
     # /welcome: trang này nạp hồ sơ, hỏi thêm thông tin nếu tài khoản còn thiếu, rồi chuyển
     # vào console. Không về /app (Demo Sandbox, dữ liệu mẫu) và không về thẳng /console vì
