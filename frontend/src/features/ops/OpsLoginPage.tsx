@@ -29,6 +29,10 @@ export function OpsLoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  // Chỉ lấy chữ số lúc gửi, không lọc khi đang gõ: bộ gõ tiếng Việt (Unikey, EVKey kiểu VNI)
+  // gửi chuỗi xoá rồi gõ lại, ô lọc từng ký tự sẽ nuốt mất phím; mã dán dạng "123 456" cũng
+  // không bị cắt.
+  const digits = code.replace(/\D/g, "");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -53,7 +57,7 @@ export function OpsLoginPage() {
     if (submitting) return;
     setSubmitting(true);
     setError(null);
-    const result = await login(email, password, code);
+    const result = await login(email, password, digits);
     setSubmitting(false);
     setCode("");
     if (result.ok) {
@@ -119,10 +123,10 @@ export function OpsLoginPage() {
           type="text"
           inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={6}
+          maxLength={20}
           placeholder="6 chữ số từ ứng dụng Authenticator"
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          onChange={(e) => setCode(e.target.value)}
           leftIcon={<ShieldCheckIcon size={16} />}
           required
         />
@@ -130,7 +134,7 @@ export function OpsLoginPage() {
           type="submit"
           fullWidth
           loading={submitting}
-          disabled={unconfigured || !email || !password || code.length !== 6}
+          disabled={unconfigured || !email || !password || digits.length !== 6}
         >
           Đăng nhập
         </Button>
