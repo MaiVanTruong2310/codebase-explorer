@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from explorer.core.config import Settings
 from explorer.mail import LogMailer, ResendMailer, make_mailer, templates
+from explorer.mail.sender import OUTBOX_LIMIT
 
 MSG = templates.verify_email("an@x.vn", "An", "https://app.test/verify-email?token=abc", 24)
 
@@ -34,7 +35,47 @@ def test_resend_mailer_posts_message() -> None:
         {"name": "kind", "value": "verify_email"}]
 
 
-def test_resend_mailer_reports_failure_without_raising(caplog: pytest.LogCaptureFixture) -> None:
+def test_resend_mailer_retries_transient_errors_with_same_idempotency_key(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("explorer.mail.sender.RETRY_DELAY_SECONDS", 0.0)
+    seen: list[httpx.Request] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(503, json={"message": "unavailable"})
+        return httpx.Response(200, json={"id": "e1"})
+
+    mailer = ResendMailer(SecretStr("re_k"), "x@y.z", transport=httpx.MockTransport(flaky))
+    assert mailer.send(MSG) is True
+    assert len(seen) == 2
+    keys = {r.headers["idempotency-key"] for r in seen}
+    assert len(keys) == 1  # lần thử lại không gửi trùng thư
+
+
+def test_resend_mailer_does_not_retry_permanent_errors() -> None:
+    seen: list[httpx.Request] = []
+
+    def forbidden(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(403, json={"message": "only your own email address"})
+
+    mailer = ResendMailer(SecretStr("re_k"), "x@y.z", transport=httpx.MockTransport(forbidden))
+    assert mailer.send(MSG) is False
+    assert len(seen) == 1
+
+
+def test_log_mailer_outbox_is_bounded() -> None:
+    mailer = LogMailer()
+    for _ in range(OUTBOX_LIMIT + 50):
+        mailer.send(MSG)
+    assert len(mailer.outbox) == OUTBOX_LIMIT
+
+
+def test_resend_mailer_reports_failure_without_raising(
+        caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("explorer.mail.sender.RETRY_DELAY_SECONDS", 0.0)
+
     def rejected(_r: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"message": "domain is not verified"})
 
@@ -89,3 +130,28 @@ def test_notification_templates_escape_and_label_roles() -> None:
         assert "Một quản trị viên" in msg.text and link in msg.text
     pw = templates.password_changed("a@x.vn", "", True, "https://app.test/forgot-password")
     assert "đặt lại qua link" in pw.text and pw.kind == "password_changed"
+
+
+def test_templates_use_zerosalary_theme() -> None:
+    assert "ZeroSalary" in MSG.html and "Codebase Explorer" in MSG.html
+    assert "/email/logo.png" in MSG.html and "<!doctype html>" in MSG.html
+    assert "ZeroSalary" in MSG.text  # chữ ký ở bản chữ thường
+    assert "token=abc" in MSG.html and "token=abc" in MSG.text
+
+
+def test_every_template_has_single_line_subject_and_escapes_workspace() -> None:
+    link = "https://app.test/x"
+    evil = "Evil\r\nBcc: x@y.z <b>"
+    msgs = [templates.invite("a@x.vn", "A", evil, "admin", link, 7),
+            templates.role_changed("a@x.vn", evil, "admin", "developer", "A", link),
+            templates.member_deactivated("a@x.vn", evil, "A", link),
+            templates.member_removed("a@x.vn", evil, "A", link)]
+    for msg in msgs:
+        assert "\n" not in msg.subject and "\r" not in msg.subject
+        assert "<b>" not in msg.html
+
+
+def test_ttl_is_shown_in_natural_units() -> None:
+    assert "1 giờ" in templates.reset_password("a@x.vn", "", "https://l", 60).text
+    assert "45 phút" in templates.reset_password("a@x.vn", "", "https://l", 45).text
+    assert "1 ngày" in templates.verify_email("a@x.vn", "", "https://l", 24).text

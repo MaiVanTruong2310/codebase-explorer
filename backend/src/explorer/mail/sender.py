@@ -15,6 +15,8 @@ vào log ở bản "resend".
 from __future__ import annotations
 
 import logging
+import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -25,6 +27,13 @@ from ..core.config import Settings
 
 log = logging.getLogger(__name__)
 RESEND_URL = "https://api.resend.com/emails"
+# Số thư LogMailer giữ lại cho test; bản chạy lâu không để danh sách (có token trong link) phình
+# mãi trong bộ nhớ.
+OUTBOX_LIMIT = 200
+# Lỗi tạm thời đáng thử lại một lần: quá tốc độ (429) và lỗi phía Resend (5xx). Lỗi khác (sai
+# khoá, tên miền chưa xác minh, người nhận bị từ chối) thử lại cũng không đổi.
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+RETRY_DELAY_SECONDS = 1.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +59,7 @@ class LogMailer:
 
     def send(self, message: MailMessage) -> bool:
         self.outbox.append(message)
+        del self.outbox[:-OUTBOX_LIMIT]
         if self.show_content:
             log.info("[email:%s] tới %s | %s\n%s", message.kind, message.to, message.subject,
                      message.text)
@@ -70,21 +80,29 @@ class ResendMailer:
         payload = {"from": self._sender, "to": [message.to], "subject": message.subject,
                    "text": message.text, "html": message.html,
                    "tags": [{"name": "kind", "value": message.kind}]}
-        headers = {"Authorization": f"Bearer {self._key.get_secret_value()}"}
-        try:
-            with httpx.Client(transport=self._transport, timeout=10.0) as http:
-                res = http.post(RESEND_URL, json=payload, headers=headers)
-        except httpx.HTTPError as exc:
-            log.error("[email:%s] không gọi được Resend: %s", message.kind,
-                      type(exc).__name__)
-            return False
-        if res.status_code >= 300:
-            # Thân lỗi của Resend chỉ mô tả lỗi (tên miền chưa xác minh, sai khoá...), không
-            # chứa khoá; cắt ngắn để log gọn.
-            log.error("[email:%s] Resend trả %s: %s", message.kind, res.status_code,
-                      res.text[:300])
-            return False
-        return True
+        # Cùng một khoá cho cả hai lần gọi: nếu lần đầu Resend đã nhận mà phản hồi bị mất, lần
+        # thử lại không gửi trùng thư.
+        headers = {"Authorization": f"Bearer {self._key.get_secret_value()}",
+                   "Idempotency-Key": str(uuid.uuid4())}
+        for attempt in (1, 2):
+            try:
+                with httpx.Client(transport=self._transport, timeout=10.0) as http:
+                    res = http.post(RESEND_URL, json=payload, headers=headers)
+            except httpx.HTTPError as exc:
+                log.error("[email:%s] không gọi được Resend (lần %d): %s", message.kind,
+                          attempt, type(exc).__name__)
+            else:
+                if res.status_code < 300:
+                    return True
+                # Thân lỗi của Resend chỉ mô tả lỗi (tên miền chưa xác minh, sai khoá...),
+                # không chứa khoá; cắt ngắn để log gọn.
+                log.error("[email:%s] Resend trả %s (lần %d): %s", message.kind,
+                          res.status_code, attempt, res.text[:300])
+                if res.status_code not in RETRY_STATUSES:
+                    return False
+            if attempt == 1:
+                time.sleep(RETRY_DELAY_SECONDS)
+        return False
 
 
 def make_mailer(settings: Settings) -> Mailer:

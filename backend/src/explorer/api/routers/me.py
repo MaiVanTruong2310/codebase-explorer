@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from ...auth import notify
 from ...auth.audit import record
-from ...auth.email_flow import is_verified, send_verification
+from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.onboarding import (
     OnboardingError,
@@ -158,8 +158,9 @@ def resend_verification(request: Request, session: SessionDep, account: AccountD
     if not limiter.allow(f"verify:{user.email.lower()}", client_ip(request)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             "đã gửi nhiều thư, thử lại sau ít phút")
-    sent = send_verification(session, mailer, user)
-    session.commit()
+    message = prepare_verification(session, user)
+    session.commit()  # token đã vào DB rồi mới gửi thư mang link của nó
+    sent = mailer.send(message) if message is not None else False
     return {"sent": sent}
 
 

@@ -25,7 +25,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..mail import Mailer, templates
+from ..mail import Mailer, MailMessage, templates
 from ..store.models import EmailToken, Invite, Tenant, User
 from .accounts import AccountError, find_user_by_email, normalize_email
 from .passwords import hash_password
@@ -79,14 +79,24 @@ def consume_token(db: Session, raw: str, purpose: str) -> User | None:
     return user
 
 
-def send_verification(db: Session, mailer: Mailer, user: User) -> bool:
-    """Gửi (lại) link xác minh. Email đã xác minh thì không gửi, trả False."""
+def prepare_verification(db: Session, user: User) -> MailMessage | None:
+    """Tạo token xác minh (chưa commit) và dựng thư; None khi email đã xác minh.
+
+    Người gọi phải commit RỒI mới gửi thư: gửi trước khi commit thì lỡ commit hỏng, thư mang
+    link không có token nào trong DB; và cuộc gọi mạng tới nhà cung cấp email không được chạy
+    khi giao dịch DB còn mở."""
     if is_verified(user):
-        return False
+        return None
     hours = get_settings().email_verify_ttl_hours
     raw = issue_token(db, user, VERIFY, timedelta(hours=hours))
-    return mailer.send(templates.verify_email(user.email, user.name,
-                                              _link("/verify-email", raw), hours))
+    return templates.verify_email(user.email, user.name, _link("/verify-email", raw), hours)
+
+
+def send_verification(db: Session, mailer: Mailer, user: User) -> bool:
+    """Gửi (lại) link xác minh ngay. Email đã xác minh thì không gửi, trả False. Chỉ dùng khi
+    giao dịch đã commit hoặc không cần commit (xem `prepare_verification`)."""
+    message = prepare_verification(db, user)
+    return mailer.send(message) if message is not None else False
 
 
 def verify_email(db: Session, raw: str) -> User | None:
@@ -96,20 +106,29 @@ def verify_email(db: Session, raw: str) -> User | None:
     return user
 
 
-def request_password_reset(db: Session, mailer: Mailer, email: str) -> None:
-    """Gửi link đặt lại mật khẩu nếu email có tài khoản đang hoạt động. Không báo kết quả cho
-    người gọi (không lộ email nào đã đăng ký)."""
+def prepare_password_reset(db: Session, email: str) -> MailMessage | None:
+    """Tạo token đặt lại mật khẩu (chưa commit) và dựng thư; None nếu email không có tài khoản
+    đang hoạt động. Người gọi commit rồi gửi thư SAU khi đã trả lời, để thời gian phản hồi
+    không khác nhau giữa email có và không có tài khoản (không lộ email nào đã đăng ký)."""
     try:
         address = normalize_email(email)
     except AccountError:
-        return
+        return None
     user = find_user_by_email(db, address)
     if user is None or not user.is_active:
-        return
+        return None
     minutes = get_settings().password_reset_ttl_minutes
     raw = issue_token(db, user, RESET, timedelta(minutes=minutes))
-    mailer.send(templates.reset_password(user.email, user.name,
-                                         _link("/reset-password", raw), minutes))
+    return templates.reset_password(user.email, user.name, _link("/reset-password", raw),
+                                    minutes)
+
+
+def request_password_reset(db: Session, mailer: Mailer, email: str) -> None:
+    """Gửi ngay link đặt lại mật khẩu nếu email có tài khoản đang hoạt động; không báo kết
+    quả cho người gọi. API dùng `prepare_password_reset` để gửi sau khi trả lời."""
+    message = prepare_password_reset(db, email)
+    if message is not None:
+        mailer.send(message)
 
 
 def reset_password(db: Session, raw: str, new_password: str) -> User | None:
