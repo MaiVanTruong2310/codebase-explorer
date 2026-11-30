@@ -52,6 +52,8 @@ export type AuditAction =
   | "repo.access_mode_changed"
   | "repo.access_granted"
   | "repo.access_revoked"
+  | "github.connected"
+  | "github.disconnected"
   | "account.password_changed"
   | "account.password_reset"
   | "account.reclaimed"

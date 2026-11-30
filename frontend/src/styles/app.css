@@ -1751,3 +1751,107 @@ button.trace-chip-btn.active {
   background: transparent;
   color: inherit;
 }
+
+/* Nguồn code qua GitHub App (features/github/GitHubSource.tsx) */
+.gh-connect,
+.gh-picker {
+  padding: 16px;
+  margin-bottom: 20px;
+}
+
+.gh-connect h2,
+.gh-picker h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.gh-connect-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.gh-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.gh-option-disabled {
+  opacity: 0.6;
+}
+
+.gh-option-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.gh-picker-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.gh-filter {
+  min-width: 220px;
+}
+
+.gh-repo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.gh-repo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.gh-repo-row + .gh-repo-row {
+  border-top: 1px solid var(--border);
+}
+
+.gh-repo-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gh-manage {
+  margin-top: 12px;
+}
+
+.gh-manage ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+@media (max-width: 720px) {
+  .gh-connect-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gh-filter {
+    min-width: 0;
+    width: 100%;
+  }
+}

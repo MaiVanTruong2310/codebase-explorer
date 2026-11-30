@@ -7,6 +7,8 @@ import type {
   Confidence,
   DeadCode,
   FileNeighbors,
+  GitHubRepos,
+  GitHubStatus,
   Graph,
   Impact,
   Me,
@@ -115,7 +117,17 @@ export const api = {
   repo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
   addRepo: (path: string, name?: string) =>
     request<Repo>("/repos", { method: "POST", body: JSON.stringify({ path, name: name || undefined }) }),
-  /** Quét repo GitHub công khai (POST /repos/github, khớp `RepoGitHubCreate`). */
+  /** Trạng thái kết nối GitHub App của workspace. */
+  githubStatus: () => request<GitHubStatus>("/github/status"),
+  /** Repo (kể cả private) mà GitHub App của workspace đọc được. Chỉ owner/admin. */
+  githubRepos: () => request<GitHubRepos>("/github/repos"),
+  /** Gỡ một installation khỏi workspace (không gỡ App trên GitHub). */
+  disconnectGitHub: async (installationId: number) => {
+    const res = await fetch(`/api/github/installations/${installationId}`, { method: "DELETE" });
+    if (!res.ok) throw new ApiError(res.status, res.statusText);
+  },
+  /** Quét repo GitHub (POST /repos/github, khớp `RepoGitHubCreate`). Repo private cần đã
+   * kết nối GitHub App; chưa kết nối thì lỗi 409 `github_not_connected`. */
   addGitHubRepo: (url: string, name?: string, ref?: string) =>
     request<Repo>("/repos/github", {
       method: "POST",

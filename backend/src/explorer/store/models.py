@@ -410,8 +410,37 @@ class Repo(Base):
     # Tóm tắt thay đổi của lần quét gần nhất so với lần trước (worker/scan_changes.py): commit
     # và pipeline của hai bản, số node thêm/sửa/xoá, giới hạn. None trước khi có lần quét lại.
     changes_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # Repo GitHub đọc qua GitHub App (kể cả private): installation dùng để xin token khi quét
+    # và khi đọc code, và id số của repo trên GitHub. None: repo công khai đọc không token.
+    github_installation_id: Mapped[int | None] = mapped_column(BigInteger)
+    github_repo_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
+
+
+class GitHubInstallation(Base):
+    """Một lần cài GitHub App được gắn vào workspace (docs/design/github-private-repos-plan.md).
+
+    Chỉ gắn sau khi xác minh bằng token của chính người dùng rằng installation thuộc tài khoản
+    GitHub của họ (không tin `installation_id` trên URL). Không lưu token nào: token của
+    installation được xin lại khi cần và hết hạn sau 1 giờ. Hiện chỉ nhận tài khoản cá nhân
+    (`account_type = 'User'`); organization làm sau.
+    """
+
+    __tablename__ = "github_installations"
+    __table_args__ = (Index("ix_github_installations_installation", "installation_id"),)
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    installation_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(BigInteger)
+    account_login: Mapped[str] = mapped_column(String(100))
+    account_type: Mapped[str] = mapped_column(String(20))
+    linked_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class RepoAccess(Base):

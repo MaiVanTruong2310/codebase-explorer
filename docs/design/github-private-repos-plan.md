@@ -1,0 +1,101 @@
+# Repo GitHub private và danh sách repo tự hiện (tài khoản cá nhân)
+
+Trạng thái: **đã làm phần C1** (cài App, gắn installation, quét repo private) trên nhánh
+`feature/github-app`. Phạm vi: tài khoản GitHub cá nhân. Organization làm sau, cùng cơ chế nhưng
+cần admin org duyệt và quyền theo team (cách C trong `auth-and-access.md`).
+
+## Quyết định (30/11/2026)
+
+- Dùng **GitHub App installation**, không xin OAuth scope `repo`. App chỉ xin `Contents: read`
+  và `Metadata: read`; người dùng tự chọn repo; không lưu token nào (token installation sống
+  1 giờ, chỉ giữ trong bộ nhớ tiến trình).
+- **Gần như bắt buộc kết nối nguồn code**: khi máy chủ đã cấu hình App, workspace chưa kết nối
+  thì trang Repo thay ô thêm repo bằng bước "Kết nối nguồn code" với hai lựa chọn: GitHub, hoặc
+  tải thư mục lên (đang tắt, ghi "Sắp có"). Backend trả 409 `github_not_connected` khi thêm repo
+  GitHub (kể cả công khai) lúc chưa kết nối. Repo đã có vẫn xem được.
+- Áp dụng cho mọi cách đăng nhập (Google, mật khẩu, GitHub): đăng nhập bằng GitHub không có
+  nghĩa là đã cho App đọc repo. Bước kết nối tự gắn danh tính GitHub nếu tài khoản chưa có.
+- **Repo private mặc định `access_mode = manual`**: chỉ owner/admin thấy, admin cấp thêm cho
+  thành viên ở "Thành viên & quyền repo".
+
+## Luồng kết nối
+
+1. Owner/admin bấm "Kết nối GitHub" → `GET /api/auth/github/install?step=install`: đặt cookie
+   state (gắn workspace đang chọn), chuyển tới `https://github.com/apps/<slug>/installations/new`.
+   "Đã cài App rồi?" dùng `step=authorize`, bỏ qua trang cài.
+2. GitHub quay về **Setup URL** `GET /api/auth/github/setup`, route này chuyển tiếp sang bước cấp
+   quyền OAuth của App với cùng state. Không tin `installation_id` trên URL.
+3. `GET /api/auth/github/callback` (chế độ `install`): đổi `code` lấy token của người dùng, đọc
+   danh tính và `GET /user/installations`. Chỉ gắn installation có `account.type = User` và
+   `account.id` trùng id GitHub của chính người đó. Token dùng xong bỏ.
+4. Về `/console/repos?github=connected` hoặc `?github_error=<mã>`.
+
+Mã lỗi: `github_state`, `github_denied`, `github_failed`, `github_forbidden` (không phải
+owner/admin), `github_app_disabled`, `github_not_installed`, `github_pending` (cài vào org cần
+duyệt), `github_linked_elsewhere` (GitHub đã gắn người khác), `already_linked` (tài khoản đã gắn
+GitHub khác).
+
+## Dữ liệu (migration `0016_github_installations`)
+
+- `github_installations (tenant_id, installation_id)`: account_id, account_login, account_type,
+  linked_by, created_at, suspended_at. Một installation có thể gắn vào nhiều workspace của
+  cùng người.
+- `repos.github_installation_id`, `repos.github_repo_id`: repo quét bằng token installation.
+  Không có khoá ngoại tới bảng trên, vì gỡ App không được xoá đồ thị đã quét.
+
+## Mã nguồn
+
+| Phần | File |
+|---|---|
+| JWT App, token installation (cache), liệt kê repo, `/user/installations` | `github/app_auth.py` |
+| Gắn, gỡ, tìm installation đọc được repo | `github/installations.py` |
+| Kiểm chữ ký webhook | `github/webhook_verify.py` |
+| Bước kết nối (install, setup, callback) | `api/routers/auth.py` |
+| `GET /github/status`, `GET /github/repos`, `DELETE /github/installations/{id}`, `POST /github/webhook` | `api/routers/github.py` |
+| Thêm repo qua App | `api/routers/repos.py::add_github_repo` |
+| Tải tarball, đọc file, kiểm commit mới bằng token | `github/tarball.py`, `github/contents.py`, `worker/upstream.py` |
+| Giao diện | `frontend/src/features/github/GitHubSource.tsx`, `pages/repos/ReposPage.tsx` |
+
+Tarball private lấy qua `GET /repos/{o}/{r}/tarball/{sha}`; GitHub chuyển hướng sang codeload
+với URL có chữ ký tạm, httpx bỏ header `Authorization` khi đổi host. File để xem code lấy qua
+API contents (`application/vnd.github.raw`) vì raw.githubusercontent không nhận token installation.
+
+Webhook xử lý `installation` deleted (gỡ khỏi mọi workspace, ghi nhật ký `github.disconnected`)
+và suspend/unsuspend. Đang xử lý trực tiếp trong request vì chưa có hàng đợi job.
+`/api/github/webhook` được miễn lớp HTTP Basic tạm thời (`api/access_gate.py`) vì có chữ ký riêng.
+
+## Cấu hình GitHub App (người dùng tự làm trên GitHub)
+
+Trên https://github.com/settings/apps (App đang dùng cho đăng nhập, hoặc App mới):
+
+- **Callback URL**: `{APP_BASE_URL}/api/auth/github/callback` (đã có cho đăng nhập).
+- **Setup URL**: `{APP_BASE_URL}/api/auth/github/setup`. Không bật "Request user authorization
+  (OAuth) during installation" (luồng tự làm bước này), có thể bật "Redirect on update".
+- **Webhook**: bật, URL `{API}/api/github/webhook`, đặt secret = `GITHUB_WEBHOOK_SECRET`.
+  Sự kiện: chỉ cần mặc định (installation).
+- **Permissions → Repository**: `Contents: Read-only`, `Metadata: Read-only`.
+- **Where can this GitHub App be installed?**: "Any account" để người dùng khác cài được.
+- Tạo **private key** (.pem) → `GITHUB_APP_PRIVATE_KEY`. Ghi `App ID` → `GITHUB_APP_ID`,
+  phần cuối URL `https://github.com/apps/<slug>` → `GITHUB_APP_SLUG`.
+
+`GITHUB_CLIENT_ID/SECRET` phải là của **cùng App** (client id GitHub App bắt đầu bằng `Iv`).
+Nếu đăng nhập đang dùng OAuth App (client id bắt đầu bằng `Ov`) thì phải đổi sang GitHub App.
+
+## Giới hạn hiện tại
+
+- Chỉ tài khoản cá nhân; installation của organization bị bỏ qua khi gắn.
+- Quét vẫn đồng bộ trong request; repo lớn có thể vượt timeout của proxy.
+- Liệt kê tối đa 1.000 repo mỗi installation (`MAX_PAGES`), có cờ `truncated`.
+- Chưa có webhook `push` để báo bản mới (vẫn hỏi GitHub khi mở repo, giữ 5 phút).
+- Gỡ App: đồ thị cũ vẫn xem được, nhưng quét lại và xem code báo lỗi "không còn quyền".
+
+## Để sau (ghi nhớ)
+
+- **Upload dự án** (zip/tarball từ máy người dùng) cho người không dùng GitHub. Nút đã có trong
+  bước "Kết nối nguồn code" nhưng đang tắt. Cần: giới hạn dung lượng theo gói, giải nén an toàn
+  dùng lại `discover/safe_extract.py`, nơi lưu file tạm, và cách đọc lại code cho `GET /code`
+  (hiện không lưu nội dung code trong DB).
+- Ô "thư mục repo" trên bản triển khai công khai: đường dẫn trỏ vào đĩa của server, không có ý
+  nghĩa với người dùng cuối. Nên đặt `LOCAL_SCAN_ENABLED=false` ở production.
+- GitHub organization (cách C), GitLab, Bitbucket.
+- Webhook `push` và hàng đợi job cho webhook.

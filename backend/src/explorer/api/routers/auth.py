@@ -6,7 +6,7 @@ from __future__ import annotations
 import secrets
 import uuid
 from typing import Annotated, Literal, Protocol
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import (
     APIRouter,
@@ -54,11 +54,16 @@ from ...auth.invites import (
 )
 from ...auth.onboarding import accept_terms
 from ...auth.passwords import WeakPasswordError
+from ...auth.rbac import is_admin
 from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
 from ...auth.workspaces import active_membership
 from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
+from ...github import app_auth
+from ...github.app_auth import GitHubApp, GitHubAppError
+from ...github.installations import link_installations
 from ...store.models import User
+from ...tenancy import TenantContext
 from ..auth_schemas import (
     ForgotPasswordIn,
     InviteAcceptIn,
@@ -74,6 +79,7 @@ from ..auth_schemas import (
 from ..deps import (
     Account,
     AccountDep,
+    AdminDep,
     LimiterDep,
     MailerDep,
     SendLimitDep,
@@ -317,7 +323,13 @@ def get_google() -> GoogleOAuth | None:
     return GoogleOAuth(settings) if settings.google_enabled else None
 
 
+def get_github_app() -> GitHubApp | None:
+    """Test thay dependency này để giả lập GitHub App."""
+    return app_auth.get_github_app()
+
+
 GitHubDep = Annotated[GitHubOAuth | None, Depends(get_github)]
+GitHubAppDep = Annotated[GitHubApp | None, Depends(get_github_app)]
 GoogleDep = Annotated[GoogleOAuth | None, Depends(get_google)]
 ModeParam = Query(default="login")
 InviteParam = Query(default=None, max_length=200)
@@ -445,9 +457,117 @@ def github_start(github: GitHubDep, mode: Literal["login", "link"] = ModeParam,
 
 @router.get("/auth/github/callback")
 def github_callback(request: Request, session: SessionDep, github: GitHubDep,
-                    code: str | None = CodeParam, state: str | None = StateParam,
+                    app: GitHubAppDep, code: str | None = CodeParam,
+                    state: str | None = StateParam,
                     error: str | None = ErrorParam) -> Response:
+    saved = OAuthState.decode(request.cookies.get(STATE_COOKIE, ""))
+    if github is not None and saved is not None and saved.mode == "install":
+        response = _install_result(github, app, request, session, saved, code, state, error)
+        response.delete_cookie(STATE_COOKIE, path=_cookie_path("github"))
+        return response
     return _oauth_callback("github", github, request, session, code, state, error)
+
+
+# --- Kết nối GitHub App với workspace (docs/design/github-private-repos-plan.md) ---
+#
+# 1. `GET /auth/github/install` (admin): đặt cookie state, chuyển tới trang cài App
+#    (`step=install`) hoặc thẳng tới bước cấp quyền khi App đã cài sẵn (`step=authorize`).
+# 2. GitHub quay về Setup URL `GET /auth/github/setup`; route này chuyển tiếp sang bước cấp
+#    quyền (OAuth của App) với cùng state. Không tin `installation_id` trên URL.
+# 3. `GET /auth/github/callback` chế độ `install`: đổi `code` lấy token của người dùng, hỏi
+#    `GET /user/installations`, chỉ gắn installation của chính tài khoản GitHub đó. Token dùng
+#    xong bỏ, không lưu.
+
+REPOS_PAGE = "/console/repos"
+StepParam = Query(default="install")
+SetupActionParam = Query(default=None, max_length=20)
+
+
+def _app_not_configured() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "chưa cấu hình GitHub App")
+
+
+@router.get("/auth/github/install")
+def github_install_start(admin: AdminDep, github: GitHubDep, app: GitHubAppDep,
+                         step: Literal["install", "authorize"] = StepParam) -> RedirectResponse:
+    """Bắt đầu kết nối GitHub cho workspace đang chọn. Chỉ owner/admin."""
+    if github is None or app is None:
+        raise _app_not_configured()
+    st = OAuthState.new("install", None, str(admin.tenant.id))
+    if step == "install":
+        slug = quote(get_settings().github_app_slug, safe="")
+        url = (f"https://github.com/apps/{slug}/installations/new?"
+               + urlencode({"state": st.state}))
+    else:
+        url = github.authorize_url(st)
+    response = RedirectResponse(url, status.HTTP_302_FOUND)
+    response.set_cookie(STATE_COOKIE, st.encode(), max_age=STATE_TTL_SECONDS, httponly=True,
+                        samesite="lax", secure=get_settings().cookie_secure,
+                        path=_cookie_path("github"))
+    return response
+
+
+@router.get("/auth/github/setup")
+def github_install_setup(request: Request, github: GitHubDep,
+                         setup_action: str | None = SetupActionParam) -> RedirectResponse:
+    """Setup URL của GitHub App. Cài App từ trang GitHub (không qua bước 1) thì không có
+    cookie state: về trang Repo để người dùng bấm "Kết nối GitHub" (App đã cài sẽ được nhận
+    ở bước cấp quyền)."""
+    if github is None:
+        raise _app_not_configured()
+    saved = OAuthState.decode(request.cookies.get(STATE_COOKIE, ""))
+    if saved is None or saved.mode != "install":
+        return _redirect(REPOS_PAGE, github_error="github_state")
+    if setup_action == "request":
+        # Cài vào organization cần chủ org duyệt; chưa hỗ trợ organization.
+        return _redirect(REPOS_PAGE, github_error="github_pending")
+    return RedirectResponse(github.authorize_url(saved), status.HTTP_302_FOUND)
+
+
+def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request,
+                    db: Session, saved: OAuthState, code: str | None, state: str | None,
+                    error: str | None) -> RedirectResponse:
+    if not state or not secrets.compare_digest(saved.state, state):
+        return _redirect(REPOS_PAGE, github_error="github_state")
+    if error or not code:
+        return _redirect(REPOS_PAGE, github_error="github_denied")
+    raw = request.cookies.get(COOKIE_NAME)
+    active = resolve_session(db, raw) if raw else None
+    if active is None:
+        return _redirect("/login", error="login_required")
+    try:
+        tenant_id = uuid.UUID(saved.tenant or "")
+    except ValueError:
+        return _redirect(REPOS_PAGE, github_error="github_state")
+    current = active_membership(db, tenant_id, active.user.id)
+    if current is None or not is_admin(TenantContext.of(current.membership)):
+        return _redirect(REPOS_PAGE, github_error="github_forbidden")
+    if app is None:
+        return _redirect(REPOS_PAGE, github_error="github_app_disabled")
+    try:
+        token = github.exchange_code(code, saved.verifier)
+        identity = github.fetch_identity(token)
+        found = app.user_installations(token)
+    except (GitHubAuthError, GitHubAppError):
+        return _redirect(REPOS_PAGE, github_error="github_failed")
+    try:
+        # Gắn danh tính GitHub nếu tài khoản chưa có (người đăng nhập bằng Google hoặc mật
+        # khẩu). Đã gắn tài khoản GitHub khác thì từ chối: chỉ nhận App trên tài khoản của
+        # chính người đó.
+        link_identity(db, active.user, "github", identity)
+    except IdentityLoginError as exc:
+        db.rollback()
+        return _redirect(REPOS_PAGE, github_error=exc.code)
+    result = link_installations(db, tenant_id, active.user.id, int(identity.id), found)
+    if not result.linked:
+        db.commit()  # giữ danh tính GitHub vừa gắn
+        return _redirect(REPOS_PAGE, github_error="github_not_installed")
+    record(db, "github.connected", tenant_id=tenant_id, actor_id=active.user.id,
+           details={"account": identity.login,
+                    "installations": [r.installation_id for r in result.linked]},
+           ip=client_ip(request))
+    db.commit()
+    return _redirect(REPOS_PAGE, github="connected")
 
 
 @router.get("/auth/google/start")
