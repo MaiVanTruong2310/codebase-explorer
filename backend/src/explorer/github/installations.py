@@ -50,6 +50,27 @@ def link_installations(db: Session, tenant_id: uuid.UUID, user_id: uuid.UUID,
     return LinkResult(linked, skipped)
 
 
+def link_on_login(db: Session, app: GitHubApp, user_token: str, tenant_id: uuid.UUID,
+                  user_id: uuid.UUID, github_user_id: int) -> list[GitHubInstallation]:
+    """Đăng nhập bằng GitHub: dùng luôn token của lần đăng nhập để gắn các installation App
+    của chính tài khoản đó vào workspace đang mở, để repo hiện ra mà không phải bấm "Kết nối
+    GitHub" thêm lần nào. Cùng quy tắc với bước kết nối (`link_installations`). Người gọi
+    kiểm tra quyền owner/admin. Trả các installation mới gắn (đã gắn từ trước thì không tính).
+
+    Gọi GitHub trước khi ghi DB, nên lỗi mạng không để lại dữ liệu dở."""
+    found = app.user_installations(user_token)
+    before = {r.installation_id for r in tenant_installations(db, tenant_id)}
+    result = link_installations(db, tenant_id, user_id, github_user_id, found)
+    return [r for r in result.linked if r.installation_id not in before]
+
+
+def has_active_installation(db: Session, tenant_id: uuid.UUID) -> bool:
+    """Workspace có installation chưa tạm ngưng (đọc repo được)."""
+    return db.scalar(select(GitHubInstallation.installation_id)
+                     .where(GitHubInstallation.tenant_id == tenant_id,
+                            GitHubInstallation.suspended_at.is_(None)).limit(1)) is not None
+
+
 def tenant_installations(db: Session, tenant_id: uuid.UUID) -> list[GitHubInstallation]:
     return list(db.scalars(select(GitHubInstallation)
                            .where(GitHubInstallation.tenant_id == tenant_id)

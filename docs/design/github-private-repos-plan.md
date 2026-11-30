@@ -1,8 +1,9 @@
 # Repo GitHub private và danh sách repo tự hiện (tài khoản cá nhân)
 
-Trạng thái: **đã làm phần C1** (cài App, gắn installation, quét repo private) trên nhánh
-`feature/github-app`. Phạm vi: tài khoản GitHub cá nhân. Organization làm sau, cùng cơ chế nhưng
-cần admin org duyệt và quyền theo team (cách C trong `auth-and-access.md`).
+Trạng thái: **đã làm phần C1** (cài App, gắn installation, quét repo private, tự gắn khi
+đăng nhập GitHub, bước kết nối ngay sau đăng nhập). Phạm vi: tài khoản GitHub cá nhân.
+Organization làm sau, cùng cơ chế nhưng cần admin org duyệt và quyền theo team (cách C trong
+`auth-and-access.md`).
 
 ## Quyết định (30/11/2026)
 
@@ -17,6 +18,24 @@ cần admin org duyệt và quyền theo team (cách C trong `auth-and-access.md
   nghĩa là đã cho App đọc repo. Bước kết nối tự gắn danh tính GitHub nếu tài khoản chưa có.
 - **Repo private mặc định `access_mode = manual`**: chỉ owner/admin thấy, admin cấp thêm cho
   thành viên ở "Thành viên & quyền repo".
+
+## Nghiệp vụ sau đăng nhập (01/12/2026)
+
+Mục tiêu: người dùng cá nhân đăng nhập xong là thấy repo của mình, không dán link.
+
+| Tình huống | Kết quả |
+|---|---|
+| Owner/admin, workspace chưa kết nối (đăng nhập bằng mật khẩu, Google, hoặc GitHub chưa cài App) | `/api/me` trả `github_connect_required = true`; giao diện đưa thẳng tới `/console/repos`, nơi bước "Kết nối nguồn code" thay ô thêm repo |
+| Đăng nhập bằng GitHub, App **đã cài** trên tài khoản đó, là owner/admin của workspace đang mở | Backend dùng luôn token đăng nhập gọi `GET /user/installations` và gắn installation (cùng quy tắc với bước kết nối), ghi nhật ký `github.connected` với `via = login`. Repo hiện ngay |
+| Đăng nhập GitHub lần đầu (chưa có workspace) | Chưa gắn được (chưa có workspace). Sau khi tạo workspace ở `/welcome`, người dùng tới bước kết nối và bấm "Đã cài App rồi?" |
+| Tài khoản bật xác thực 2 lớp | Không tự gắn lúc đăng nhập (chưa qua bước 2 thì chưa ghi gì); dùng bước kết nối |
+| GitHub lỗi khi hỏi installation | Vẫn đăng nhập bình thường, chỉ chưa gắn App |
+| Developer, read-only | Không bị yêu cầu; chưa có repo thì thấy lời nhắc nhờ admin |
+
+Cài App lần đầu luôn cần chính chủ bấm trên GitHub (đó là bước cấp quyền đọc repo private);
+từ lần sau đăng nhập bằng GitHub là đủ. Trang đích được chọn bởi `withGitHubConnectStep`
+(`frontend/src/features/console/consolePaths.ts`) sau đăng nhập mật khẩu, xác thực 2 lớp, đăng
+ký gói Starter và `/welcome`. Đăng ký gói trả phí vẫn tới trang thanh toán trước.
 
 ## Luồng kết nối
 

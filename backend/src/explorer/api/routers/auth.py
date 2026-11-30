@@ -3,6 +3,7 @@ cần đăng nhập). Thiết kế: docs/design/auth-and-access.md mục 2."""
 
 from __future__ import annotations
 
+import logging
 import secrets
 import uuid
 from typing import Annotated, Literal, Protocol
@@ -61,7 +62,7 @@ from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
 from ...github import app_auth
 from ...github.app_auth import GitHubApp, GitHubAppError
-from ...github.installations import link_installations
+from ...github.installations import link_installations, link_on_login
 from ...store.models import User
 from ...tenancy import TenantContext
 from ..auth_schemas import (
@@ -88,6 +89,8 @@ from ..deps import (
 )
 from .me import me_out
 from .mfa import set_challenge_cookie
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(tags=["auth"])
 
@@ -375,18 +378,18 @@ def _oauth_start(provider: Provider, client: OAuthClient | None, mode: str,
 
 def _oauth_callback(provider: Provider, client: OAuthClient | None, request: Request,
                     db: Session, code: str | None, state: str | None,
-                    error: str | None) -> Response:
+                    error: str | None, app: GitHubApp | None = None) -> Response:
     if client is None:
         raise _not_configured(provider)
     saved = OAuthState.decode(request.cookies.get(STATE_COOKIE, ""))
-    response = _oauth_result(provider, client, request, db, saved, code, state, error)
+    response = _oauth_result(provider, client, request, db, saved, code, state, error, app)
     response.delete_cookie(STATE_COOKIE, path=_cookie_path(provider))
     return response
 
 
 def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db: Session,
                   saved: OAuthState | None, code: str | None, state: str | None,
-                  error: str | None) -> Response:
+                  error: str | None, app: GitHubApp | None = None) -> Response:
     fail_path = "/login"
     if saved is not None and saved.mode == "link":
         fail_path = "/profile"
@@ -395,7 +398,8 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
     if error or not code:
         return _redirect(fail_path, error=f"{provider}_denied")
     try:
-        identity = client.fetch_identity(client.exchange_code(code, saved.verifier))
+        provider_token = client.exchange_code(code, saved.verifier)
+        identity = client.fetch_identity(provider_token)
     except _OAUTH_ERRORS:
         return _redirect(fail_path, error=f"{provider}_failed")
 
@@ -441,12 +445,38 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
     # vào console. Không về /app (Demo Sandbox, dữ liệu mẫu) và không về thẳng /console vì
     # lúc đó trình duyệt chưa có phiên nên trang được bảo vệ sẽ chuyển sang /login.
     response = _redirect("/welcome", login=provider)
-    raw_token, _row = create_session(db, result.user, remember=True,
-                                     user_agent=request.headers.get("user-agent"),
-                                     tenant_id=result.tenant_id, ip=client_ip(request))
+    raw_token, row = create_session(db, result.user, remember=True,
+                                    user_agent=request.headers.get("user-agent"),
+                                    tenant_id=result.tenant_id, ip=client_ip(request))
+    if provider == "github" and app is not None and row.tenant_id is not None:
+        _link_app_on_login(db, app, request, provider_token, result.user, row.tenant_id,
+                           int(identity.id))
     db.commit()
     _set_session_cookie(response, raw_token, remember=True)
     return response
+
+
+def _link_app_on_login(db: Session, app: GitHubApp, request: Request, user_token: str,
+                       user: User, tenant_id: uuid.UUID, github_user_id: int) -> None:
+    """Đăng nhập GitHub thì gắn luôn GitHub App đã cài trên tài khoản đó vào workspace đang
+    mở (docs/design/github-private-repos-plan.md, mục "Đăng nhập GitHub"). Chỉ khi người dùng
+    là owner/admin, giống bước kết nối. Không chạy khi tài khoản bật xác thực 2 lớp (chưa qua
+    bước 2 thì chưa ghi gì); khi đó dùng bước kết nối ở trang Repo.
+
+    Lỗi phía GitHub không làm hỏng đăng nhập: bỏ qua, người dùng vẫn kết nối tay được."""
+    current = active_membership(db, tenant_id, user.id)
+    if current is None or not is_admin(TenantContext.of(current.membership)):
+        return
+    try:
+        added = link_on_login(db, app, user_token, tenant_id, user.id, github_user_id)
+    except GitHubAppError:
+        log.warning("không gắn được GitHub App lúc đăng nhập; bỏ qua")
+        return
+    if added:
+        record(db, "github.connected", tenant_id=tenant_id, actor_id=user.id,
+               details={"account": added[0].account_login, "via": "login",
+                        "installations": [r.installation_id for r in added]},
+               ip=client_ip(request))
 
 
 @router.get("/auth/github/start")
@@ -465,7 +495,7 @@ def github_callback(request: Request, session: SessionDep, github: GitHubDep,
         response = _install_result(github, app, request, session, saved, code, state, error)
         response.delete_cookie(STATE_COOKIE, path=_cookie_path("github"))
         return response
-    return _oauth_callback("github", github, request, session, code, state, error)
+    return _oauth_callback("github", github, request, session, code, state, error, app)
 
 
 # --- Kết nối GitHub App với workspace (docs/design/github-private-repos-plan.md) ---

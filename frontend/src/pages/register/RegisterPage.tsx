@@ -30,6 +30,7 @@ import {
   CONSOLE_PATHS,
   billingPath,
   resolvePostAuthTarget,
+  withGitHubConnectStep,
 } from "../../features/console/consolePaths";
 import { ApiError } from "../../api/client";
 import {
@@ -263,7 +264,7 @@ export function RegisterPage() {
         // nên đưa người đăng ký tới trang nâng gói với gói vừa chọn.
         const target = plan !== "starter"
           ? billingPath(plan, cycle)
-          : resolveSafeReturnTo(searchParams.get("returnTo"));
+          : withGitHubConnectStep(me, resolveSafeReturnTo(searchParams.get("returnTo")));
         setCompleted(true);
         const go = () => navigate(target, { replace: true });
         if (prefersReducedMotion()) go();

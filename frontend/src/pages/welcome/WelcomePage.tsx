@@ -17,7 +17,7 @@ import {
 } from "../../features/auth/authStore";
 import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { slugifyTenant, validateRequiredText } from "../../features/auth/validation";
-import { resolvePostAuthTarget } from "../../features/console/consolePaths";
+import { resolvePostAuthTarget, withGitHubConnectStep } from "../../features/console/consolePaths";
 
 interface WelcomeErrors {
   name?: string | null;
@@ -71,8 +71,9 @@ export function WelcomePage() {
         }
         applyRemoteSession(data, useAuthStore.getState().session?.remember ?? true);
         if (!data.onboarding) {
-          // Đã hoàn tất từ trước (hoặc tài khoản không cần bước này): vào thẳng console.
-          navigate(target, { replace: true });
+          // Đã hoàn tất từ trước (hoặc tài khoản không cần bước này): vào thẳng console,
+          // hoặc tới bước kết nối GitHub nếu workspace chưa kết nối.
+          navigate(withGitHubConnectStep(data, target), { replace: true });
           return;
         }
         setMe(data);
@@ -136,14 +137,14 @@ export function WelcomePage() {
       .then((data) => {
         const s = applyRemoteSession(data, useAuthStore.getState().session?.remember ?? true);
         toast.success("Đã lưu hồ sơ", `${s.tenantName} (@${s.tenantSlug})`);
-        navigate(target, { replace: true });
+        navigate(withGitHubConnectStep(data, target), { replace: true });
       })
       .catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 409) {
           // Đã hoàn tất ở tab khác: nạp lại hồ sơ rồi vào console.
           void authApi.me().then((data) => {
             applyRemoteSession(data, true);
-            navigate(target, { replace: true });
+            navigate(withGitHubConnectStep(data, target), { replace: true });
           });
           return;
         }
