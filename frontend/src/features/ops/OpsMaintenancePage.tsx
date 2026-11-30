@@ -1,18 +1,16 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
 import { InputField, TextareaField } from "../../components/ui/InputField";
-import { KeyIcon } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
 import {
   type MaintenanceStatus,
   OpsApiError,
   opsMaintenanceApi,
-  readOpsKey,
-  saveOpsKey,
 } from "../maintenance/maintenance";
 import { recordAudit } from "./auditLog";
+import { useOpsAuth } from "./opsAuth";
 
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "medium" });
 
@@ -30,8 +28,6 @@ function fromLocalInput(value: string): string | null {
 
 function errorText(error: unknown): string {
   if (error instanceof OpsApiError) {
-    if (error.status === 401) return "Khoá Operator không đúng.";
-    if (error.status === 429) return "Sai khoá quá nhiều lần. Thử lại sau ít phút.";
     return error.message;
   }
   return "Không kết nối được máy chủ.";
@@ -42,22 +38,20 @@ function errorText(error: unknown): string {
  * dùng đang mở ứng dụng hoặc đăng nhập đều được chuyển sang trang bảo trì; khu Operator vẫn
  * dùng được để tắt.
  *
- * Đăng nhập Operator ở giao diện chỉ là kiểm tra phía trình duyệt, nên thao tác này cần thêm
- * khoá Operator do backend kiểm tra (tạo bằng `python -m explorer.cli ops-key`).
+ * Backend kiểm tra phiên Operator (đã qua MFA) cho mọi thao tác ở đây.
  */
 export function OpsMaintenancePage() {
-  const [key, setKey] = useState(readOpsKey);
-  const [keyInput, setKeyInput] = useState("");
+  const expire = useOpsAuth((s) => s.expire);
   const [status, setStatus] = useState<MaintenanceStatus | null>(null);
   const [message, setMessage] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function load(withKey: string) {
+  async function load() {
     setBusy(true);
     try {
-      const s = await opsMaintenanceApi.get(withKey);
+      const s = await opsMaintenanceApi.get();
       setStatus(s);
       setMessage(s.message);
       setEndsAt(toLocalInput(s.ends_at));
@@ -65,27 +59,16 @@ export function OpsMaintenancePage() {
     } catch (err) {
       setStatus(null);
       setError(errorText(err));
-      if (err instanceof OpsApiError && err.status === 401) {
-        saveOpsKey("");
-        setKey("");
-      }
+      if (err instanceof OpsApiError && err.status === 401) expire();
     } finally {
       setBusy(false);
     }
   }
 
   useEffect(() => {
-    if (key) void load(key);
-  }, [key]);
-
-  function handleKey(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = keyInput.trim();
-    if (!value) return;
-    saveOpsKey(value);
-    setKey(value);
-    setKeyInput("");
-  }
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function apply(enabled: boolean) {
     const question = enabled
@@ -94,7 +77,7 @@ export function OpsMaintenancePage() {
     if (!window.confirm(question)) return;
     setBusy(true);
     try {
-      const s = await opsMaintenanceApi.set(key, {
+      const s = await opsMaintenanceApi.set({
         enabled,
         message: message.trim() || null,
         ends_at: enabled ? fromLocalInput(endsAt) : null,
@@ -111,6 +94,7 @@ export function OpsMaintenancePage() {
       else toast.success("Đã tắt bảo trì");
     } catch (err) {
       setError(errorText(err));
+      if (err instanceof OpsApiError && err.status === 401) expire();
     } finally {
       setBusy(false);
     }
@@ -127,40 +111,7 @@ export function OpsMaintenancePage() {
         </p>
       </header>
 
-      {!key ? (
-        <Card variant="default" padding="md">
-          <CardHeader>
-            <CardTitle>Khoá Operator</CardTitle>
-            <CardDescription>
-              Backend kiểm tra khoá này cho mọi thao tác của Operator. Khoá chỉ giữ trong tab này
-              và mất khi đóng tab.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form className="site-stack site-stack--sm" onSubmit={handleKey}>
-              <InputField
-                id="ops-key"
-                label="Khoá"
-                type="password"
-                autoComplete="off"
-                leftIcon={<KeyIcon size={16} />}
-                value={keyInput}
-                onChange={(e) => setKeyInput(e.target.value)}
-              />
-              <div>
-                <Button type="submit" variant="primary" disabled={!keyInput.trim()}>
-                  Dùng khoá
-                </Button>
-              </div>
-              {error ? (
-                <p role="alert" className="ce-text-sm">
-                  {error}
-                </p>
-              ) : null}
-            </form>
-          </CardContent>
-        </Card>
-      ) : (
+      {(
         <Card variant="default" padding="md">
           <CardHeader>
             <CardTitle>
@@ -223,12 +174,8 @@ export function OpsMaintenancePage() {
                   </Button>
                 )}
                 <Button type="button" variant="ghost" disabled={busy}
-                  onClick={() => void load(key)}>
+                  onClick={() => void load()}>
                   Tải lại
-                </Button>
-                <Button type="button" variant="ghost"
-                  onClick={() => { saveOpsKey(""); setKey(""); setStatus(null); }}>
-                  Quên khoá
                 </Button>
               </div>
             </div>

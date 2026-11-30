@@ -1,13 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { OpsPlanRequest, PlanRequestStatus } from "../../api/types";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
-import { InputField, SelectField } from "../../components/ui/InputField";
-import { KeyIcon } from "../../components/ui/Icons";
+import { SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
-import { OpsApiError, readOpsKey, saveOpsKey } from "../maintenance/maintenance";
+import { OpsApiError, opsFetch } from "../maintenance/maintenance";
 import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
+import { useOpsAuth } from "./opsAuth";
 
 /**
  * Operator duyệt yêu cầu nâng gói trả bằng chuyển khoản VietQR (backend
@@ -15,81 +15,43 @@ import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
  * gói cao hơn: owner chỉ tạo được yêu cầu.
  *
  * Trước khi duyệt, đối chiếu sao kê tài khoản nhận tiền: đúng số tiền và nội dung chuyển
- * khoản chứa mã `reference`. Mọi thao tác cần khoá Operator do backend kiểm tra (giống trang
- * Bảo trì); khoá chỉ giữ trong tab này.
+ * khoản chứa mã `reference`. Backend kiểm tra phiên Operator (đã qua MFA) cho mọi thao tác.
  */
 
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 const CYCLE_LABEL = { monthly: "1 tháng", annual: "12 tháng" } as const;
 type Filter = PlanRequestStatus | "all";
 
-async function opsFetch<T>(key: string, path: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json", "X-Ops-Key": key };
-  if (init.body) headers["Content-Type"] = "application/json";
-  const res = await fetch(`/api/ops${path}`, { ...init, headers });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = (await res.json()) as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      // giữ statusText
-    }
-    if (res.status === 404 && path.startsWith("/plan-requests?")) {
-      detail = "Máy chủ chưa cấu hình khoá Operator (OPS_KEY_SHA256).";
-    }
-    throw new OpsApiError(res.status, detail);
-  }
-  return (await res.json()) as T;
-}
-
 function errorText(error: unknown): string {
-  if (error instanceof OpsApiError) {
-    if (error.status === 401) return "Khoá Operator không đúng.";
-    if (error.status === 429) return "Sai khoá quá nhiều lần. Thử lại sau ít phút.";
-    return error.message;
-  }
+  if (error instanceof OpsApiError) return error.message;
   return "Không kết nối được máy chủ.";
 }
 
 export function OpsPlanRequestsPage() {
-  const [key, setKey] = useState(readOpsKey);
-  const [keyInput, setKeyInput] = useState("");
+  const expire = useOpsAuth((s) => s.expire);
   const [filter, setFilter] = useState<Filter>("pending");
   const [rows, setRows] = useState<OpsPlanRequest[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (withKey: string, which: Filter) => {
+  const load = useCallback(async (which: Filter) => {
     setBusy(true);
     try {
-      const data = await opsFetch<OpsPlanRequest[]>(withKey, `/plan-requests?status=${which}`);
+      const data = await opsFetch<OpsPlanRequest[]>(`/plan-requests?status=${which}`);
       setRows(data);
       setError(null);
     } catch (err) {
       setRows(null);
       setError(errorText(err));
-      if (err instanceof OpsApiError && err.status === 401) {
-        saveOpsKey("");
-        setKey("");
-      }
+      if (err instanceof OpsApiError && err.status === 401) expire();
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [expire]);
 
   useEffect(() => {
-    if (key) void load(key, filter);
-  }, [key, filter, load]);
-
-  function handleKey(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = keyInput.trim();
-    if (!value) return;
-    saveOpsKey(value);
-    setKey(value);
-    setKeyInput("");
-  }
+    void load(filter);
+  }, [filter, load]);
 
   async function decide(req: OpsPlanRequest, action: "approve" | "reject") {
     const amount = formatVnd(req.amount_vnd);
@@ -101,7 +63,7 @@ export function OpsPlanRequestsPage() {
     const note = window.prompt("Ghi chú cho khách (không bắt buộc):", "") ?? null;
     setBusy(true);
     try {
-      await opsFetch<OpsPlanRequest>(key, `/plan-requests/${req.id}/${action}`, {
+      await opsFetch<OpsPlanRequest>(`/plan-requests/${req.id}/${action}`, {
         method: "POST",
         body: JSON.stringify({ note: note?.trim() || null }),
       });
@@ -110,9 +72,10 @@ export function OpsPlanRequestsPage() {
       } else {
         toast.success("Đã từ chối", req.reference);
       }
-      await load(key, filter);
+      await load(filter);
     } catch (err) {
       setError(errorText(err));
+      if (err instanceof OpsApiError && err.status === 401) expire();
       setBusy(false);
     }
   }
@@ -127,30 +90,7 @@ export function OpsPlanRequestsPage() {
         </p>
       </header>
 
-      {!key ? (
-        <Card variant="default" padding="md">
-          <CardHeader>
-            <CardTitle>Khoá Operator</CardTitle>
-            <CardDescription>
-              Backend kiểm tra khoá này cho mọi thao tác của Operator. Khoá chỉ giữ trong tab này
-              và mất khi đóng tab.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form className="site-stack site-stack--sm" onSubmit={handleKey}>
-              <InputField id="ops-key" label="Khoá" type="password" autoComplete="off"
-                leftIcon={<KeyIcon size={16} />} value={keyInput}
-                onChange={(e) => setKeyInput(e.target.value)} />
-              <div>
-                <Button type="submit" variant="primary" disabled={!keyInput.trim()}>
-                  Dùng khoá
-                </Button>
-              </div>
-              {error ? <p role="alert" className="ce-text-sm">{error}</p> : null}
-            </form>
-          </CardContent>
-        </Card>
-      ) : (
+      {(
         <Card variant="default" padding="md">
           <CardHeader>
             <div className="site-cluster site-cluster--sm" style={{ alignItems: "flex-end" }}>
@@ -166,9 +106,7 @@ export function OpsPlanRequestsPage() {
                   onChange={(e) => setFilter(e.target.value as Filter)} />
               </div>
               <Button type="button" variant="ghost" disabled={busy}
-                onClick={() => void load(key, filter)}>Tải lại</Button>
-              <Button type="button" variant="ghost"
-                onClick={() => { saveOpsKey(""); setKey(""); setRows(null); }}>Quên khoá</Button>
+                onClick={() => void load(filter)}>Tải lại</Button>
             </div>
           </CardHeader>
           <CardContent>

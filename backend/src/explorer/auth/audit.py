@@ -69,6 +69,9 @@ AuditAction = Literal[
     # Nền tảng (Operator, tenant_id và actor đều None)
     "platform.maintenance_enabled",
     "platform.maintenance_disabled",
+    "platform.operator_login",
+    "platform.operator_login_failed",
+    "platform.operator_logout",
 ]
 AUDIT_ACTIONS: tuple[AuditAction, ...] = get_args(AuditAction)
 

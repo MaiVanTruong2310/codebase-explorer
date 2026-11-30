@@ -87,6 +87,13 @@ class Settings(BaseSettings):
     # của khoá, không lưu khoá gốc. Tạo bằng `python -m explorer.cli ops-key`. Để trống thì
     # API Operator tắt (404).
     ops_key_sha256: str = ""
+    # Tài khoản đăng nhập khu Operator trên web (ops/operator_auth.py): tên đăng nhập, bản băm
+    # argon2id của mật khẩu và secret TOTP (Base32) cho xác thực 2 lớp. Tạo cả ba bằng
+    # `python -m explorer.cli ops-account <tên>`. Thiếu một trong ba thì không đăng nhập được
+    # trên web (MFA là bắt buộc với Operator). Chỉ đặt qua biến môi trường bí mật.
+    ops_login: str = ""
+    ops_password_hash: SecretStr = SecretStr("")
+    ops_totp_secret: SecretStr = SecretStr("")
 
     # Tài khoản nhận tiền khi nâng gói bằng chuyển khoản VietQR (billing/vietqr.py). Đây là
     # thông tin công khai in trên mã QR, không phải bí mật. Thiếu BIN hoặc số tài khoản thì

@@ -1,15 +1,17 @@
 """API của Operator (chủ nền tảng) và trạng thái bảo trì công khai.
 
 - `GET /maintenance`: công khai, không cần đăng nhập; trang bảo trì đọc để biết khi nào xong.
-- `GET|PUT /ops/maintenance`: cần header `X-Ops-Key` khớp `OPS_KEY_SHA256` (ops/keys.py).
-  Chưa cấu hình khoá thì trả 404 như không có API này. Sai khoá quá nhiều lần theo IP thì
-  429 (dùng chung bộ đếm đăng nhập sai).
+- `GET|POST|DELETE /ops/session`: đăng nhập khu Operator trên web bằng tên, mật khẩu và mã
+  TOTP (ops/operator_auth.py); cấp cookie `cbx_ops`. Sai quá nhiều lần theo IP thì 429.
+- Mọi API `/ops/*` khác cần phiên Operator (cookie) hoặc header `X-Ops-Key` khớp
+  `OPS_KEY_SHA256` (ops/keys.py, cho script). Chưa cấu hình cả tài khoản lẫn khoá thì trả
+  404 như không có API này.
+- `GET|PUT /ops/maintenance`: bật/tắt bảo trì.
 - `GET /ops/plan-requests`, `POST /ops/plan-requests/{id}/approve|reject`: duyệt yêu cầu
   nâng gói trả bằng chuyển khoản (billing/plan_requests.py). Đây là đường duy nhất để
   workspace lên gói cao hơn.
 
-Khu Operator ở giao diện hiện chỉ kiểm tra mật khẩu phía trình duyệt, nên không dựa vào nó:
-mọi thao tác thay đổi nền tảng phải qua khoá này ở backend.
+Giao diện không tự quyết quyền Operator: mọi kiểm tra nằm ở backend.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -26,9 +28,10 @@ from sqlalchemy.orm import Session
 from ...auth.audit import record
 from ...billing import plan_requests
 from ...core.config import get_settings
+from ...ops import operator_auth
 from ...ops.keys import key_matches
 from ...ops.maintenance import MAX_MESSAGE, MaintenanceCache, MaintenanceState, write_state
-from ...store.models import PlanRequest, Tenant, User
+from ...store.models import OpsSession, PlanRequest, Tenant, User
 from ..deps import LimiterDep, SessionDep, client_ip
 from ..schemas import OpsPlanRequestOut, PlanRequestDecisionIn, PlanRequestOut
 
@@ -58,20 +61,108 @@ def _out(state: MaintenanceState, *, with_updated: bool) -> MaintenanceOut:
                           updated_at=state.updated_at if with_updated else None)
 
 
-def require_operator(request: Request, limiter: LimiterDep,
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy")
+
+
+def _ip_key(request: Request) -> str:
+    return f"ops:{client_ip(request)}"
+
+
+def require_operator(request: Request, session: SessionDep, limiter: LimiterDep,
                      x_ops_key: Annotated[str | None, Header()] = None) -> None:
+    """Phiên Operator trên web (cookie, đã qua MFA) hoặc khoá `X-Ops-Key` cho script."""
+    raw = request.cookies.get(operator_auth.COOKIE_NAME)
+    if raw and operator_auth.resolve_session(session, raw) is not None:
+        return
     expected = get_settings().ops_key_sha256
-    if not expected:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy")
-    ip_key = f"ops:{client_ip(request)}"
-    if limiter.blocked(ip_key):
+    if not expected and operator_auth.account() is None:
+        raise _not_found()
+    if x_ops_key is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chưa đăng nhập Operator")
+    if limiter.blocked(_ip_key(request)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "sai khoá quá nhiều lần")
     if not key_matches(x_ops_key, expected):
-        limiter.fail(ip_key)
+        limiter.fail(_ip_key(request))
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "khoá Operator không đúng")
 
 
 OperatorDep = Annotated[None, Depends(require_operator)]
+
+
+# --- Đăng nhập khu Operator trên web ---
+
+class OpsLoginIn(BaseModel):
+    login: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=1, max_length=20)
+
+
+class OpsSessionOut(BaseModel):
+    login: str
+    expires_at: datetime
+    # Phiên hết hạn nếu không thao tác quá số giây này.
+    idle_timeout_seconds: int
+
+
+def _session_out(row: OpsSession) -> OpsSessionOut:
+    return OpsSessionOut(login=row.login, expires_at=row.expires_at,
+                         idle_timeout_seconds=int(operator_auth.SESSION_IDLE.total_seconds()))
+
+
+@router.get("/ops/session")
+def ops_session(request: Request, session: SessionDep) -> OpsSessionOut:
+    """Phiên Operator hiện tại. 404 khi máy chủ chưa cấu hình tài khoản, 401 khi chưa đăng
+    nhập hoặc phiên đã hết hạn."""
+    if operator_auth.account() is None:
+        raise _not_found()
+    raw = request.cookies.get(operator_auth.COOKIE_NAME)
+    row = operator_auth.resolve_session(session, raw) if raw else None
+    if row is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chưa đăng nhập Operator")
+    return _session_out(row)
+
+
+@router.post("/ops/session")
+def ops_login(body: OpsLoginIn, request: Request, response: Response, session: SessionDep,
+              limiter: LimiterDep) -> OpsSessionOut:
+    """Đăng nhập bằng tên, mật khẩu và mã 6 số từ ứng dụng Authenticator. Sai bất kỳ phần nào
+    đều trả cùng một lỗi 401; sai quá nhiều lần theo IP thì 429."""
+    if operator_auth.account() is None:
+        raise _not_found()
+    ip = client_ip(request)
+    if limiter.blocked(_ip_key(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "sai quá nhiều lần, thử lại sau")
+    if not operator_auth.verify_login(session, body.login, body.password, body.code):
+        session.rollback()
+        limiter.fail(_ip_key(request))
+        record(session, "platform.operator_login_failed", ip=ip)
+        session.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED,
+                            "thông tin đăng nhập hoặc mã xác thực không đúng")
+    limiter.reset(_ip_key(request))
+    raw = operator_auth.create_session(session, body.login, ip=ip,
+                                       user_agent=request.headers.get("user-agent"))
+    record(session, "platform.operator_login", ip=ip)
+    session.commit()
+    response.set_cookie(operator_auth.COOKIE_NAME, raw, httponly=True, samesite="strict",
+                        secure=get_settings().cookie_secure, path=operator_auth.COOKIE_PATH)
+    row = operator_auth.resolve_session(session, raw)
+    assert row is not None
+    return _session_out(row)
+
+
+@router.delete("/ops/session", status_code=status.HTTP_204_NO_CONTENT)
+def ops_logout(request: Request, session: SessionDep) -> Response:
+    """Thu hồi phiên Operator (nếu có) và xoá cookie. Luôn thành công."""
+    raw = request.cookies.get(operator_auth.COOKIE_NAME)
+    if raw and operator_auth.revoke_session(session, raw):
+        record(session, "platform.operator_logout", ip=client_ip(request))
+        session.commit()
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(operator_auth.COOKIE_NAME, path=operator_auth.COOKIE_PATH)
+    return response
 
 
 @router.get("/maintenance")
