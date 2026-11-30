@@ -103,13 +103,17 @@ def plan_rank(plan: str) -> int:
     return PLAN_IDS.index(limits_of(plan).plan)
 
 
-def upgrade_amount_vnd(plan: PlanId, cycle: BillingCycle, seats: int) -> int:
+def upgrade_amount_vnd(plan: PlanId, cycle: BillingCycle, seats: int,
+                       prices: dict[str, dict[str, int]] | None = None) -> int:
     """Số tiền phải chuyển cho một lần nâng gói; `seats` là số seat tính tiền (chỉ Teams,
-    người gọi đã áp `TEAMS_MIN_SEATS`). Ném ValueError nếu gói không tự mua được."""
-    prices = PAID_PLAN_PRICES_VND.get(plan)
-    if prices is None:
+    người gọi đã áp `TEAMS_MIN_SEATS`). `prices` là bảng giá đang áp dụng (billing/pricing.py);
+    bỏ trống thì dùng giá mặc định `PAID_PLAN_PRICES_VND`. Ném ValueError nếu gói không mua
+    trực tiếp được."""
+    table = prices if prices is not None else PAID_PLAN_PRICES_VND
+    row = table.get(plan)
+    if row is None:
         raise ValueError(f"gói {PLAN_NAMES[plan]} không mua trực tiếp được")
-    return prices[cycle] * MONTHS[cycle] * (seats if plan == "teams" else 1)
+    return row[cycle] * MONTHS[cycle] * (seats if plan == "teams" else 1)
 
 
 def limits_of(plan: str) -> PlanLimits:

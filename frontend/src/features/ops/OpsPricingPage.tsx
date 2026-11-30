@@ -1,15 +1,17 @@
-import { useMemo, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
-import { AlertCircleIcon, InfoIcon } from "../../components/ui/Icons";
+import { AlertCircleIcon, InfoIcon, KeyIcon } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
-import { useAuthStore } from "../auth/authStore";
+import { readOpsKey, saveOpsKey } from "../maintenance/maintenance";
 import { formatVnd } from "../pricing/pricingData";
 import {
+  OpsPricingError,
   PAID_PLANS,
   type PaidPlanId,
   type PriceTable,
   useLatestPrices,
-  usePriceBook,
+  useOpsPricingHistory,
+  usePublishPrice,
   validatePriceTable,
 } from "../pricing/priceBook";
 import { recordAudit } from "./auditLog";
@@ -17,76 +19,110 @@ import { recordAudit } from "./auditLog";
 const PLAN_NAME: Record<PaidPlanId, string> = { pro: "Pro", teams: "Teams (mỗi seat)" };
 const DATE_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" });
 
-function describeTable(t: PriceTable): string {
-  return PAID_PLANS.map(
-    (p) => `${p}: ${t[p].monthly}/${t[p].annual}`,
-  ).join(", ");
+function errorText(error: unknown): string {
+  if (error instanceof OpsPricingError) {
+    if (error.status === 401) return "Khoá Operator không đúng.";
+    if (error.status === 429) return "Sai khoá quá nhiều lần. Thử lại sau ít phút.";
+    return error.message;
+  }
+  return "Không kết nối được máy chủ.";
 }
 
 /**
- * Sửa giá theo phiên bản: lưu nháp → phát hành (kèm lý do). Phiên bản mới chỉ áp dụng cho
- * khách đăng ký hoặc đổi gói sau thời điểm phát hành; workspace cũ giữ giá đang dùng.
+ * Sửa giá theo phiên bản, lưu ở server (backend billing/pricing.py). Phát hành cần khoá
+ * Operator (như trang Bảo trì). Phiên bản mới chỉ áp cho khách đăng ký hoặc nâng gói sau thời
+ * điểm phát hành; workspace đã nâng gói giữ số tiền đã chốt.
  */
 export function OpsPricingPage() {
-  const latest = useLatestPrices();
-  const versions = usePriceBook((s) => s.versions);
-  const draft = usePriceBook((s) => s.draft);
-  const saveDraft = usePriceBook((s) => s.saveDraft);
-  const discardDraft = usePriceBook((s) => s.discardDraft);
-  const publish = usePriceBook((s) => s.publish);
-  const tenantPlans = useAuthStore((s) => s.tenantPlans);
+  const [key, setKey] = useState(readOpsKey);
+  const [keyInput, setKeyInput] = useState("");
 
-  const [form, setForm] = useState<PriceTable>(() => draft ?? latest.prices);
+  const latest = useLatestPrices();
+  const history = useOpsPricingHistory(key);
+  const publish = usePublishPrice(key);
+
+  const [form, setForm] = useState<PriceTable>(latest.prices);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Nạp form theo giá mới nhất khi tải xong, nhưng không ghi đè khi người dùng đang sửa.
+  const [touched, setTouched] = useState(false);
+
+  useEffect(() => {
+    if (!touched) setForm(latest.prices);
+  }, [latest, touched]);
+
+  // Khoá sai thì xoá khỏi tab để hiện lại ô nhập.
+  useEffect(() => {
+    if (history.error instanceof OpsPricingError && history.error.status === 401) {
+      saveOpsKey("");
+      setKey("");
+    }
+  }, [history.error]);
 
   const formError = validatePriceTable(form);
-  const paidTenants = useMemo(
-    () => Object.values(tenantPlans).filter((t) => t.plan === "pro" || t.plan === "teams").length,
-    [tenantPlans],
-  );
 
   function setField(plan: PaidPlanId, field: "monthly" | "annual", raw: string) {
+    setTouched(true);
     const value = Number(raw.replace(/\D/g, ""));
     setForm((f) => ({ ...f, [plan]: { ...f[plan], [field]: value } }));
   }
 
-  function handleSave() {
-    const r = saveDraft(form);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setError(null);
-    recordAudit("price_draft_saved", `Lưu nháp giá (${describeTable(form)})`);
-    toast.success("Đã lưu bản nháp", "Bản nháp chưa ảnh hưởng tới trang Bảng giá.");
+  function handleKey(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = keyInput.trim();
+    if (!value) return;
+    saveOpsKey(value);
+    setKey(value);
+    setKeyInput("");
   }
 
   function handlePublish() {
-    const saved = saveDraft(form);
-    if (!saved.ok) {
-      setError(saved.error);
+    if (formError) {
+      setError(formError);
       return;
     }
-    const r = publish(note);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setError(null);
-    setNote("");
-    recordAudit("price_published", `Phát hành giá v${r.version}: ${note.trim().slice(0, 120)}`);
-    toast.success(`Đã phát hành v${r.version}`, "Trang Bảng giá dùng giá mới cho khách mới.");
+    publish.mutate(
+      { prices: form, note: note.trim() },
+      {
+        onSuccess: (v) => {
+          setError(null);
+          setNote("");
+          setTouched(false);
+          recordAudit("price_published",
+            `Phát hành giá v${v.version}: ${note.trim().slice(0, 120)}`);
+          toast.success(`Đã phát hành v${v.version}`,
+            "Trang Bảng giá dùng giá mới cho khách mới.");
+        },
+        onError: (err) => setError(errorText(err)),
+      },
+    );
   }
 
-  function handleDiscard() {
-    discardDraft();
-    setForm(latest.prices);
-    setError(null);
-    recordAudit("price_draft_discarded", "Huỷ bản nháp giá");
+  if (!key) {
+    return (
+      <div className="ce-console-page">
+        <header className="ce-console-hero">
+          <h1 className="ce-console-h1">Bảng giá</h1>
+          <p className="ce-console-lead">
+            Xem và phát hành giá cần khoá Operator do backend kiểm tra (tạo bằng{" "}
+            <code>python -m explorer.cli ops-key</code>). Khoá chỉ giữ trong tab này.
+          </p>
+        </header>
+        <form className="ce-ops-field" onSubmit={handleKey} style={{ maxWidth: 420 }}>
+          <span>Khoá Operator</span>
+          <input type="password" autoComplete="off" value={keyInput}
+            onChange={(e) => setKeyInput(e.target.value)} placeholder="Khoá Operator" />
+          <div style={{ marginTop: 8 }}>
+            <Button type="submit" variant="primary" disabled={!keyInput.trim()}>
+              <KeyIcon size={15} /> Dùng khoá
+            </Button>
+          </div>
+        </form>
+      </div>
+    );
   }
 
-  const ordered = [...versions].sort((a, b) => b.version - a.version);
+  const versions = history.data ?? [];
 
   return (
     <div className="ce-console-page">
@@ -101,14 +137,14 @@ export function OpsPricingPage() {
       <p className="ce-ops-note">
         <InfoIcon size={16} />
         <span>
-          Giá mới chỉ áp dụng cho workspace đăng ký hoặc đổi gói sau khi phát hành.{" "}
-          {paidTenants} workspace trả phí hiện tại giữ nguyên giá đang dùng.
+          Giá lưu ở server và áp dụng cho khách đăng ký hoặc nâng gói sau khi phát hành. Workspace
+          đã nâng gói giữ số tiền đã chốt.
         </span>
       </p>
 
       <section className="ce-console-section">
         <div className="ce-console-section-head">
-          <h2 className="ce-console-h2">{draft ? "Bản nháp" : "Tạo bản nháp"}</h2>
+          <h2 className="ce-console-h2">Phát hành phiên bản mới</h2>
         </div>
         <div className="ce-ops-price-grid">
           <span />
@@ -154,17 +190,25 @@ export function OpsPricingPage() {
         ) : null}
 
         <div className="ce-ops-actions">
-          <Button variant="secondary" onClick={handleSave} disabled={formError !== null}>
-            Lưu nháp
+          <Button
+            onClick={handlePublish}
+            disabled={formError !== null || note.trim().length < 3 || publish.isPending}
+          >
+            {publish.isPending ? "Đang phát hành…" : `Phát hành v${latest.version + 1}`}
           </Button>
-          <Button onClick={handlePublish} disabled={formError !== null || note.trim().length < 3}>
-            Phát hành v{latest.version + 1}
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setForm(latest.prices);
+              setTouched(false);
+              setError(null);
+            }}
+          >
+            Đặt lại theo giá hiện tại
           </Button>
-          {draft ? (
-            <Button variant="ghost" onClick={handleDiscard}>
-              Huỷ nháp
-            </Button>
-          ) : null}
+          <Button variant="ghost" onClick={() => { saveOpsKey(""); setKey(""); }}>
+            Quên khoá
+          </Button>
         </div>
       </section>
 
@@ -172,6 +216,12 @@ export function OpsPricingPage() {
         <div className="ce-console-section-head">
           <h2 className="ce-console-h2">Lịch sử phiên bản</h2>
         </div>
+        {history.error ? (
+          <p className="ce-ops-alert" role="alert">
+            <AlertCircleIcon size={16} />
+            {errorText(history.error)}
+          </p>
+        ) : null}
         <div className="ce-ops-table-wrap">
           <table className="ce-ops-table">
             <thead>
@@ -184,11 +234,13 @@ export function OpsPricingPage() {
               </tr>
             </thead>
             <tbody>
-              {ordered.map((v) => (
+              {versions.map((v) => (
                 <tr key={v.version}>
                   <td className="site-mono">
                     v{v.version}
-                    {v.version === latest.version ? <span className="ce-ops-sub">đang áp dụng</span> : null}
+                    {v.version === latest.version ? (
+                      <span className="ce-ops-sub">đang áp dụng</span>
+                    ) : null}
                   </td>
                   <td>{DATE_FMT.format(new Date(v.publishedAt))}</td>
                   <td className="is-num site-mono">

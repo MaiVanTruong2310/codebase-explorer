@@ -17,6 +17,7 @@ from ..analysis.discover import RepoTooLargeError
 from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..billing.plan_requests import PlanRequestError
+from ..billing.pricing import PricingError
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..github.tarball import GitHubSourceError
@@ -103,6 +104,10 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         # 404 dùng chung thông điệp để không lộ yêu cầu của workspace khác.
         detail = "không tìm thấy" if exc.status == status.HTTP_404_NOT_FOUND else str(exc)
         return JSONResponse({"detail": detail, "code": exc.code}, exc.status)
+
+    @app.exception_handler(PricingError)
+    async def pricing_error(_request: Request, exc: PricingError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc), "code": exc.code}, exc.status)
 
     @app.exception_handler(MfaError)
     async def mfa_error(_request: Request, exc: MfaError) -> JSONResponse:

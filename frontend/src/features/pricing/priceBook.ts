@@ -1,14 +1,14 @@
-import { create } from "zustand";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BillingCycle, PlanId } from "../auth/authStore";
 import { PRICING_TIERS } from "./pricingData";
 
 /**
- * Bảng giá có phiên bản. Operator sửa bản nháp rồi phát hành thành phiên bản mới; trang
- * /pricing luôn đọc phiên bản mới nhất. Công ty đang dùng gói giữ giá của phiên bản lúc đăng
- * ký (grandfathering) cho tới khi tự đổi gói.
+ * Bảng giá có phiên bản, lưu ở server (backend billing/pricing.py). Operator phát hành phiên
+ * bản mới; trang /pricing và luồng đăng ký luôn đọc phiên bản mới nhất qua API, nên giá áp
+ * dụng chung cho mọi người và không reset khi đổi trình duyệt.
  *
- * Chỉ Pro và Teams có giá tự phục vụ: Starter miễn phí, Enterprise báo giá riêng.
- * Bản Beta lưu trên trình duyệt; khi có backend, bảng giá phải nằm ở server.
+ * Trước đây bảng giá nằm trong localStorage nên mỗi trình duyệt một kiểu. Chỉ Pro và Teams có
+ * giá tự phục vụ: Starter miễn phí, Enterprise báo giá riêng.
  */
 
 export type PaidPlanId = Extract<PlanId, "pro" | "teams">;
@@ -30,69 +30,94 @@ export interface PriceVersion {
   publishedAt: string;
 }
 
-interface PriceBookData {
-  versions: PriceVersion[];
-  draft: PriceTable | null;
-}
-
-const KEY_PRICEBOOK = "ce.ops.pricebook";
 export const MIN_PRICE = 10_000;
 export const MAX_PRICE = 100_000_000;
+const PRICING_KEY = ["pricing"] as const;
+const OPS_PRICING_KEY = ["ops", "pricing"] as const;
 
 function tierPrice(id: PaidPlanId): PlanPrice {
   const tier = PRICING_TIERS.find((t) => t.id === id);
   return { monthly: tier?.monthlyPriceVnd ?? 0, annual: tier?.annualPriceVnd ?? 0 };
 }
 
-const INITIAL_VERSION: PriceVersion = {
+/** Giá mặc định đóng gói sẵn; dùng khi chưa tải được giá từ server (khớp backend v1). */
+export const INITIAL_VERSION: PriceVersion = {
   version: 1,
   prices: { pro: tierPrice("pro"), teams: tierPrice("teams") },
-  note: "Giá dự kiến ban đầu (theo kế hoạch §4.6)",
+  note: "Giá mặc định ban đầu",
   publishedAt: "2026-01-01T00:00:00.000Z",
 };
 
-function isPrice(v: unknown): v is PlanPrice {
-  return (
-    typeof v === "object" &&
-    v !== null &&
-    Number.isFinite((v as PlanPrice).monthly) &&
-    Number.isFinite((v as PlanPrice).annual)
-  );
+interface ApiPriceVersion {
+  version: number;
+  prices: Record<string, { monthly: number; annual: number }>;
+  note: string;
+  published_at: string;
 }
 
-function isTable(v: unknown): v is PriceTable {
-  return typeof v === "object" && v !== null && PAID_PLANS.every((p) => isPrice((v as PriceTable)[p]));
+function fromApi(v: ApiPriceVersion): PriceVersion {
+  return {
+    version: v.version,
+    prices: {
+      pro: { ...INITIAL_VERSION.prices.pro, ...v.prices.pro },
+      teams: { ...INITIAL_VERSION.prices.teams, ...v.prices.teams },
+    },
+    note: v.note,
+    publishedAt: v.published_at,
+  };
 }
 
-function readBook(): PriceBookData {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(KEY_PRICEBOOK) ?? "null") as
-      | PriceBookData
-      | null;
-    if (
-      parsed &&
-      Array.isArray(parsed.versions) &&
-      parsed.versions.length > 0 &&
-      parsed.versions.every((v) => typeof v.version === "number" && isTable(v.prices)) &&
-      (parsed.draft === null || isTable(parsed.draft))
-    ) {
-      return parsed;
-    }
-  } catch {
-    // dữ liệu hỏng: dùng bản mặc định
+// Cache trong bộ nhớ để các hàm không phải hook (authStore, platformMetrics) đọc được giá đã
+// tải. Cập nhật mỗi khi query giá thành công.
+let latestCache: PriceVersion = INITIAL_VERSION;
+const versionsCache = new Map<number, PriceVersion>([[1, INITIAL_VERSION]]);
+
+function remember(versions: PriceVersion[]): void {
+  for (const v of versions) versionsCache.set(v.version, v);
+  const newest = versions.reduce((a, b) => (b.version > a.version ? b : a), latestCache);
+  if (newest.version >= latestCache.version) latestCache = newest;
+}
+
+async function fetchLatest(): Promise<PriceVersion> {
+  const res = await fetch("/api/pricing", { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const v = fromApi((await res.json()) as ApiPriceVersion);
+  remember([v]);
+  return v;
+}
+
+/** Hook: phiên bản giá mới nhất (trang /pricing, đăng ký). Chưa tải xong thì dùng giá mặc định. */
+export function useLatestPrices(): PriceVersion {
+  const q = useQuery({ queryKey: PRICING_KEY, queryFn: fetchLatest, staleTime: 60_000 });
+  return q.data ?? latestCache;
+}
+
+/** Phiên bản giá mới nhất đã tải (không phải hook); mặc định khi chưa tải. */
+export function latestPriceVersion(): PriceVersion {
+  return latestCache;
+}
+
+/** Giá mỗi tháng của một gói theo phiên bản; null nếu gói không có giá tự phục vụ. */
+export function unitPriceOf(
+  version: PriceVersion,
+  plan: PlanId,
+  cycle: BillingCycle,
+): number | null {
+  if (plan === "starter") return 0;
+  if (plan === "enterprise") return null;
+  const price = version.prices[plan];
+  return cycle === "annual" ? price.annual : price.monthly;
+}
+
+/** Tìm phiên bản theo số trong cache; không có thì dùng bản mới nhất đã tải. */
+export function priceVersionOf(versionNumber: number | undefined): PriceVersion {
+  if (versionNumber !== undefined && versionsCache.has(versionNumber)) {
+    return versionsCache.get(versionNumber) as PriceVersion;
   }
-  return { versions: [INITIAL_VERSION], draft: null };
+  return latestCache;
 }
 
-function writeBook(data: PriceBookData): void {
-  try {
-    window.localStorage.setItem(KEY_PRICEBOOK, JSON.stringify(data));
-  } catch {
-    // bỏ qua
-  }
-}
-
-/** Lỗi đầu tiên của bảng giá, hoặc null nếu hợp lệ. */
+/** Lỗi đầu tiên của bảng giá, hoặc null nếu hợp lệ (khớp backend billing/pricing.py). */
 export function validatePriceTable(table: PriceTable): string | null {
   for (const plan of PAID_PLANS) {
     const { monthly, annual } = table[plan];
@@ -108,77 +133,59 @@ export function validatePriceTable(table: PriceTable): string | null {
   return null;
 }
 
-interface PriceBookState extends PriceBookData {
-  saveDraft: (table: PriceTable) => { ok: true } | { ok: false; error: string };
-  discardDraft: () => void;
-  publish: (note: string) => { ok: true; version: number } | { ok: false; error: string };
+// --- Operator: lịch sử và phát hành (cần khoá X-Ops-Key, backend kiểm tra) ---
+
+export class OpsPricingError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
-export const usePriceBook = create<PriceBookState>((set, get) => ({
-  ...(typeof window === "undefined" ? { versions: [INITIAL_VERSION], draft: null } : readBook()),
-
-  saveDraft: (table) => {
-    const error = validatePriceTable(table);
-    if (error) return { ok: false, error };
-    const next = { versions: get().versions, draft: table };
-    writeBook(next);
-    set(next);
-    return { ok: true };
-  },
-
-  discardDraft: () => {
-    const next = { versions: get().versions, draft: null };
-    writeBook(next);
-    set(next);
-  },
-
-  publish: (note) => {
-    const draft = get().draft;
-    if (!draft) return { ok: false, error: "Chưa có bản nháp để phát hành." };
-    const error = validatePriceTable(draft);
-    if (error) return { ok: false, error };
-    const trimmed = note.trim();
-    if (trimmed.length < 3) return { ok: false, error: "Ghi lý do thay đổi giá (ít nhất 3 ký tự)." };
-    const version = latestOf(get().versions).version + 1;
-    const versions = [
-      ...get().versions,
-      { version, prices: draft, note: trimmed.slice(0, 200), publishedAt: new Date().toISOString() },
-    ];
-    const next = { versions, draft: null };
-    writeBook(next);
-    set(next);
-    return { ok: true, version };
-  },
-}));
-
-function latestOf(versions: PriceVersion[]): PriceVersion {
-  return versions.reduce((a, b) => (b.version > a.version ? b : a), versions[0] ?? INITIAL_VERSION);
+async function opsFetch<T>(key: string, init: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", "X-Ops-Key": key };
+  if (init.body) headers["Content-Type"] = "application/json";
+  const res = await fetch("/api/ops/pricing", { ...init, headers });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      const body = (await res.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") detail = body.detail;
+    } catch {
+      // giữ statusText
+    }
+    if (res.status === 404) detail = "Máy chủ chưa cấu hình khoá Operator (OPS_KEY_SHA256).";
+    throw new OpsPricingError(res.status, detail);
+  }
+  return (await res.json()) as T;
 }
 
-/** Phiên bản giá đang áp dụng cho khách mới. */
-export function latestPriceVersion(): PriceVersion {
-  return latestOf(usePriceBook.getState().versions);
+/** Hook: toàn bộ lịch sử phiên bản giá cho Operator (mới nhất trước). */
+export function useOpsPricingHistory(key: string) {
+  return useQuery({
+    queryKey: [...OPS_PRICING_KEY, key],
+    enabled: key !== "",
+    queryFn: async () => {
+      const body = await opsFetch<{ versions: ApiPriceVersion[] }>(key);
+      const versions = body.versions.map(fromApi);
+      remember(versions);
+      return versions;
+    },
+  });
 }
 
-/** Hook: phiên bản giá mới nhất (dùng ở trang /pricing). */
-export function useLatestPrices(): PriceVersion {
-  return latestOf(usePriceBook((s) => s.versions));
-}
-
-/** Giá mỗi tháng của một gói theo phiên bản; null nếu gói không có giá tự phục vụ. */
-export function unitPriceOf(
-  version: PriceVersion,
-  plan: PlanId,
-  cycle: BillingCycle,
-): number | null {
-  if (plan === "starter") return 0;
-  if (plan === "enterprise") return null;
-  const price = version.prices[plan];
-  return cycle === "annual" ? price.annual : price.monthly;
-}
-
-/** Tìm phiên bản theo số; không có thì dùng bản mới nhất. */
-export function priceVersionOf(versionNumber: number | undefined): PriceVersion {
-  const versions = usePriceBook.getState().versions;
-  return versions.find((v) => v.version === versionNumber) ?? latestOf(versions);
+/** Phát hành một phiên bản giá mới (Operator). */
+export function usePublishPrice(key: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { prices: PriceTable; note: string }) =>
+      opsFetch<ApiPriceVersion>(key, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: (v) => {
+      remember([fromApi(v)]);
+      void client.invalidateQueries({ queryKey: PRICING_KEY });
+      void client.invalidateQueries({ queryKey: OPS_PRICING_KEY });
+    },
+  });
 }

@@ -74,6 +74,7 @@ AuditAction = Literal[
     "platform.operator_login",
     "platform.operator_login_failed",
     "platform.operator_logout",
+    "platform.pricing_published",
 ]
 AUDIT_ACTIONS: tuple[AuditAction, ...] = get_args(AuditAction)
 

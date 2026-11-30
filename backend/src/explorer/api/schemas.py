@@ -91,6 +91,36 @@ class OpsPlanRequestOut(PlanRequestOut):
     requested_by_email: str | None
 
 
+class PlanPriceIn(BaseModel):
+    """Giá mỗi tháng của một gói (billing/pricing.py). Teams tính mỗi seat."""
+
+    monthly: int = Field(ge=0)
+    annual: int = Field(ge=0)
+
+
+class PriceTableIn(BaseModel):
+    pro: PlanPriceIn
+    teams: PlanPriceIn
+
+
+class PricePublishIn(BaseModel):
+    prices: PriceTableIn
+    note: str = Field(min_length=3, max_length=200)
+
+
+class PriceVersionOut(BaseModel):
+    """Một phiên bản bảng giá đã phát hành."""
+
+    version: int
+    prices: dict[str, dict[str, int]]  # {"pro": {"monthly":.., "annual":..}, "teams": {...}}
+    note: str
+    published_at: str
+
+
+class PriceHistoryOut(BaseModel):
+    versions: list[PriceVersionOut]
+
+
 class RepoOut(_Out):
     id: uuid.UUID
     name: str

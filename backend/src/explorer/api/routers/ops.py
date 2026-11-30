@@ -28,14 +28,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.audit import record
-from ...billing import payee, plan_requests
+from ...billing import payee, plan_requests, pricing
 from ...core.config import get_settings
 from ...ops import operator_auth
 from ...ops.keys import key_matches
 from ...ops.maintenance import MAX_MESSAGE, MaintenanceCache, MaintenanceState, write_state
 from ...store.models import OpsSession, PlanRequest, Tenant, User
 from ..deps import LimiterDep, SessionDep, client_ip
-from ..schemas import OpsPlanRequestOut, PlanRequestDecisionIn, PlanRequestOut
+from ..schemas import (
+    OpsPlanRequestOut,
+    PlanRequestDecisionIn,
+    PlanRequestOut,
+    PriceHistoryOut,
+    PricePublishIn,
+    PriceVersionOut,
+)
 
 router = APIRouter(tags=["ops"])
 
@@ -319,3 +326,32 @@ def reject_plan_request(request_id: uuid.UUID, body: PlanRequestDecisionIn,
     req = plan_requests.reject(session, request_id, note=body.note, ip=client_ip(request))
     session.commit()
     return _ops_out(session, req)
+
+
+# --- Bảng giá (billing/pricing.py) ---
+
+def _version_out(v: dict[str, object]) -> PriceVersionOut:
+    return PriceVersionOut.model_validate(v)
+
+
+@router.get("/pricing")
+def public_pricing(session: SessionDep) -> PriceVersionOut:
+    """Giá đang áp dụng, công khai (trang Bảng giá, đăng ký đọc). Không cần đăng nhập."""
+    return _version_out(pricing.latest_version(session))
+
+
+@router.get("/ops/pricing")
+def get_pricing_history(session: SessionDep, _op: OperatorDep) -> PriceHistoryOut:
+    """Toàn bộ lịch sử phiên bản giá, mới nhất trước."""
+    versions = [_version_out(v) for v in pricing.read_versions(session)]
+    versions.reverse()
+    return PriceHistoryOut(versions=versions)
+
+
+@router.post("/ops/pricing")
+def publish_pricing(body: PricePublishIn, request: Request, session: SessionDep,
+                    _op: OperatorDep) -> PriceVersionOut:
+    """Phát hành một phiên bản giá mới. Áp cho khách đăng ký/nâng gói sau thời điểm này."""
+    new = pricing.publish(session, body.prices.model_dump(), body.note, ip=client_ip(request))
+    session.commit()
+    return _version_out(new)
