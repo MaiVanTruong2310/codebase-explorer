@@ -84,6 +84,34 @@ PLANS: dict[PlanId, PlanLimits] = {
 }
 
 
+BillingCycle = Literal["monthly", "annual"]
+BILLING_CYCLES: tuple[BillingCycle, ...] = get_args(BillingCycle)
+MONTHS: dict[BillingCycle, int] = {"monthly": 1, "annual": 12}
+
+# Giá mỗi tháng (VND) theo chu kỳ, phải khớp `monthlyPriceVnd` / `annualPriceVnd` trong
+# `pricingData.ts`. Gói năm tính giá tháng ưu đãi × 12. Teams tính theo seat, tối thiểu 2.
+# Starter miễn phí, Enterprise báo giá theo hợp đồng nên không tự nâng được.
+PAID_PLAN_PRICES_VND: dict[PlanId, dict[BillingCycle, int]] = {
+    "pro": {"monthly": 390_000, "annual": 312_000},
+    "teams": {"monthly": 690_000, "annual": 552_000},
+}
+TEAMS_MIN_SEATS = 2
+
+
+def plan_rank(plan: str) -> int:
+    """Thứ tự gói từ thấp tới cao; giá trị lạ tính như gói mặc định."""
+    return PLAN_IDS.index(limits_of(plan).plan)
+
+
+def upgrade_amount_vnd(plan: PlanId, cycle: BillingCycle, seats: int) -> int:
+    """Số tiền phải chuyển cho một lần nâng gói; `seats` là số seat tính tiền (chỉ Teams,
+    người gọi đã áp `TEAMS_MIN_SEATS`). Ném ValueError nếu gói không tự mua được."""
+    prices = PAID_PLAN_PRICES_VND.get(plan)
+    if prices is None:
+        raise ValueError(f"gói {PLAN_NAMES[plan]} không mua trực tiếp được")
+    return prices[cycle] * MONTHS[cycle] * (seats if plan == "teams" else 1)
+
+
 def limits_of(plan: str) -> PlanLimits:
     """Giá trị lạ trong DB rơi về gói mặc định (ít quyền nhất), không mở rộng quyền."""
     for limits in PLANS.values():

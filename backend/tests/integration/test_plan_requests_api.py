@@ -1,0 +1,155 @@
+"""Nâng gói qua chuyển khoản VietQR, chỉ Operator duyệt mới đổi gói
+(billing/plan_requests.py, api/routers/tenant.py, api/routers/ops.py)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from test_auth_api import force_plan, invite_and_accept, register
+
+from explorer.core.config import get_settings
+from explorer.ops.keys import hash_key
+from explorer.store.models import AuditEvent
+
+KEY = "khoa-operator-dung-cho-test-1234567890"
+OPS = {"X-Ops-Key": KEY}
+
+
+@pytest.fixture()
+def billing(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = get_settings()
+    monkeypatch.setattr(s, "ops_key_sha256", hash_key(KEY))
+    monkeypatch.setattr(s, "billing_bank_bin", "970415")
+    monkeypatch.setattr(s, "billing_account_no", "113366668888")
+    monkeypatch.setattr(s, "billing_account_name", "CONG TY TEST")
+    monkeypatch.setattr(s, "billing_bank_name", "VietinBank")
+
+
+def _plan(c: TestClient) -> str:
+    plan: str = c.get("/api/tenant/plan").json()["plan"]
+    return plan
+
+
+def _request(c: TestClient, **body: Any) -> dict[str, Any]:
+    res = c.post("/api/tenant/plan-requests", json=body)
+    assert res.status_code == 201, res.text
+    out: dict[str, Any] = res.json()
+    return out
+
+
+def test_owner_cannot_upgrade_directly(app_factory: Callable[[], TestClient],
+                                       no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    for plan in ("pro", "teams", "enterprise"):
+        res = owner.put("/api/tenant/plan", json={"plan": plan})
+        assert res.status_code == 402, res.text
+    assert _plan(owner) == "starter"
+
+
+def test_request_then_operator_approves(app_factory: Callable[[], TestClient],
+                                        no_fallback: None, billing: None,
+                                        session: Session) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    req = _request(owner, plan="pro", cycle="annual")
+    assert req["status"] == "pending" and req["amount_vnd"] == 312_000 * 12
+    pay = req["payment"]
+    assert pay["account_no"] == "113366668888" and pay["memo"] == req["reference"]
+    assert pay["amount_vnd"] == req["amount_vnd"]
+    assert req["reference"] in pay["qr_payload"] and pay["qr_svg"].startswith("data:image/svg")
+    # Tạo yêu cầu không đổi gói.
+    assert _plan(owner) == "starter"
+    # Chỉ một yêu cầu đang chờ.
+    again = owner.post("/api/tenant/plan-requests", json={"plan": "teams"})
+    assert again.status_code == 409 and again.json()["code"] == "request_pending"
+
+    operator = app_factory()
+    assert operator.get("/api/ops/plan-requests").status_code == 401  # thiếu khoá
+    pending = operator.get("/api/ops/plan-requests", headers=OPS).json()
+    assert [p["reference"] for p in pending] == [req["reference"]]
+    assert pending[0]["tenant_name"] == "Acme Việt Nam"
+    assert pending[0]["requested_by_email"] == "owner@acme.vn"
+
+    done = operator.post(f"/api/ops/plan-requests/{req['id']}/approve", headers=OPS,
+                         json={"note": "đã nhận tiền"})
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "approved" and done.json()["tenant_plan"] == "pro"
+    assert _plan(owner) == "pro"
+    # Duyệt lần hai không đổi gì.
+    twice = operator.post(f"/api/ops/plan-requests/{req['id']}/approve", headers=OPS, json={})
+    assert twice.status_code == 409
+    assert operator.get("/api/ops/plan-requests", headers=OPS).json() == []
+
+    actions = set(session.scalars(select(AuditEvent.action)))
+    assert {"billing.plan_requested", "billing.plan_request_approved",
+            "workspace.plan_changed"} <= actions
+    history = owner.get("/api/tenant/plan-requests").json()
+    assert history[0]["status"] == "approved" and history[0]["payment"] is None
+
+
+def test_reject_and_cancel_keep_plan(app_factory: Callable[[], TestClient],
+                                     no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    operator = app_factory()
+    first = _request(owner, plan="teams", seats=1)
+    # Teams tính tiền tối thiểu 2 seat.
+    assert first["seats"] == 2 and first["amount_vnd"] == 690_000 * 2
+    res = operator.post(f"/api/ops/plan-requests/{first['id']}/reject", headers=OPS,
+                        json={"note": "chưa thấy tiền"})
+    assert res.status_code == 200 and res.json()["status"] == "rejected"
+    assert _plan(owner) == "starter"
+
+    second = _request(owner, plan="pro")
+    cancelled = owner.post(f"/api/tenant/plan-requests/{second['id']}/cancel")
+    assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+    late = operator.post(f"/api/ops/plan-requests/{second['id']}/approve", headers=OPS, json={})
+    assert late.status_code == 409
+    assert _plan(owner) == "starter"
+
+
+def test_invalid_requests(app_factory: Callable[[], TestClient], no_fallback: None,
+                          billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="pro")
+    same = owner.post("/api/tenant/plan-requests", json={"plan": "pro"})
+    assert same.status_code == 400 and same.json()["code"] == "not_an_upgrade"
+    ent = owner.post("/api/tenant/plan-requests", json={"plan": "enterprise"})
+    assert ent.status_code == 400 and ent.json()["code"] == "plan_not_purchasable"
+    # Hạ gói vẫn tự làm được, và huỷ yêu cầu nâng gói đang chờ.
+    req = _request(owner, plan="teams", seats=3)
+    assert owner.put("/api/tenant/plan", json={"plan": "starter"}).status_code == 200
+    history = owner.get("/api/tenant/plan-requests").json()
+    assert [h["id"] for h in history] == [req["id"]] and history[0]["status"] == "cancelled"
+
+
+def test_only_owner_and_own_workspace(app_factory: Callable[[], TestClient],
+                                      no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    member = app_factory()
+    invite_and_accept(owner, member, "dev@acme.vn")
+    force_plan(owner, "starter")
+    assert member.post("/api/tenant/plan-requests", json={"plan": "pro"}).status_code == 403
+    req = _request(owner, plan="pro")
+
+    other = app_factory()
+    register(other, email="boss@other.vn", company="Công ty khác", plan="starter")
+    res = other.post(f"/api/tenant/plan-requests/{req['id']}/cancel")
+    assert res.status_code == 404 and res.json()["detail"] == "không tìm thấy"
+    assert other.get("/api/tenant/plan-requests").json() == []
+
+
+def test_billing_not_configured(app_factory: Callable[[], TestClient], no_fallback: None,
+                                monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "billing_bank_bin", "")
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    res = owner.post("/api/tenant/plan-requests", json={"plan": "pro"})
+    assert res.status_code == 503 and res.json()["code"] == "billing_unavailable"

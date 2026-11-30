@@ -26,7 +26,11 @@ import {
 } from "../../features/auth/AuthBackdrop";
 import { AuthShowcase } from "../../features/auth/AuthShowcase";
 import { FormCardDecor } from "../../features/auth/FormCardDecor";
-import { CONSOLE_PATHS, resolvePostAuthTarget } from "../../features/console/consolePaths";
+import {
+  CONSOLE_PATHS,
+  billingPath,
+  resolvePostAuthTarget,
+} from "../../features/console/consolePaths";
 import { ApiError } from "../../api/client";
 import {
   authApi,
@@ -34,7 +38,6 @@ import {
   oauthStartUrl,
   useAuthProviders,
 } from "../../features/auth/remoteAuth";
-import { useSetTenantPlan } from "../../features/plan/plan";
 import { unitPriceOf, useLatestPrices } from "../../features/pricing/priceBook";
 import {
   PLAN_LIMITS_NOTE,
@@ -130,7 +133,6 @@ export function RegisterPage() {
   const storeCycle = useAuthStore((s) => s.billingCycle);
   const setPlanInStore = useAuthStore((s) => s.setPlan);
   const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
-  const setWorkspacePlan = useSetTenantPlan();
   const providers = useAuthProviders();
 
   const rawPlan = searchParams.get("plan");
@@ -257,13 +259,11 @@ export function RegisterPage() {
       .then((me) => {
         const s = applyRemoteSession(me, true);
         toast.success("Khởi tạo Workspace thành công", `${s.tenantName} (@${s.tenantSlug})`);
-        // Workspace mới bắt đầu ở Starter; người đăng ký là admin nên áp được gói vừa chọn.
-        if (plan !== "starter") {
-          setWorkspacePlan.mutate(plan, {
-            onError: (err) => toast.warn("Chưa áp được gói cho workspace", err.message),
-          });
-        }
-        const target = resolveSafeReturnTo(searchParams.get("returnTo"));
+        // Workspace mới bắt đầu ở Starter. Gói trả phí phải chuyển khoản và chờ Operator duyệt,
+        // nên đưa người đăng ký tới trang nâng gói với gói vừa chọn.
+        const target = plan !== "starter"
+          ? billingPath(plan, cycle)
+          : resolveSafeReturnTo(searchParams.get("returnTo"));
         setCompleted(true);
         const go = () => navigate(target, { replace: true });
         if (prefersReducedMotion()) go();
@@ -405,7 +405,7 @@ export function RegisterPage() {
                           priceLabel(id, unitPriceOf(prices, id, cycle)) +
                           (cycle === "annual" && id !== "starter" ? " (trả theo năm)" : ""),
                       }))}
-                      hint={`Bản Beta chưa thu phí. ${PLAN_LIMITS_NOTE} Cần tự giữ khóa mã hóa hoặc VPC riêng? Liên hệ gói Enterprise.`}
+                      hint={`Workspace mới bắt đầu ở Starter; gói trả phí kích hoạt sau khi chuyển khoản. ${PLAN_LIMITS_NOTE} Cần tự giữ khóa mã hóa hoặc VPC riêng? Liên hệ gói Enterprise.`}
                     />
 
                     <div className="site-stack site-stack--sm">

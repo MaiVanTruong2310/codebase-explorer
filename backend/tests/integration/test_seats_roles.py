@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
-from test_auth_api import PASSWORD, invite_and_accept, register
+from test_auth_api import PASSWORD, force_plan, invite_and_accept, register
 
 from explorer.auth.seats import ensure_seat_available
 from explorer.core import plans
@@ -101,7 +101,7 @@ def test_accept_blocked_after_downgrade(app_factory: Callable[[], TestClient],
     res = app_factory().post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
     assert res.status_code == 403 and res.json()["code"] == "plan_limit"
     # Không tạo dở tài khoản: nâng gói lại thì nhận được bằng đúng link đó.
-    assert owner.put("/api/tenant/plan", json={"plan": "teams"}).status_code == 200
+    force_plan(owner, "teams")
     res = app_factory().post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
     assert res.status_code == 201, res.text
 

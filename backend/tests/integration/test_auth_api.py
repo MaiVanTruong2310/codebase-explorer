@@ -5,6 +5,7 @@ GitHub và Google được giả lập bằng httpx.MockTransport; test không g
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from explorer.auth.github import GitHubOAuth
 from explorer.auth.google import GoogleOAuth
 from explorer.auth.sessions import COOKIE_NAME
 from explorer.core.config import Settings, get_settings
-from explorer.store.models import User
+from explorer.store.models import Tenant, User
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]
 PASSWORD = "mat-khau-du-dai-1"
@@ -43,10 +44,23 @@ def register(c: TestClient, email: str = "admin@acme.vn", company: str = "Acme V
     assert res.status_code == 201, res.text
     body: dict[str, Any] = res.json()
     if plan != "starter":
-        set_plan = c.put("/api/tenant/plan", json={"plan": plan})
-        assert set_plan.status_code == 200, set_plan.text
+        force_plan(c, plan)
         body = c.get("/api/me").json()
     return body
+
+
+def force_plan(c: TestClient, plan: str) -> None:
+    """Đặt gói của workspace đang chọn thẳng trong DB, bỏ qua bước thanh toán và duyệt.
+
+    Chỉ để dựng dữ liệu cho test khác; luồng nâng gói thật (yêu cầu VietQR, Operator duyệt)
+    được kiểm tra ở test_plan_requests_api.py."""
+    tenant_id = c.get("/api/me").json()["tenant_id"]
+    factory = c.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as db:
+        tenant = db.get(Tenant, uuid.UUID(tenant_id))
+        assert tenant is not None
+        tenant.plan = plan
+        db.commit()
 
 
 def register_verified(c: TestClient, email: str, company: str = "Acme Việt Nam") -> None:
