@@ -63,7 +63,9 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 5: Java giữ tham số generic (thêm cạnh qua `List<T>.get`, Optional...), `Foo::new`.
 # 6: thêm `body_hash` cho file/class/hàm/method (fingerprint.py); node và cạnh không đổi.
 # 7: thêm TypeScript/JavaScript (file, node, cạnh mới). Đồ thị Python và Java không đổi.
-PIPELINE_VERSION = "7"
+# 8: TS/JS suy kiểu receiver, gọi qua interface, REFERENCES, điểm vào Next.js (decorator giả
+#    `next:*`). Đồ thị Python và Java không đổi.
+PIPELINE_VERSION = "8"
 
 PYTHON = "python"
 JAVA = "java"

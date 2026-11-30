@@ -36,12 +36,38 @@ def java_entry_annotation(annotations: list[str]) -> str | None:
     return None
 
 
+# Decorator TS/JS làm framework gọi method hoặc class (NestJS, Angular, TypeORM...). Khác Java,
+# đây là danh sách cho phép: decorator lạ (`@ApiProperty`, `@IsString`, `@UseGuards`) thường
+# chỉ gắn thông tin, nên không coi là điểm vào. So theo phần cuối tên (`Nest.Get` -> `Get`).
+_TS_ENTRY_DECORATORS = frozenset({
+    # NestJS: HTTP, GraphQL, microservice, websocket, lịch, sự kiện, hàng đợi
+    "Controller", "Get", "Post", "Put", "Patch", "Delete", "Options", "Head", "All", "Sse",
+    "Resolver", "Query", "Mutation", "Subscription", "ResolveField", "ResolveProperty",
+    "MessagePattern", "EventPattern", "GrpcMethod", "GrpcStreamMethod", "SubscribeMessage",
+    "WebSocketGateway", "Cron", "Interval", "Timeout", "OnEvent", "Process", "Processor",
+    "Catch", "Injectable", "Module", "Command", "SubCommand",
+    # Angular
+    "Component", "Directive", "Pipe", "NgModule", "HostListener",
+    # TypeORM, MikroORM: hook vòng đời entity
+    "BeforeInsert", "AfterInsert", "BeforeUpdate", "AfterUpdate", "BeforeRemove",
+    "AfterRemove", "AfterLoad", "BeforeCreate", "AfterCreate",
+})
+NEXT_ENTRY_PREFIX = "next:"  # decorator giả, xem `languages/typescript.py::next_entries`
+
+
+def ts_entry_decorator(decorators: list[str]) -> str | None:
+    """Decorator đầu tiên làm framework gọi hàm (`Get`, `Cron`...), hoặc decorator giả
+    `next:<loại>` của quy ước file Next.js; None nếu không có."""
+    for name in decorators:
+        if name.startswith(NEXT_ENTRY_PREFIX) or name.rsplit(".", 1)[-1] in _TS_ENTRY_DECORATORS:
+            return name
+    return None
+
+
 def entry_decorator_for(path: str, decorators: list[str]) -> str | None:
     """Điểm vào theo ngôn ngữ của file chứa node."""
     if path.endswith(".java"):
         return java_entry_annotation(decorators)
     if path.endswith(_TS_JS_EXTENSIONS):
-        # Decorator NestJS/Angular và quy ước Next.js là giai đoạn 2 của plan TS/JS; chưa
-        # báo điểm vào để không áp quy tắc decorator của Python lên TS/JS.
-        return None
+        return ts_entry_decorator(decorators)
     return python_entry_decorator(decorators)

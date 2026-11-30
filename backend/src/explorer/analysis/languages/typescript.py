@@ -14,6 +14,13 @@ node, cạnh CALLS, USES_FIXTURE, IMPORTS, INHERITS.
 - IMPORTS: file -> file cho mỗi import, re-export, `require` và `import()` cố định trỏ tới file
   trong repo. Cạnh chỉ tới file được viết trong mã (file barrel), không nhảy qua re-export.
 - INHERITS: `extends`, `implements` (class và interface) khi kiểu cha nằm trong repo.
+- REFERENCES: tên hàm truyền như giá trị (đối số, thuộc tính JSX) tìm qua scope, import hoặc
+  `this.m` (giai đoạn 2).
+- Lời gọi ambiguous (gọi qua interface có nhiều class implements) có hơn
+  MAX_AMBIGUOUS_CANDIDATES ứng viên thành `Ref`, không thành cạnh.
+- Điểm vào Next.js: hàm được export theo quy ước file (`app/**/page.tsx`, `route.ts`,
+  `pages/**`, `middleware.ts`) trong thư mục có `next.config.*` được ghi thêm một decorator
+  giả `next:<loại>` (ví dụ `next:page`), để dead code không báo chúng. Xem `next_entries`.
 """
 
 from __future__ import annotations
@@ -21,7 +28,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from ..graph import CALLS, IMPORTS, INHERITS, USES_FIXTURE, GraphBuilder, Node
+from ..graph import (
+    CALLS,
+    IMPORTS,
+    INHERITS,
+    MAX_AMBIGUOUS_CANDIDATES,
+    REFERENCES,
+    USES_FIXTURE,
+    GraphBuilder,
+    Node,
+    Ref,
+)
 from ..kinds import CLASS, FUNCTION, METHOD
 from ..parsing.typescript import EXTENSIONS, TYPESCRIPT, Parsers, TsFile, parse_file
 from ..parsing.typescript.model import (
@@ -33,7 +50,7 @@ from ..parsing.typescript.model import (
     F_METHOD,
     F_TEST,
 )
-from ..resolve import HIGH, RESOLVED, confidence
+from ..resolve import AMBIGUOUS, HIGH, RESOLVED, confidence
 from ..resolve.ts_modules import IN_REPO, ModuleResolver, is_config_file, parse_jsonc
 from ..resolve.ts_resolver import CLASS_FORMS, TsIndex, TsResolver, node_id
 from ..test_detection import is_ts_test_file
@@ -82,17 +99,30 @@ def add_ts_graph(b: GraphBuilder, files: list[TsFile],
     modules = ModuleResolver({f.rel_path for f in files}, configs or {})
     index = TsIndex(files, modules)
     resolver = TsResolver(index)
+    entries = next_entries(files)
     for f in files:
-        _add_nodes(b, f)
+        _add_nodes(b, f, entries)
     for f in files:
         for call in f.calls:
             res = resolver.resolve(call, f)
             b.count_resolution(res)
             level = confidence(res)
-            if level is None or res.kind != RESOLVED or not res.callee_id:
+            if level is None:
                 continue
             source = node_id(f.rel_path, call.scope) if call.scope else f.rel_path
-            b.edge(source, res.callee_id, CALLS, level, call.line)
+            if res.kind == RESOLVED and res.callee_id:
+                b.edge(source, res.callee_id, CALLS, level, call.line)
+            elif res.kind == AMBIGUOUS:
+                if len(res.candidates) > MAX_AMBIGUOUS_CANDIDATES:
+                    b.add_ref(Ref(source, call.line, call.name, res.via, sorted(res.candidates)))
+                    continue
+                for target in res.candidates:
+                    b.edge(source, target, CALLS, level, call.line)
+        for ref in f.refs:
+            referenced = resolver.resolve_reference(ref, f)
+            source = node_id(f.rel_path, ref.scope) if ref.scope else f.rel_path
+            if referenced is not None and referenced != source:
+                b.edge(source, referenced, REFERENCES, None, ref.line)
         for test, hook in f.fixture_uses:
             b.edge(node_id(f.rel_path, test), node_id(f.rel_path, hook), USES_FIXTURE, HIGH)
         for imp in f.imports:
@@ -108,7 +138,58 @@ def add_ts_graph(b: GraphBuilder, files: list[TsFile],
                 b.edge(node_id(rel_path, qual), node_id(sup.file, sup.qual), INHERITS)
 
 
-def _add_nodes(b: GraphBuilder, f: TsFile) -> None:
+# Next.js: tên file theo quy ước của App Router và các export mà framework gọi.
+_NEXT_APP_FILES = frozenset({"page", "layout", "template", "loading", "error", "global-error",
+                             "not-found", "default", "route", "opengraph-image",
+                             "twitter-image", "icon", "apple-icon", "sitemap", "robots",
+                             "manifest"})
+_NEXT_ROUTE_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+_NEXT_APP_EXPORTS = frozenset({"generateMetadata", "generateStaticParams", "generateViewport",
+                               "generateSitemaps", "generateImageMetadata"})
+_NEXT_PAGES_EXPORTS = frozenset({"getServerSideProps", "getStaticProps", "getStaticPaths",
+                                 "getInitialProps"})
+_NEXT_CONFIG_STEMS = ("next.config",)
+
+
+def next_entries(files: list[TsFile]) -> dict[tuple[str, str], str]:
+    """(file, qualname) -> decorator giả `next:<loại>` cho hàm Next.js gọi theo quy ước file.
+
+    Chỉ áp dụng trong thư mục có `next.config.*`, để thư mục `pages/` của dự án Vite không bị
+    coi là Next.js. Export là re-export hoặc giá trị không phải định nghĩa thì bỏ qua.
+    """
+    roots = sorted({f.rel_path.rpartition("/")[0] for f in files
+                    if f.rel_path.rpartition("/")[2].rsplit(".", 1)[0] in _NEXT_CONFIG_STEMS})
+    out: dict[tuple[str, str], str] = {}
+    for f in files:
+        root = next((r for r in reversed(roots)
+                     if not r or f.rel_path.startswith(r + "/")), None)
+        if root is None:
+            continue
+        rel = f.rel_path[len(root) + 1:] if root else f.rel_path
+        parts = rel.split("/")
+        if parts[0] == "src":
+            parts = parts[1:]
+        stem = parts[-1].rsplit(".", 1)[0]
+        wanted: dict[str, str] = {}
+        if parts[0] == "app" and stem in _NEXT_APP_FILES:
+            wanted["default"] = f"next:{stem}"
+            names = _NEXT_ROUTE_METHODS if stem == "route" else _NEXT_APP_EXPORTS
+            wanted.update({n: f"next:{stem}" for n in names})
+        elif parts[0] == "pages" and len(parts) > 1:
+            wanted["default"] = "next:pages"
+            wanted.update({n: "next:pages" for n in _NEXT_PAGES_EXPORTS})
+        elif len(parts) == 1 and stem in ("middleware", "instrumentation"):
+            wanted = {"default": f"next:{stem}", stem: f"next:{stem}",
+                      "register": f"next:{stem}"}
+        for e in f.exports:
+            marker = wanted.get(e.exported)
+            if marker and e.specifier is None and e.local in f.module_defs:
+                out[(f.rel_path, f.module_defs[e.local])] = marker
+    return out
+
+
+def _add_nodes(b: GraphBuilder, f: TsFile,
+               entries: dict[tuple[str, str], str] | None = None) -> None:
     b.add_file(f.rel_path, f.lines, f.has_error, f.language)
     seen: set[str] = set()
     for d in f.defs:
@@ -122,8 +203,14 @@ def _add_nodes(b: GraphBuilder, f: TsFile) -> None:
         parent = node_id(f.rel_path, d.parent) if d.parent else f.rel_path
         # Bài test và hook có tên là cả chuỗi tiêu đề (`Button > renders`).
         b.add_node(Node(nid, kind, d.name, f.rel_path, parent, qualname=d.qualname, line=d.line,
-                        end_line=d.end_line, decorators=list(d.decorators),
+                        end_line=d.end_line,
+                        decorators=[*d.decorators, *_entry(entries, f.rel_path, d.qualname)],
                         is_test=d.form == F_TEST))
 
 
-__all__ = ["TypeScriptLanguage", "add_ts_graph", "skipped_file"]
+def _entry(entries: dict[tuple[str, str], str] | None, rel_path: str, qual: str) -> list[str]:
+    marker = (entries or {}).get((rel_path, qual))
+    return [marker] if marker else []
+
+
+__all__ = ["TypeScriptLanguage", "add_ts_graph", "next_entries", "skipped_file"]
