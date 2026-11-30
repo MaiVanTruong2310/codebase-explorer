@@ -22,6 +22,11 @@ CALL = "call"  # `f()`, `a.b.c()`
 NEW = "new"  # `new A()`
 JSX = "jsx"  # `<Comp />`, `<Item.Row>`
 SUPER_CALL = "super()"  # `super(...)` trong constructor
+REF = "ref"  # tên hàm truyền như giá trị (TsFile.refs), không phải lời gọi
+
+# Kiểu receiver biết được nhờ đâu (`TsCall.recv_via`, `TsDef.fields`).
+VIA_ASSIGNED = "assigned"  # `x = new A()`, `new A().m()`
+VIA_ANNOTATION = "annotation"  # `x: A`, tham số `p: A`, field `private repo: Repo`
 
 # Tên cục bộ đầu tiên của đường dẫn lời gọi được khai báo ở đâu (`TsCall.binding`).
 B_DEF = "def"  # hàm, class hoặc namespace khai báo trong file (`binding_qual` là qualname)
@@ -65,6 +70,9 @@ class TsDef:
     extends: list[str] = field(default_factory=list)
     implements: list[str] = field(default_factory=list)
     is_static: bool = False
+    # Chỉ với class: field có kiểu biết được -> (tên kiểu như viết trong mã, VIA_*). Gồm tham
+    # số constructor có `private`/`public`/`readonly` (NestJS DI).
+    fields: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +87,10 @@ class TsCall:
     binding: str  # B_*
     binding_qual: str = ""  # với B_DEF: qualname của định nghĩa mà tên đầu trỏ tới
     cls: str | None = None  # class bao quanh (cho `this`/`super`), None ngoài class
+    # Kiểu của receiver khi biết (giai đoạn 2): `x.m()` với `x: A` hoặc `x = new A()`, và
+    # `new A().m()`. Tên kiểu như viết trong mã (`A`, `ns.A`); "" nếu không biết.
+    recv_type: str = ""
+    recv_via: str = ""  # VIA_ASSIGNED | VIA_ANNOTATION
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,3 +137,8 @@ class TsFile:
     # Cạnh USES_FIXTURE: (qualname bài test, qualname hook).
     fixture_uses: list[tuple[str, str]] = field(default_factory=list)
     is_test_file: bool = False
+    # Tên hàm truyền như giá trị: đối số `arr.map(fmt)`, thuộc tính JSX `onClick={handle}`.
+    # Cùng kiểu với lời gọi (kind REF), resolve như lời gọi nhưng thành cạnh REFERENCES.
+    refs: list[TsCall] = field(default_factory=list)
+    # Mọi binding import cấp module, kể cả `import type`: dùng để tìm tên kiểu.
+    type_bindings: dict[str, TsImport] = field(default_factory=dict)

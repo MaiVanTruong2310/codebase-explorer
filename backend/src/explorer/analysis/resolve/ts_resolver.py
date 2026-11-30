@@ -17,8 +17,18 @@ Không tạo cạnh:
 - method của lớp cha ngoài repo (`class A extends Component`, `this.setState()`): external,
   `via = "inherited_external"`.
 
-Không đoán theo tên (quyết định T6): `x.m()` với `x` là biến hoặc tham số thành
-`unresolved_internal`, `reason = "unknown_receiver"`. Suy kiểu receiver là giai đoạn 2.
+Giai đoạn 2, suy kiểu receiver (mức medium, giống quyết định D4 của Java):
+- `assigned`: `x.m()` với `const x = new A()` trong cùng phạm vi, và `new A().m()`;
+- `annotation`: `x.m()` với `x: A` (biến, tham số), `this.repo.m()` với field `repo: Repo`
+  (gồm tham số constructor `private repo: Repo` của NestJS), `x as A`;
+- `interface`: kiểu là interface trong repo; đúng một class `implements` nó thì nối tới method
+  của class đó, nhiều class thì ambiguous.
+Kiểu phải là class hoặc interface trong repo. Kiểu từ package ngoài là external
+(`via = "import_external"`). Tên kiểu không tìm thấy (tham số generic `T`, kiểu toàn cục
+`Map`, `HTMLElement`, `type X = ...`), union nhiều kiểu, `any`... là "không biết".
+
+Không đoán theo tên (quyết định T6): `x.m()` khi không biết kiểu của `x` thành
+`unresolved_internal`, `reason = "unknown_receiver"`.
 
 Ý tưởng nối symbol qua re-export lấy từ Graphify (xem `docs/reference-graphify.md`); cài đặt
 là của dự án này.
@@ -39,7 +49,9 @@ from ..parsing.typescript.model import (
     DEFAULT,
     F_CLASS,
     F_ENUM,
+    F_FUNCTION,
     F_INTERFACE,
+    F_METHOD,
     F_NAMESPACE,
     JSX,
     NAMESPACE,
@@ -50,7 +62,7 @@ from ..parsing.typescript.model import (
     TsFile,
     TsImport,
 )
-from .call_resolver import EXTERNAL, RESOLVED, UNRESOLVED, Resolution
+from .call_resolver import AMBIGUOUS, EXTERNAL, RESOLVED, UNRESOLVED, Resolution
 from .ts_modules import IN_REPO, MISSING, ModuleResolver
 
 MAX_REEXPORT_DEPTH = 8
@@ -62,6 +74,7 @@ VIA_JSX = "jsx"
 VIA_GLOBAL = "global"
 VIA_IMPORT_EXTERNAL = "import_external"
 VIA_INHERITED_EXTERNAL = "inherited_external"
+VIA_INTERFACE = "interface"
 
 # Lý do không resolve được (`Resolution.reason`).
 UNKNOWN_RECEIVER = "unknown_receiver"  # receiver là biến, tham số hoặc biểu thức
@@ -71,6 +84,7 @@ UNKNOWN_EXPORT = "unknown_export"  # module trong repo không export tên này
 VALUE_EXPORT = "value_export"  # tên trỏ tới giá trị không phải hàm (`memo(...)`, object)
 MISSING_MODULE = "missing_module"  # import tương đối hoặc alias không tìm thấy file
 NOT_CALLABLE = "not_callable"  # gọi namespace hoặc cả module
+NO_IMPLEMENTATION = "no_implementation"  # interface trong repo không có class nào implements
 
 # Loại đích trung gian khi đi theo đường dẫn tên.
 _DEF = "def"
@@ -104,6 +118,7 @@ class TsIndex:
         for f in files:
             for d in f.defs:
                 self.defs.setdefault((f.rel_path, d.qualname), d)
+        self._implementers: dict[tuple[str, str], list[tuple[str, str]]] | None = None
 
     def get(self, target: Target) -> TsDef | None:
         return self.defs.get((target.file, target.qual)) if target.kind == _DEF else None
@@ -229,12 +244,23 @@ class TsIndex:
         return [self.type_target(rel_path, d, n) for n in names]
 
     def type_target(self, rel_path: str, at: TsDef, dotted: str) -> Target:
-        """Tên kiểu ở mệnh đề extends/implements của `at`, tìm như một tên trong file."""
+        """Tên kiểu ở mệnh đề extends/implements của `at`. Tên không tìm thấy là kiểu toàn
+        cục (`Error`, `HTMLElement`): external."""
+        return self.name_target(rel_path, at.parent, dotted, unknown_external=True)
+
+    def receiver_type(self, rel_path: str, scope: str | None, dotted: str) -> Target:
+        """Kiểu của receiver (`x: Repo`). Tên không tìm thấy (tham số generic, kiểu toàn cục,
+        `type X = ...`) là không biết, không phải external."""
+        return self.name_target(rel_path, scope, dotted, unknown_external=False)
+
+    def name_target(self, rel_path: str, scope: str | None, dotted: str,
+                    unknown_external: bool) -> Target:
+        """Một tên kiểu như viết trong file: tìm từ phạm vi `scope` ra ngoài, rồi định nghĩa
+        cấp module, rồi binding import (kể cả `import type`)."""
         parts = dotted.split(".")
         head = parts[0]
         f = self.files[rel_path]
         target: Target | None = None
-        scope = at.parent
         while scope:  # class lồng trong hàm hoặc class khác
             if (rel_path, f"{scope}.{head}") in self.defs:
                 target = Target(_DEF, rel_path, f"{scope}.{head}")
@@ -243,13 +269,46 @@ class TsIndex:
         if target is None:
             if head in f.module_defs:
                 target = Target(_DEF, rel_path, f.module_defs[head])
-            elif head in f.import_bindings:
-                target = self.import_target(rel_path, f.import_bindings[head])
+            elif head in f.type_bindings:
+                target = self.import_target(rel_path, f.type_bindings[head])
+            elif unknown_external:
+                target = Target(_EXT)
             else:
-                target = Target(_EXT)  # tên toàn cục: `Error`, `HTMLElement`
+                return Target(_NONE, reason=UNKNOWN_RECEIVER)
         for part in parts[1:]:
             target = self.member(target, part)
         return target
+
+    def implementers(self, interface: Target) -> list[tuple[str, str]]:
+        """Class trong repo ghi `implements` interface này (trực tiếp)."""
+        if self._implementers is None:
+            found: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            for (rel_path, qual), d in self.defs.items():
+                if d.form != F_CLASS:
+                    continue
+                for name in d.implements:
+                    t = self.type_target(rel_path, d, name)
+                    if t.kind == _DEF:
+                        found.setdefault((t.file, t.qual), []).append((rel_path, qual))
+            self._implementers = found
+        return self._implementers.get((interface.file, interface.qual), [])
+
+    def find_field(self, rel_path: str, cls: str, name: str,
+                   seen: frozenset[tuple[str, str]] = frozenset()
+                   ) -> tuple[str, TsDef, tuple[str, str]] | None:
+        """Field có kiểu của class, tìm lên lớp cha trong repo: (file, class, (kiểu, via))."""
+        key = (rel_path, cls)
+        d = self.defs.get(key)
+        if d is None or key in seen or len(seen) > MAX_REEXPORT_DEPTH:
+            return None
+        if name in d.fields:
+            return rel_path, d, d.fields[name]
+        for sup in self.supers(rel_path, cls):
+            if sup.kind == _DEF:
+                found = self.find_field(sup.file, sup.qual, name, seen | {key})
+                if found is not None:
+                    return found
+        return None
 
 
 class TsResolver:
@@ -262,8 +321,23 @@ class TsResolver:
             return Resolution(RESOLVED, VIA_JSX, res.callee_id, res.candidates)
         return res
 
+    def resolve_reference(self, ref: TsCall, f: TsFile) -> str | None:
+        """Hàm hoặc method mà tên truyền như giá trị trỏ tới, chỉ khi tìm qua scope, import
+        hoặc `this.m`; None nếu không phải hàm trong repo."""
+        if ref.binding not in (B_DEF, B_IMPORT, B_THIS):
+            return None
+        res = self._resolve(ref, f)
+        if res.kind != RESOLVED or not res.callee_id:
+            return None
+        rel_path, _, qual = res.callee_id.partition("::")
+        d = self.index.defs.get((rel_path, qual))
+        return res.callee_id if d is not None and d.form in (F_FUNCTION, F_METHOD) else None
+
     def _resolve(self, call: TsCall, f: TsFile) -> Resolution:
         b = call.binding
+        if call.recv_type and b in (B_NONE, B_LOCAL):
+            return self._typed(call, f.rel_path, call.scope or None, call.recv_type,
+                               call.recv_via)
         if b == B_NONE:
             return Resolution(UNRESOLVED, "", reason=UNKNOWN_RECEIVER)
         if b == B_LOCAL:
@@ -271,6 +345,12 @@ class TsResolver:
             return Resolution(UNRESOLVED, "", reason=reason)
         if b == B_FREE:
             return Resolution(EXTERNAL, VIA_GLOBAL, external_root=call.path[0])
+        if b == B_THIS and call.cls is not None and len(call.path) == 3:
+            field = self.index.find_field(f.rel_path, call.cls, call.path[1])
+            if field is None:
+                return Resolution(UNRESOLVED, "", reason=UNKNOWN_RECEIVER)
+            owner_file, owner, (type_name, via) = field
+            return self._typed(call, owner_file, owner.parent, type_name, via)
         if b == B_THIS:
             if call.cls is None or len(call.path) != 2:
                 return Resolution(UNRESOLVED, "", reason=UNKNOWN_RECEIVER)
@@ -289,6 +369,46 @@ class TsResolver:
         for part in call.path[1:]:
             target = self.index.member(target, part)
         return self._finish(call, target, via)
+
+    def _typed(self, call: TsCall, rel_path: str, scope: str | None, type_name: str,
+               via: str) -> Resolution:
+        """`<receiver có kiểu type_name>.<call.name>()`."""
+        t = self.index.receiver_type(rel_path, scope, type_name)
+        if t.kind == _EXT:
+            root = t.package or type_name.split(".")[0]
+            return Resolution(EXTERNAL, VIA_IMPORT_EXTERNAL, external_root=root)
+        d = self.index.get(t)
+        if d is None or d.form not in (F_CLASS, F_INTERFACE):
+            return Resolution(UNRESOLVED, "", reason=UNKNOWN_RECEIVER)
+        if d.form == F_INTERFACE:
+            return self._interface(t, call.name)
+        found = self.index.find_member(t.file, t.qual, call.name)
+        if found.kind == _DEF:
+            callee = node_id(found.file, found.qual)
+            return Resolution(RESOLVED, via, callee, [callee])
+        if found.kind == _EXT:
+            return Resolution(EXTERNAL, VIA_INHERITED_EXTERNAL)
+        return Resolution(UNRESOLVED, "", reason=UNKNOWN_METHOD)
+
+    def _interface(self, interface: Target, name: str) -> Resolution:
+        impls = self.index.implementers(interface)
+        if not impls:
+            return Resolution(UNRESOLVED, "", reason=NO_IMPLEMENTATION)
+        ids: set[str] = set()
+        external = False
+        for rel_path, qual in impls:
+            found = self.index.find_member(rel_path, qual, name)
+            if found.kind == _DEF:
+                ids.add(node_id(found.file, found.qual))
+            external = external or found.kind == _EXT
+        if not ids:
+            if external:
+                return Resolution(EXTERNAL, VIA_INHERITED_EXTERNAL)
+            return Resolution(UNRESOLVED, "", reason=UNKNOWN_METHOD)
+        if len(ids) == 1:
+            callee = next(iter(ids))
+            return Resolution(RESOLVED, VIA_INTERFACE, callee, [callee])
+        return Resolution(AMBIGUOUS, VIA_INTERFACE, None, sorted(ids))
 
     def _super(self, call: TsCall, f: TsFile) -> Resolution:
         if call.cls is None:
@@ -340,7 +460,23 @@ class TsResolver:
         return Resolution(UNRESOLVED, "", reason=target.reason or UNKNOWN_EXPORT)
 
 
-__all__ = ["CONSTRUCTOR", "LOCAL_VALUE", "MISSING_MODULE", "NOT_CALLABLE", "UNKNOWN_EXPORT",
-           "UNKNOWN_METHOD", "UNKNOWN_RECEIVER", "VALUE_EXPORT", "VIA_GLOBAL",
-           "VIA_IMPORT_EXTERNAL", "VIA_INHERITED_EXTERNAL", "VIA_JSX", "Target", "TsIndex",
-           "TsResolver", "node_id"]
+__all__ = [
+    "CONSTRUCTOR",
+    "LOCAL_VALUE",
+    "MISSING_MODULE",
+    "NOT_CALLABLE",
+    "NO_IMPLEMENTATION",
+    "UNKNOWN_EXPORT",
+    "UNKNOWN_METHOD",
+    "UNKNOWN_RECEIVER",
+    "VALUE_EXPORT",
+    "VIA_GLOBAL",
+    "VIA_IMPORT_EXTERNAL",
+    "VIA_INHERITED_EXTERNAL",
+    "VIA_INTERFACE",
+    "VIA_JSX",
+    "Target",
+    "TsIndex",
+    "TsResolver",
+    "node_id",
+]

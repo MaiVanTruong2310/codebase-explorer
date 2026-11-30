@@ -1,8 +1,8 @@
 # TypeScript và JavaScript (plan)
 
-Trạng thái: **giai đoạn 1 xong phần code** (30/11/2026), chưa commit; xem mục "Kết quả giai
-đoạn 1". Tập kiểm tra đã đóng băng ngày 30/11/2026 (`docs/benchmarks/ts-testset.md`) và chưa
-chạy trên đó. Ngày viết: 30/11/2026.
+Trạng thái: **giai đoạn 1 đã merge (PR #24); giai đoạn 2 xong phần code**, chưa commit, chưa
+chấm tập kiểm tra; xem mục "Kết quả giai đoạn 2". Tập kiểm tra đã đóng băng ngày 30/11/2026
+(`docs/benchmarks/ts-testset.md`). Ngày viết: 30/11/2026.
 
 Mục tiêu: thêm một họ ngôn ngữ mới, gọi là `typescript`. Họ này nhận `.ts .tsx .mts .cts` và
 `.js .jsx .mjs .cjs`, cài `Language` trong `analysis/languages/base.py` giống `python.py` và
@@ -307,6 +307,55 @@ lớn là method của biến cục bộ (`page.goto` trong script e2e, `arr.map
 Việc còn lại trước khi coi giai đoạn 1 là xong: chạy trên repo cá nhân của tập tinh chỉnh (người
 dùng chưa chọn), và test integration với DB.
 
+## Kết quả giai đoạn 2 (30/11/2026)
+
+Code: kiểu receiver trong `parsing/typescript/extractor.py` (`type_text`, frame có `types`,
+`TsDef.fields`), `TsResolver._typed` và `_interface` trong `resolve/ts_resolver.py`,
+REFERENCES và `next_entries` trong `languages/typescript.py`, `ts_entry_decorator` trong
+`entry_points.py`. Test: `tests/unit/test_typescript_types.py`. `PIPELINE_VERSION` lên 8.
+
+Khác hoặc thêm so với thiết kế ở trên:
+
+- **Kiểu từ package ngoài là external** (`via = "import_external"`), không phải "không biết"
+  như dòng ở mục "Resolve lời gọi". Lý do: gọi method trên `Repository<User>` của typeorm hay
+  `FormEvent` của React chắc chắn ra ngoài repo; để là unresolved sẽ làm số `unresolved` phình
+  sai. Tên không tìm thấy (`T`, `Map`, `HTMLElement`, `type X = ...`) vẫn là "không biết".
+- **Union với `null`/`undefined`** (`repo?: Repo | null`) được coi là kiểu còn lại. Union nhiều
+  kiểu khác vẫn là "không biết".
+- **`x as A`, `x satisfies A`** cho kiểu `annotation`; `await new A()` cho `assigned`.
+- **Field**: field có chú thích kiểu, field khởi tạo bằng `new`, và tham số constructor có
+  `private/public/protected/readonly` (DI của NestJS). Tìm cả field của lớp cha trong repo.
+- **Interface**: chỉ tính class ghi `implements` trực tiếp; class implements interface con, và
+  class khớp cấu trúc mà không ghi `implements`, bị bỏ sót. Không có class nào: `reason =
+  "no_implementation"`.
+- **REFERENCES** nhận thêm `this.m` (`setTimeout(this.tick)`, `onClick={this.go}`), ngoài tên
+  tìm qua scope và import. Chỉ tạo cạnh khi đích là hàm hoặc method, không tính class.
+- **Điểm vào Next.js** được ghi vào `decorators` của node dưới dạng decorator giả `next:<loại>`
+  (`next:page`, `next:route`, `next:pages`, `next:middleware`), vì truy vấn chỉ biết
+  `(path, decorators)`. Giao diện sẽ hiện chuỗi này như một decorator. Chỉ áp dụng trong thư mục
+  có `next.config.*`.
+- **Điểm vào decorator** là danh sách cho phép (NestJS, Angular, hook entity TypeORM), khác Java
+  là danh sách loại trừ: decorator TS lạ (`@ApiProperty`, `@IsString`) thường chỉ gắn thông tin.
+
+Đo trên tập tinh chỉnh `frontend/` (128 file ở commit hiện tại; chạy bản giai đoạn 1 và giai
+đoạn 2 trên cùng mã nguồn):
+
+| | Giai đoạn 1 | Giai đoạn 2 |
+|---|---|---|
+| resolved | 2.709 | 2.712 (thêm `assigned` 3) |
+| external | 1.914 | 1.956 (`import_external` +42) |
+| unresolved_internal | 4.252 | 4.207 (`unknown_receiver` 3.143 -> 3.098) |
+
+45 lời gọi đổi kết quả: 42 chuyển từ `unknown_receiver` sang external (biến có kiểu từ package
+ngoài, chủ yếu `event.preventDefault()` với `FormEvent` của React và method của Cytoscape `cy`);
+3 chuyển sang resolved `assigned` trong `tests/e2e/cdp-harness.mjs`, đã mở code xác nhận cả 3
+đúng (biến gán bằng `new CdpConnection(...)`/`new PageSession(...)`, method nằm trong đúng class).
+Không có `annotation` và `interface` nào trên `frontend/`: code React ở đây gần như không có
+class, biến cục bộ ít chú thích kiểu, phần lớn `unknown_receiver` là kết quả của lời gọi khác
+(`arr.filter(...).map(...)`) hoặc biến không chú thích. Cạnh REFERENCES: 84. Hiệu quả của giai
+đoạn 2 vì vậy chưa đo được trên tập tinh chỉnh hiện có; repo NestJS hoặc code có class sẽ cho số
+khác. Repo cá nhân thứ hai của tập tinh chỉnh vẫn chưa có.
+
 ## Giới hạn đã biết (sẽ trả trong `limitations` nếu ảnh hưởng truy vấn)
 
 - Grammar báo lỗi parse khi có dấu `&` trần trong văn bản JSX hoặc chuỗi thuộc tính, dù React
@@ -327,6 +376,10 @@ dùng chưa chọn), và test integration với DB.
   object literal cũng vậy.
 - Tên che nhau giữa hai khối `{}` trong cùng một hàm có thể bị tính sai (khối không tạo frame).
 - File `.d.ts` vẫn được discover đọc và tính vào giới hạn số file, chỉ bị bỏ ở bước phân tích.
+- Không suy kiểu trả về (`const u = await svc.find(); u.save()`), kiểu phần tử của mảng, kiểu
+  của tham số callback (`items.map(i => i.run())`), và kiểu qua destructuring.
+- Method trừu tượng (`abstract save()`) không có node, nên lời gọi qua kiểu lớp cha trừu tượng
+  thành `unknown_method`; chưa nối tới lớp con như gọi qua interface.
 
 ## Nguồn tham khảo
 

@@ -39,10 +39,13 @@ from .model import (
     JSX,
     NAMESPACE,
     NEW,
+    REF,
     REQUIRE,
     SIDE_EFFECT,
     STATIC,
     SUPER_CALL,
+    VIA_ANNOTATION,
+    VIA_ASSIGNED,
     TsCall,
     TsDef,
     TsExport,
@@ -76,6 +79,16 @@ class _Frame:
     defs: dict[str, str] = field(default_factory=dict)  # tên -> qualname
     locals: set[str] = field(default_factory=set)
     imports: set[str] = field(default_factory=set)  # chỉ frame cấp module
+    # Tên giá trị có kiểu biết được -> (tên kiểu, VIA_*); None nếu khai báo hai lần khác kiểu.
+    types: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+
+    def set_type(self, name: str, typed: tuple[str, str] | None) -> None:
+        if typed is None:
+            if name in self.types:
+                self.types[name] = None
+            return
+        old = self.types.get(name, typed)
+        self.types[name] = typed if old == typed else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +112,8 @@ class _Pending:
     name: str
     cls: str | None
     frames: tuple[_Frame, ...]
+    recv_type: str = ""
+    recv_via: str = ""
 
 
 def _text(node: ts.Node | None) -> str:
@@ -182,6 +197,54 @@ def _type_name(node: ts.Node) -> str | None:
     return None
 
 
+def type_text(node: ts.Node | None) -> str | None:
+    """Tên kiểu dùng để resolve receiver: `A`, `ns.A`, `Repo<T>` -> "Repo", `A | null |
+    undefined` -> "A". None với kiểu không cho biết class nào: union nhiều kiểu, intersection,
+    mảng, kiểu hàm, object literal, `any`, `string`..."""
+    if node is None:
+        return None
+    t = node.type
+    if t == "type_annotation":
+        inner = node.named_children[0] if node.named_children else None
+        return type_text(inner)
+    if t in ("type_identifier", "nested_type_identifier", "identifier"):
+        return _text(node)
+    if t == "generic_type":
+        return type_text(node.child_by_field_name("name"))
+    if t == "parenthesized_type":
+        inner = node.named_children[0] if node.named_children else None
+        return type_text(inner)
+    if t == "union_type":
+        members: list[ts.Node] = []
+        stack = list(node.named_children)
+        while stack:
+            m = stack.pop()
+            if m.type == "union_type":
+                stack.extend(m.named_children)
+            elif not (m.type == "literal_type" and _text(m) in ("null", "undefined")) and not (
+                    m.type == "predefined_type" and _text(m) in ("null", "undefined", "void")):
+                members.append(m)
+        return type_text(members[0]) if len(members) == 1 else None
+    return None
+
+
+def _assigned_type(value: ts.Node | None) -> tuple[str, str] | None:
+    """Kiểu của giá trị gán: `new A()` -> (A, assigned); `x as A` -> (A, annotation)."""
+    if value is None:
+        return None
+    if value.type == "await_expression" and value.named_children:
+        value = value.named_children[0]
+    if value.type == "new_expression":
+        ctor = value.child_by_field_name("constructor")
+        path = _member_path(ctor) if ctor is not None else None
+        return (".".join(path), VIA_ASSIGNED) if path and path[0] not in ("this",
+                                                                          "super") else None
+    if value.type in ("as_expression", "satisfies_expression") and len(value.named_children) > 1:
+        name = type_text(value.named_children[-1])
+        return (name, VIA_ANNOTATION) if name else None
+    return None
+
+
 def _decorator_name(node: ts.Node) -> str | None:
     """`@Get()` -> "Get", `@Nest.Injectable()` -> "Nest.Injectable"."""
     inner = node.named_children[0] if node.named_children else None
@@ -225,7 +288,8 @@ class _Extractor:
         ctx = _Ctx(scope="", prefix="", parent=None, cls=None, frames=(self.module,))
         self._children(root, ctx)
         for p in self.pending:
-            self.out.calls.append(self._bind(p))
+            bound = self._bind(p)
+            (self.out.refs if p.kind == REF else self.out.calls).append(bound)
         self.out.module_defs = dict(self.module.defs)
         for test, describes in self.tests:
             for d in (0, *describes):
@@ -235,7 +299,8 @@ class _Extractor:
 
     def _bind(self, p: _Pending) -> TsCall:
         if not p.path:
-            return TsCall(p.scope, p.line, p.kind, (), p.name, B_NONE, cls=p.cls)
+            return TsCall(p.scope, p.line, p.kind, (), p.name, B_NONE, cls=p.cls,
+                          recv_type=p.recv_type, recv_via=p.recv_via)
         head = p.path[0]
         if head == "this":
             return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_THIS, cls=p.cls)
@@ -246,7 +311,10 @@ class _Extractor:
                 return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_DEF, frame.defs[head],
                               cls=p.cls)
             if head in frame.locals:
-                return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_LOCAL, cls=p.cls)
+                typed = frame.types.get(head) if len(p.path) == 2 else None
+                return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_LOCAL, cls=p.cls,
+                              recv_type=typed[0] if typed else "",
+                              recv_via=typed[1] if typed else "")
             if head in frame.imports:
                 return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_IMPORT, cls=p.cls)
         return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_FREE, cls=p.cls)
@@ -268,9 +336,19 @@ class _Extractor:
         return next((d for d in reversed(self.out.defs) if d.qualname == qual), None)
 
     def _record(self, node: ts.Node, kind: str, path: tuple[str, ...] | None, name: str,
-                ctx: _Ctx) -> None:
+                ctx: _Ctx, recv: tuple[str, str] | None = None) -> None:
         self.pending.append(_Pending(ctx.scope, _line(node), kind, path or (), name, ctx.cls,
-                                     ctx.frames))
+                                     ctx.frames, recv[0] if recv else "",
+                                     recv[1] if recv else ""))
+
+    def _reference(self, node: ts.Node, ctx: _Ctx) -> None:
+        """Tên hàm truyền như giá trị: `f`, `ns.f`, `this.m`. Biểu thức khác bỏ qua."""
+        if node.type not in ("identifier", "member_expression"):
+            return
+        path = _member_path(node)
+        if path and path[0] != "super" and (path[0] != "this" or len(path) == 2) and (
+                path != ("this",)):
+            self._record(node, REF, path, path[-1], ctx)
 
     # --- duyệt -----------------------------------------------------------------------------
 
@@ -339,14 +417,27 @@ class _Extractor:
             self._children(node, ctx)
 
     def _function(self, node: ts.Node, ctx: _Ctx, qual: str | None, *,
-                  cls: str | None = None, is_method: bool = False) -> None:
+                  cls: str | None = None, is_method: bool = False,
+                  owner: TsDef | None = None) -> None:
         """Thân hàm, method hoặc arrow function. `qual` None: hàm ẩn danh, lời gọi trong đó
-        thuộc phạm vi có tên bao ngoài."""
+        thuộc phạm vi có tên bao ngoài. `owner`: class có constructor này, để ghi field khai
+        báo qua tham số (`constructor(private repo: Repo)`)."""
         frame = _Frame()
         params = node.child_by_field_name("parameters")
         single = node.child_by_field_name("parameter")  # `x => ...`
         _pattern_names(params, frame.locals)
         _pattern_names(single, frame.locals)
+        for p in params.named_children if params is not None else []:
+            if p.type not in ("required_parameter", "optional_parameter"):
+                continue
+            pattern = p.child_by_field_name("pattern")
+            name = type_text(p.child_by_field_name("type"))
+            if pattern is None or pattern.type != "identifier" or not name:
+                continue
+            frame.set_type(_text(pattern), (name, VIA_ANNOTATION))
+            if owner is not None and any(c.type in ("accessibility_modifier", "readonly")
+                                         for c in p.children):
+                owner.fields.setdefault(_text(pattern), (name, VIA_ANNOTATION))
         if is_method:
             this_cls = cls
         elif node.type == "arrow_function":
@@ -423,13 +514,20 @@ class _Extractor:
                 if name and cls:
                     qual = self._add_def(name, F_METHOD, m, ctx, register=False,
                                          decorators=decorators, is_static=is_static)
-                    self._function(m, ctx, qual, cls=cls, is_method=True)
+                    owner = self._def(cls) if name == "constructor" else None
+                    self._function(m, ctx, qual, cls=cls, is_method=True, owner=owner)
                 else:
                     self._function(m, ctx, None, cls=cls, is_method=True)
             elif t in ("public_field_definition", "field_definition"):
                 name_node = m.child_by_field_name("name") or m.child_by_field_name("property")
                 name = _member_name(name_node)
                 value = m.child_by_field_name("value")
+                owner = self._def(cls) if cls else None
+                if owner is not None and name and not is_static:
+                    annotated = type_text(m.child_by_field_name("type"))
+                    typed = (annotated, VIA_ANNOTATION) if annotated else _assigned_type(value)
+                    if typed is not None:
+                        owner.fields.setdefault(name, typed)
                 if value is None:
                     continue
                 if value.type in _FUNCTIONS and name and cls:
@@ -487,6 +585,10 @@ class _Extractor:
                 self._class(value, ctx, name, [])
                 return
         _pattern_names(name_node, ctx.frames[-1].locals)
+        if name_node.type == "identifier":
+            annotated = type_text(node.child_by_field_name("type"))
+            typed = (annotated, VIA_ANNOTATION) if annotated else _assigned_type(value)
+            ctx.frames[-1].set_type(_text(name_node), typed)
         if value is not None:
             self._visit(value, ctx)
 
@@ -568,6 +670,8 @@ class _Extractor:
 
     def _bind_import(self, imp: TsImport) -> None:
         self.out.imports.append(imp)
+        if imp.local:
+            self.out.type_bindings.setdefault(imp.local, imp)
         if not imp.type_only and imp.local:
             self.module.imports.add(imp.local)
             self.out.import_bindings.setdefault(imp.local, imp)
@@ -696,9 +800,15 @@ class _Extractor:
             else:
                 prop = fn.child_by_field_name("property") if fn.type == "member_expression" \
                     else None
-                self._record(node, CALL, None, _text(prop), ctx)
+                obj = fn.child_by_field_name("object") if fn.type == "member_expression" \
+                    else None
+                recv = _assigned_type(obj) if obj is not None and obj.type == "new_expression" \
+                    else None
+                self._record(node, CALL, None, _text(prop), ctx, recv)
                 self._visit(fn, ctx)
         if args is not None:
+            for a in args.named_children:
+                self._reference(a, ctx)
             self._visit(args, ctx)
 
     def _jsx(self, node: ts.Node, ctx: _Ctx) -> None:
@@ -709,8 +819,15 @@ class _Extractor:
             if path and (len(path) > 1 or path[0][:1].isupper()):
                 self._record(node, JSX, path, path[-1], ctx)
         for c in node.named_children:
-            if name is None or c.id != name.id:
-                self._visit(c, ctx)
+            if name is not None and c.id == name.id:
+                continue
+            if c.type == "jsx_attribute":
+                expr = next((x for x in c.named_children if x.type == "jsx_expression"), None)
+                inner = expr.named_children[0] if expr is not None and expr.named_children \
+                    else None
+                if inner is not None:
+                    self._reference(inner, ctx)
+            self._visit(c, ctx)
 
     def _test_call(self, node: ts.Node, tc: TestCall, ctx: _Ctx) -> None:
         cb = tc.callback

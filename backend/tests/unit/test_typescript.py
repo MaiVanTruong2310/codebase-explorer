@@ -415,8 +415,9 @@ def test_calls_resolve_through_imports_reexports_and_classes(graph: Graph) -> No
     assert (f"{order}.constructor", "src/models/base.ts::Base.constructor") in calls  # super()
     assert (f"{order}.price", "src/models/base.ts::Base.describe") in calls  # kế thừa
     assert (f"{order}.label", "src/models/base.ts::Base.describe") in calls  # super.m()
-    # `order.price()` có receiver là biến: không đoán theo tên (T6).
-    assert (co, f"{order}.price") not in calls
+    # `order.price()`: kiểu của `order` lấy từ `new Order(...)` (giai đoạn 2, medium).
+    edge = next(e for e in graph.edges if (e.source, e.target) == (co, f"{order}.price"))
+    assert edge.confidence == "medium"
 
 
 def test_jsx_and_callbacks(graph: Graph) -> None:
@@ -459,7 +460,8 @@ def test_resolution_counts(graph: Graph) -> None:
     assert by_via["import_external"] == 1  # useQuery
     assert by_via["jsx"] == 2  # <Button>, <Cart>
     assert by_reason["value_export"] == 1  # memoized = memo(...) (T8)
-    assert by_reason["unknown_receiver"] == 2  # order.price(), v.toFixed()
+    assert by_reason["unknown_receiver"] == 1  # v.toFixed(): `number` không phải class
+    assert by_via["assigned"] == 1  # order.price()
 
 
 def test_resolver_kinds_for_single_calls(tmp_path: Path) -> None:
