@@ -22,8 +22,11 @@ from ...auth.accounts import AccountError
 from ...auth.audit import MAX_PAGE, AuditAction, AuditRow, list_events, record
 from ...auth.email_flow import send_invite
 from ...auth.invites import create_invite, invite_link, invite_status, list_invites, revoke_invite
+from ...auth.login_ips import is_company, member_ips
 from ...auth.rbac import can_manage_member
+from ...auth.sessions import now
 from ...auth.workspaces import WorkspaceError, ensure_owner_remains
+from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...store.models import Invite, Membership, User, UserIdentity
 from ..auth_schemas import (
@@ -33,8 +36,11 @@ from ..auth_schemas import (
     InviteCreate,
     InviteCreated,
     InviteOut,
+    MemberIpOut,
+    MemberIpsOut,
     UserOut,
     UserPatch,
+    WorkspaceLoginIpsOut,
     invite_role,
     workspace_role,
 )
@@ -150,6 +156,35 @@ def remove_user(user_id: uuid.UUID, request: Request, session: SessionDep, admin
     session.commit()
     notify.removed(mailer, user, admin.tenant, admin.user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/login-ips")
+def login_ips(request: Request, session: SessionDep, admin: AdminDep) -> WorkspaceLoginIpsOut:
+    """IP đầy đủ mà từng thành viên đã dùng khi làm việc trong workspace này (không gồm IP
+    ở workspace khác của họ). Chỉ workspace công ty (Teams/Enterprise); admin không thấy IP
+    của owner. Mỗi lần xem ghi sự kiện `member.login_ips_viewed`."""
+    if not is_company(admin.tenant):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "company_plan_required")
+    rows = session.execute(select(User, Membership)
+                           .join(Membership, Membership.user_id == User.id)
+                           .where(Membership.tenant_id == admin.tenant.id)
+                           .order_by(Membership.created_at)).all()
+    visible = [(u, m) for u, m in rows if can_manage_member(admin.role, m.role)
+               or u.id == admin.user.id]
+    by_user = member_ips(session, admin.tenant.id, [u.id for u, _ in visible], now())
+    members = [MemberIpsOut(user=AuditUserOut(id=u.id, email=u.email, name=u.name),
+                            role=workspace_role(m.role), is_active=m.is_active and u.is_active,
+                            items=[MemberIpOut(ip=i.ip, first_seen_at=i.first_seen_at,
+                                               last_seen_at=i.last_seen_at,
+                                               user_agent=i.user_agent,
+                                               session_active=i.session_active)
+                                   for i in by_user.get(u.id, [])])
+               for u, m in visible]
+    record(session, "member.login_ips_viewed", tenant_id=admin.tenant.id,
+           actor_id=admin.user.id, details={"members": len(members)}, ip=client_ip(request))
+    session.commit()
+    return WorkspaceLoginIpsOut(retention_days=get_settings().login_ip_retention_days,
+                                members=members, hidden_owners=len(rows) - len(visible))
 
 
 def _audit_user(user: User | None) -> AuditUserOut | None:

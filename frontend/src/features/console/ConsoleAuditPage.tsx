@@ -30,6 +30,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "member.reactivated": "Mở khoá thành viên",
   "member.removed": "Gỡ thành viên",
   "member.left": "Rời workspace",
+  "member.login_ips_viewed": "Xem IP đăng nhập của thành viên",
   "invite.created": "Gửi lời mời",
   "invite.revoked": "Thu hồi lời mời",
   "invite.accepted": "Nhận lời mời",
@@ -56,6 +57,7 @@ const FILTERS: AuditAction[] = [
   "member.deactivated",
   "member.removed",
   "member.left",
+  "member.login_ips_viewed",
   "invite.created",
   "invite.accepted",
   "invite.revoked",
@@ -101,6 +103,8 @@ function describe(e: AuditEvent): string {
       return `${who(e.target)} (${role(d.role)})`;
     case "member.left":
       return `${role(d.role)}`;
+    case "member.login_ips_viewed":
+      return typeof d.members === "number" ? `${d.members} thành viên` : "";
     case "invite.created":
     case "invite.revoked":
       return `${str(d.email)} · ${role(d.role)}`;

@@ -12,9 +12,10 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..auth.login_ips import note_access
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..auth.rbac import is_admin, is_owner
-from ..auth.sessions import COOKIE_NAME, resolve_session
+from ..auth.sessions import COOKIE_NAME, now, resolve_session
 from ..core.config import get_settings
 from ..core.plans import PlanLimits, limits_of
 from ..mail import Mailer
@@ -71,7 +72,7 @@ def get_account(request: Request, session: SessionDep) -> Account:
     if raw:
         # Cookie sai hoặc hết hạn thì trả 401, không lùi về tài khoản test: giao diện cần
         # biết phiên đã mất để đưa người dùng về trang đăng nhập.
-        active = resolve_session(session, raw)
+        active = resolve_session(session, raw, client_ip(request))
         if active is None:
             raise _unauthorized()
         return Account(active.user, active.session, active.tenant, active.membership)
@@ -88,10 +89,16 @@ def get_account(request: Request, session: SessionDep) -> Account:
 AccountDep = Annotated[Account, Depends(get_account)]
 
 
-def get_principal(account: AccountDep) -> Principal:
+def get_principal(account: AccountDep, session: SessionDep) -> Principal:
+    """Người gọi trong workspace đang chọn. Request đi qua đây là request dùng dữ liệu của
+    workspace, nên IP của phiên được ghi cho workspace này nếu là workspace công ty
+    (auth/login_ips.py::note_access)."""
     if account.tenant is None or account.membership is None:
         # Mã ổn định để giao diện đưa người dùng tới trang tạo workspace.
         raise HTTPException(status.HTTP_409_CONFLICT, "no_workspace")
+    if account.session is not None and note_access(session, account.session, account.tenant,
+                                                   now()):
+        session.commit()
     return Principal(account.user, account.tenant, account.session, account.membership)
 
 

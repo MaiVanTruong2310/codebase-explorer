@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
 from ..store.models import AuthSession, Membership, Tenant, User
+from .login_ips import normalize_ip, purge_expired
 from .tokens import hash_token, new_token
 
 COOKIE_NAME = "cbx_session"
@@ -39,31 +40,39 @@ def now() -> datetime:
 
 def create_session(db: Session, user: User, *, remember: bool, user_agent: str | None,
                    tenant_id: uuid.UUID | None = None,
-                   mfa_verified: bool = False) -> tuple[str, AuthSession]:
+                   mfa_verified: bool = False, ip: str | None = None) -> tuple[str, AuthSession]:
     """Tạo phiên mới (luôn mới sau khi đăng nhập, chống session fixation). `tenant_id`: workspace
     mở sẵn; bỏ trống thì vào workspace tham gia gần nhất (xem auth/workspaces.py).
-    `mfa_verified`: phiên tạo sau khi đã nhập đúng mã xác thực 2 lớp (auth/mfa.py)."""
+    `mfa_verified`: phiên tạo sau khi đã nhập đúng mã xác thực 2 lớp (auth/mfa.py).
+    `ip`: IP client như máy chủ thấy (auth/login_ips.py)."""
     from .workspaces import default_workspace  # tránh import vòng
 
     settings = get_settings()
     ttl = (timedelta(days=settings.session_ttl_days) if remember
            else timedelta(hours=settings.session_short_ttl_hours))
     raw, digest = new_token()
+    t = now()
+    addr = normalize_ip(ip)
     row = AuthSession(tenant_id=tenant_id or default_workspace(db, user.id), user_id=user.id,
                       token_hash=digest, user_agent=(user_agent or "")[:300] or None,
-                      expires_at=now() + ttl,
-                      mfa_verified_at=now() if mfa_verified else None)
+                      expires_at=t + ttl, last_seen_at=t,
+                      mfa_verified_at=t if mfa_verified else None,
+                      login_ip=addr, last_ip=addr)
     db.add(row)
-    user.last_login_at = now()
+    user.last_login_at = t
     db.flush()
+    purge_expired(db, t)
     return raw, row
 
 
-def resolve_session(db: Session, raw: str) -> ActiveSession | None:
+def resolve_session(db: Session, raw: str, ip: str | None = None) -> ActiveSession | None:
     """Phiên còn hạn, chưa thu hồi, của user đang hoạt động; None nếu không có.
 
     Workspace của phiên không còn dùng được (bị gỡ, bị khoá, workspace bị xoá) thì phiên tự
-    chuyển sang workspace khác của user; không còn workspace nào thì `tenant` là None."""
+    chuyển sang workspace khác của user; không còn workspace nào thì `tenant` là None.
+
+    `ip`: IP của request, ghi vào `sessions.last_ip` khi đổi. Bảng `login_ips` (IP theo
+    workspace công ty) do api/deps.py::get_principal ghi, không ghi ở đây."""
     from .workspaces import active_membership, default_workspace  # tránh import vòng
 
     t = now()
@@ -84,6 +93,10 @@ def resolve_session(db: Session, raw: str) -> ActiveSession | None:
             sess.tenant_id = fallback
             changed = True
         current = active_membership(db, fallback, user.id)
+    addr = normalize_ip(ip)
+    if addr is not None and addr != sess.last_ip:
+        sess.last_ip = addr
+        changed = True
     if t - sess.last_seen_at > _TOUCH_EVERY:
         sess.last_seen_at = t
         changed = True

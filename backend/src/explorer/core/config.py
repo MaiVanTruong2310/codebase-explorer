@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     # Phiên khi người dùng bỏ chọn "ghi nhớ đăng nhập": cookie mất khi đóng trình duyệt.
     session_short_ttl_hours: int = 12
     invite_ttl_days: int = 7
+    # Số ngày giữ IP đăng nhập (bảng login_ips, sessions.login_ip/last_ip) kể từ lần cuối
+    # thấy IP đó; quá hạn thì xoá (auth/login_ips.py). IP là dữ liệu cá nhân, không giữ mãi.
+    login_ip_retention_days: int = 90
     # Số lần đăng nhập sai cho phép trong cửa sổ thời gian, đếm theo email và theo IP.
     login_max_failures: int = 10
     login_window_minutes: int = 15

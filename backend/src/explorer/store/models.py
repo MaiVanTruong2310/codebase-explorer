@@ -100,6 +100,10 @@ class User(Base):
     # Ghi nhận lúc tạo tài khoản qua GitHub/Google (workspace/profile). Không còn quyết định
     # việc hỏi lại: auth/onboarding.py tính các mục còn thiếu từ dữ liệu thật mỗi lần đăng nhập.
     onboarding: Mapped[str | None] = mapped_column(String(16))
+    # Tài khoản cá nhân chọn hiện IP đầy đủ ở danh sách phiên của mình; mặc định ẩn. Tài
+    # khoản thuộc workspace công ty luôn chỉ thấy phần đuôi IP (auth/login_ips.py).
+    show_login_ips: Mapped[bool] = mapped_column(Boolean, default=False,
+                                                 server_default=text("false"))
 
 
 Index("ux_users_email_lower", func.lower(User.email), unique=True)
@@ -154,6 +158,40 @@ class AuthSession(Base):
     # Thời điểm phiên qua bước xác thực 2 lớp (đăng nhập có mã, hoặc vừa bật MFA trong phiên
     # này). None: phiên của tài khoản chưa bật MFA, hoặc tạo trước khi có MFA.
     mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # IP lúc đăng nhập và IP gần nhất của phiên (đã chuẩn hoá, xem auth/login_ips.py). Xoá
+    # về None khi phiên quá hạn lưu giữ `login_ip_retention_days`.
+    login_ip: Mapped[str | None] = mapped_column(String(45))
+    last_ip: Mapped[str | None] = mapped_column(String(45))
+    # Lần cuối ghi `login_ips` cho phiên này: IP, workspace và lúc ghi. Chỉ để giới hạn tần
+    # suất ghi (auth/login_ips.py::note_access), không hiển thị.
+    ip_noted: Mapped[str | None] = mapped_column(String(45))
+    ip_noted_tenant_id: Mapped[uuid.UUID | None] = mapped_column()
+    ip_noted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LoginIp(Base):
+    """IP một phiên đã dùng khi làm việc trong một workspace công ty (gói Teams/Enterprise).
+
+    Ghi theo workspace, không theo tài khoản: một người làm cho nhiều công ty thì admin công
+    ty A chỉ thấy IP lúc người đó mở workspace A. Workspace cá nhân không được ghi ở đây.
+    Xoá sau `login_ip_retention_days` ngày không thấy lại (auth/login_ips.py)."""
+
+    __tablename__ = "login_ips"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "session_id", "ip", name="uq_login_ips_session_ip"),
+        Index("ix_login_ips_tenant_user", "tenant_id", "user_id", "last_seen_at"),
+        Index("ix_login_ips_last_seen", "last_seen_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"))
+    ip: Mapped[str] = mapped_column(String(45))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                    server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                   server_default=func.now())
 
 
 # Cách đăng nhập đã qua bước 1 trước khi phải nhập mã xác thực 2 lớp (bảng mfa_challenges).
