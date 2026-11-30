@@ -53,7 +53,12 @@ export type AuditAction =
   | "repo.access_revoked"
   | "account.password_changed"
   | "account.password_reset"
-  | "account.reclaimed";
+  | "account.reclaimed"
+  | "account.mfa_enabled"
+  | "account.mfa_disabled"
+  | "account.mfa_recovery_used"
+  | "account.mfa_recovery_regenerated"
+  | "account.mfa_challenge_locked";
 
 /** Người trong một sự kiện (khớp `AuditUserOut`); null khi tài khoản đã bị xoá. */
 export interface AuditUser {
@@ -106,6 +111,38 @@ export interface InvitePreview {
 
 export type OAuthProvider = "github" | "google";
 
+/** POST /api/auth/login khi tài khoản bật xác thực 2 lớp (khớp `MfaRequiredOut`). */
+export interface MfaRequired {
+  mfa_required: true;
+  /** Số giây còn lại để nhập mã. */
+  expires_in: number;
+}
+
+export function isMfaRequired(value: RemoteMe | MfaRequired): value is MfaRequired {
+  return "mfa_required" in value && value.mfa_required === true;
+}
+
+/** GET /api/me/mfa (khớp `MfaStatusOut`). */
+export interface MfaStatus {
+  enabled: boolean;
+  enabled_at: string | null;
+  recovery_codes_left: number;
+  /** Máy chủ đã cấu hình khoá mã hoá; false thì không bật được MFA. */
+  available: boolean;
+}
+
+/** POST /api/me/mfa/setup (khớp `MfaSetupOut`): chỉ trả một lần. */
+export interface MfaSetup {
+  secret: string;
+  otpauth_uri: string;
+  /** Ảnh QR dạng data:image/svg+xml. */
+  qr_svg: string;
+  expires_at: string;
+}
+
+/** Mã bước 2: đúng một trong hai (khớp `MfaVerifyIn`). */
+export type MfaProof = { code: string } | { recovery_code: string };
+
 export interface AuthProviders {
   password: boolean;
   github: boolean;
@@ -138,10 +175,33 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const authApi = {
   me: () => call<RemoteMe>("/me"),
   providers: () => call<AuthProviders>("/auth/providers"),
+  /** Tài khoản bật MFA thì trả `MfaRequired` thay vì hồ sơ: gọi tiếp `verifyMfa`. */
   login: (email: string, password: string, remember: boolean) =>
-    call<RemoteMe>("/auth/login", {
+    call<RemoteMe | MfaRequired>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password, remember }),
+    }),
+
+  // --- Xác thực 2 lớp (backend api/routers/mfa.py) ---
+  verifyMfa: (proof: MfaProof) =>
+    call<RemoteMe>("/auth/mfa/verify", { method: "POST", body: JSON.stringify(proof) }),
+  mfaStatus: () => call<MfaStatus>("/me/mfa"),
+  mfaSetup: (password: string | null) =>
+    call<MfaSetup>("/me/mfa/setup", { method: "POST", body: JSON.stringify({ password }) }),
+  mfaEnable: (code: string) =>
+    call<{ codes: string[] }>("/me/mfa/enable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  mfaDisable: (proof: MfaProof, password: string | null) =>
+    call<void>("/me/mfa/disable", {
+      method: "POST",
+      body: JSON.stringify({ ...proof, password }),
+    }),
+  mfaRegenerateCodes: (code: string) =>
+    call<{ codes: string[] }>("/me/mfa/recovery-codes", {
+      method: "POST",
+      body: JSON.stringify({ code }),
     }),
   register: (input: {
     companyName: string;
@@ -288,6 +348,7 @@ const OAUTH_ERRORS: Record<string, string> = {
     "Workspace đã dùng hết số thành viên của gói hiện tại. Liên hệ owner của workspace.",
   login_required: "Cần đăng nhập trước khi liên kết tài khoản.",
   already_linked: "Tài khoản đã liên kết một danh tính khác của nhà cung cấp này.",
+  mfa_unavailable: "Máy chủ chưa cấu hình xác thực 2 lớp. Liên hệ quản trị hệ thống.",
 };
 
 const PROVIDER_LABEL: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };

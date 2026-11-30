@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Literal, cast, get_args
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Vai trò trong workspace (store.models.ROLES); lời mời không trao được owner.
 WorkspaceRole = Literal["owner", "admin", "developer", "read_only"]
@@ -61,6 +61,68 @@ class MeOut(BaseModel):
     profile_missing: list[ProfileGap] = Field(default_factory=list)
     # Email đã xác minh chưa (auth/email_flow.py); chưa thì chưa nhận được lời mời.
     email_verified: bool = False
+    # Đã bật xác thực 2 lớp bằng ứng dụng Authenticator chưa (auth/mfa.py).
+    mfa_enabled: bool = False
+
+
+class MfaRequiredOut(BaseModel):
+    """Đăng nhập đã qua bước 1 nhưng tài khoản bật xác thực 2 lớp: chưa có phiên. Cookie
+    `cbx_mfa` giữ bước chờ; giao diện hỏi mã rồi gọi `POST /api/auth/mfa/verify`."""
+
+    mfa_required: Literal[True] = True
+    # Thời gian còn lại để nhập mã, giây.
+    expires_in: int
+
+
+class MfaVerifyIn(BaseModel):
+    """Đúng một trong hai: mã 6 số từ ứng dụng, hoặc một mã khôi phục."""
+
+    code: str | None = Field(default=None, min_length=1, max_length=20)
+    recovery_code: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def _one_of(self) -> MfaVerifyIn:
+        if (self.code is None) == (self.recovery_code is None):
+            raise ValueError("cần đúng một trong hai: code hoặc recovery_code")
+        return self
+
+
+class MfaStatusOut(BaseModel):
+    enabled: bool
+    enabled_at: datetime | None
+    recovery_codes_left: int
+    # Máy chủ đã cấu hình khoá mã hoá chưa; False thì không bật được MFA.
+    available: bool
+
+
+class MfaSetupIn(BaseModel):
+    # Bắt buộc với tài khoản có mật khẩu. Tài khoản chỉ có GitHub/Google: phiên phải mới
+    # đăng nhập trong 10 phút.
+    password: str | None = Field(default=None, max_length=256)
+
+
+class MfaSetupOut(BaseModel):
+    """Chỉ trả một lần lúc bắt đầu thiết lập; DB chỉ giữ bản mã hoá của secret."""
+
+    secret: str  # khoá nhập tay khi không quét được QR
+    otpauth_uri: str
+    qr_svg: str  # ảnh QR dạng data:image/svg+xml
+    expires_at: datetime
+
+
+class MfaCodeIn(BaseModel):
+    code: str = Field(min_length=1, max_length=20)
+
+
+class MfaDisableIn(MfaVerifyIn):
+    # Bắt buộc với tài khoản có mật khẩu.
+    password: str | None = Field(default=None, max_length=256)
+
+
+class RecoveryCodesOut(BaseModel):
+    """Bộ mã khôi phục mới, chỉ hiện một lần."""
+
+    codes: list[str]
 
 
 class TokenIn(BaseModel):

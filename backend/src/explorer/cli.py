@@ -4,6 +4,7 @@
     python -m explorer.cli scan THƯ_MỤC [--name TÊN]
     python -m explorer.cli repos                 # liệt kê repo đã quét
     python -m explorer.cli ops-key               # tạo khoá Operator (chế độ bảo trì)
+    python -m explorer.cli mfa-key               # tạo khoá mã hoá secret xác thực 2 lớp
 
 Cần DATABASE_URL và đã chạy `alembic upgrade head`.
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
+from .auth.mfa import new_encryption_key
 from .ops.keys import hash_key, new_key
 from .store.db import make_engine, make_session_factory
 from .store.seed import ensure_dev_account
@@ -68,6 +70,14 @@ def cmd_ops_key() -> int:
     return 0
 
 
+def cmd_mfa_key() -> int:
+    """In khoá mã hoá secret TOTP mới (auth/mfa.py) để đặt vào MFA_ENCRYPTION_KEY. Khoá không
+    được lưu ở đâu khác; mất khoá thì người đã bật MFA phải dùng mã khôi phục."""
+    print("Đặt biến môi trường trên máy chủ backend (cất bản sao vào trình quản lý mật khẩu):")
+    print(f"  MFA_ENCRYPTION_KEY={new_encryption_key()}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m explorer.cli")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -78,9 +88,12 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.set_defaults(func=cmd_scan)
     sub.add_parser("repos", help="liệt kê repo").set_defaults(func=cmd_repos)
     sub.add_parser("ops-key", help="tạo khoá Operator mới (không cần DB)")
+    sub.add_parser("mfa-key", help="tạo khoá mã hoá secret MFA (không cần DB)")
     args = ap.parse_args(argv)
     if args.command == "ops-key":
         return cmd_ops_key()
+    if args.command == "mfa-key":
+        return cmd_mfa_key()
 
     factory = make_session_factory(make_engine())
     with factory() as session:

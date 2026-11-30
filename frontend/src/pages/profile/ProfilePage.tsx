@@ -53,6 +53,7 @@ import {
 } from "../../features/auth/validation";
 import "../../styles/pages-auth.css";
 import { PasswordStrengthMeter } from "../register/PasswordStrengthMeter";
+import { MfaSettingsCard } from "../../features/auth/MfaSettingsCard";
 
 /**
  * Trung tâm tài khoản (/profile, ProtectedRoute). Bốn tab:
@@ -71,7 +72,8 @@ type McpClientKind = "claude" | "cursor" | "curl";
 
 const VALID_TABS: readonly ProfileTabId[] = ["profile", "security", "tokens", "billing"];
 
-/** Mã OTP của ứng dụng xác thực mô phỏng (bản Beta chưa có TOTP thật). */
+/** Mã OTP mô phỏng, chỉ cho tài khoản demo trên trình duyệt. Phiên thật dùng TOTP của backend
+ * (MfaSettingsCard). */
 const MOCK_MFA_CODE = "246810";
 
 
@@ -580,6 +582,9 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
             </CardContent>
           </Card>
 
+          {session.source === "api" ? (
+            <MfaSettingsCard />
+          ) : (
           <Card variant="default" padding="md">
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
@@ -727,6 +732,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               </div>
             </CardContent>
           </Card>
+          )}
 
           <Card variant="default" padding="md">
             <CardHeader>

@@ -151,6 +151,79 @@ class AuthSession(Base):
                                                    server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Thời điểm phiên qua bước xác thực 2 lớp (đăng nhập có mã, hoặc vừa bật MFA trong phiên
+    # này). None: phiên của tài khoản chưa bật MFA, hoặc tạo trước khi có MFA.
+    mfa_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# Cách đăng nhập đã qua bước 1 trước khi phải nhập mã xác thực 2 lớp (bảng mfa_challenges).
+MFA_METHODS = ("password", "github", "google")
+
+
+class UserMfa(Base):
+    """Xác thực 2 lớp bằng ứng dụng Authenticator (TOTP) của một tài khoản (auth/mfa.py).
+
+    Thuộc tài khoản, không thuộc workspace. Secret được mã hoá AES-GCM (AAD là `user_id`),
+    DB không giữ secret gốc. `enabled_at` None là bản thiết lập chưa xác nhận mã đầu tiên,
+    hết hạn ở `setup_expires_at`. `last_used_step` là bước thời gian của mã hợp lệ gần nhất,
+    để không dùng lại được một mã."""
+
+    __tablename__ = "user_mfa"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"),
+                                               primary_key=True)
+    secret_ciphertext: Mapped[bytes] = mapped_column(LargeBinary)
+    secret_nonce: Mapped[bytes] = mapped_column(LargeBinary)
+    key_version: Mapped[int] = mapped_column(Integer, default=1)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
+                                                        onupdate=func.now())
+
+
+class MfaRecoveryCode(Base):
+    """Mã khôi phục dùng một lần khi mất ứng dụng Authenticator. DB chỉ lưu SHA-256."""
+
+    __tablename__ = "mfa_recovery_codes"
+    __table_args__ = (
+        UniqueConstraint("user_id", "code_hash", name="uq_mfa_recovery_codes_user_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaChallenge(Base):
+    """Đăng nhập dở dang: đã qua mật khẩu hoặc GitHub/Google, còn chờ mã xác thực 2 lớp.
+    Cookie `cbx_mfa` chứa token gốc; DB chỉ lưu SHA-256. Dùng một lần, sống vài phút, bị huỷ
+    sau một số lần nhập sai (auth/mfa.py)."""
+
+    __tablename__ = "mfa_challenges"
+    __table_args__ = (
+        CheckConstraint(_in("method", MFA_METHODS), name="ck_mfa_challenges_method"),
+        Index("ix_mfa_challenges_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Workspace sẽ mở khi tạo phiên (GitHub/Google kèm lời mời); None: workspace gần nhất.
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="SET NULL"))
+    method: Mapped[str] = mapped_column(String(16))
+    remember: Mapped[bool] = mapped_column(Boolean, default=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Invite(Base):

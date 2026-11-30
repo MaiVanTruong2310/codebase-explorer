@@ -55,3 +55,21 @@ def password_changed(mailer: Mailer, user: User, *, via_reset: bool) -> bool:
         return False
     return mailer.send(templates.password_changed(user.email, user.name, via_reset,
                                                   _url("/forgot-password")))
+
+
+# Trang bảo mật của tài khoản trong console (tab Bảo mật & MFA).
+SECURITY_PATH = "/console/settings?tab=security"
+
+
+def mfa_changed(mailer: Mailer, user: User, *, enabled: bool) -> bool:
+    if not user.is_active:
+        return False
+    return mailer.send(templates.mfa_changed(user.email, user.name, enabled,
+                                             _url(SECURITY_PATH)))
+
+
+def mfa_recovery_used(mailer: Mailer, user: User, *, left: int) -> bool:
+    if not user.is_active:
+        return False
+    return mailer.send(templates.mfa_recovery_used(user.email, user.name, left,
+                                                   _url(SECURITY_PATH)))

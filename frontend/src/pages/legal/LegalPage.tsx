@@ -32,7 +32,7 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       paragraphs: [
         "Mỗi doanh nghiệp là một workspace (tenant) riêng. Mọi bản ghi đồ thị gắn khóa ghép (tenant_id, repo_id); repo của workspace khác luôn trả 404 như repo không tồn tại.",
         "Đăng ký tạo workspace mới, người đăng ký là Quản trị viên (Admin). Đăng nhập bằng email và mật khẩu (băm argon2id) hoặc bằng tài khoản GitHub / Google có email đã xác minh; phiên lưu trong cookie HttpOnly và thu hồi được. Admin mời thành viên (Developer) và chọn repo mở cho cả workspace hay chỉ người được cấp.",
-        "Chưa có trong bản Beta: MFA, SSO doanh nghiệp và MCP API Token. Người dùng có trách nhiệm bảo mật thông tin đăng nhập và đăng xuất khỏi thiết bị không còn dùng.",
+        "Người dùng có thể bật xác thực 2 lớp (TOTP) bằng ứng dụng như Microsoft Authenticator hoặc Google Authenticator; khi bật, mỗi lần đăng nhập (kể cả qua GitHub / Google) cần thêm mã 6 chữ số hoặc một mã khôi phục dùng một lần. Secret TOTP được mã hoá AES-GCM trong cơ sở dữ liệu. Chưa có trong bản Beta: bắt buộc MFA theo workspace, SSO doanh nghiệp và MCP API Token. Người dùng có trách nhiệm bảo mật thông tin đăng nhập, mã khôi phục và đăng xuất khỏi thiết bị không còn dùng.",
       ],
     },
     {
@@ -229,7 +229,7 @@ export function LegalPage() {
             <h1 className="site-h1">Điều khoản sử dụng &amp; Chính sách bảo mật</h1>
             <p className="site-lead">
               Quy định minh bạch về xử lý metadata AST và cam kết Zero-Source-in-DB. Mục nào mô tả
-              tính năng chưa có trong bản Beta (MFA, SSO, KMS BYOK) đều ghi rõ là đang
+              tính năng chưa có trong bản Beta (MFA bắt buộc theo workspace, SSO, KMS BYOK) đều ghi rõ là đang
               phát triển.
             </p>
           </div>

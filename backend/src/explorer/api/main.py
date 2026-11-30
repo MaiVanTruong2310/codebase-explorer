@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
+from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
@@ -25,7 +26,7 @@ from ..worker.upstream import UpstreamCache
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
 from .maintenance_gate import MaintenanceGate
-from .routers import admin_users, auth, me, nodes, ops, repos, tenant, workspaces
+from .routers import admin_users, auth, me, mfa, nodes, ops, repos, tenant, workspaces
 
 log = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -96,6 +97,14 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         return JSONResponse({"detail": str(exc), "code": "plan_limit", "plan": exc.plan},
                             status.HTTP_403_FORBIDDEN)
 
+    @app.exception_handler(MfaError)
+    async def mfa_error(_request: Request, exc: MfaError) -> JSONResponse:
+        # `code` ổn định (auth/mfa.py) để giao diện hiện thông báo phù hợp.
+        code = (status.HTTP_503_SERVICE_UNAVAILABLE if isinstance(exc, MfaUnavailableError)
+                else status.HTTP_409_CONFLICT if exc.code == "mfa_already_enabled"
+                else status.HTTP_400_BAD_REQUEST)
+        return JSONResponse({"detail": str(exc), "code": exc.code}, code)
+
     @app.exception_handler(RepoTooLargeError)
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
@@ -124,7 +133,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, me, workspaces, tenant, admin_users, repos, nodes, ops):
+    for module in (auth, mfa, me, workspaces, tenant, admin_users, repos, nodes, ops):
         api.include_router(module.router)
     app.include_router(api)
 
