@@ -38,6 +38,7 @@ AuditAction = Literal[
     "member.reactivated",
     "member.removed",
     "member.left",
+    "member.login_ips_viewed",  # owner/admin mở danh sách IP thành viên (auth/login_ips.py)
     # Lời mời
     "invite.created",
     "invite.revoked",

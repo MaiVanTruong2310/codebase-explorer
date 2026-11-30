@@ -12,6 +12,8 @@ export const CONSOLE_PATHS = {
   members: "/console/members",
   /** Nhật ký hoạt động của workspace (owner/admin). */
   audit: "/console/audit",
+  /** IP đăng nhập của thành viên, theo từng người (owner/admin, workspace công ty). */
+  loginIps: "/console/login-ips",
   /** Cài đặt workspace đang chọn: tên, rời, xoá (như Organization settings của Supabase). */
   workspace: "/console/workspace",
   newWorkspace: "/console/workspaces/new",

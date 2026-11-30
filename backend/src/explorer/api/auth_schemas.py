@@ -173,13 +173,36 @@ class PasswordChangeIn(BaseModel):
     new_password: str = Field(min_length=1, max_length=256)
 
 
-class SessionOut(_Out):
+class SessionOut(BaseModel):
+    """Phiên của chính người gọi. Không dựng từ ORM (`from_attributes`) để IP gốc không lọt
+    ra: `ip`/`login_ip` đã qua `auth.login_ips.present` theo `view`."""
+
     id: uuid.UUID
     user_agent: str | None
     created_at: datetime
     last_seen_at: datetime
     expires_at: datetime
     current: bool = False
+    ip: str | None = None  # IP gần nhất
+    login_ip: str | None = None  # IP lúc đăng nhập
+
+
+IpView = Literal["full", "hidden", "masked"]  # khớp auth.login_ips.IpView
+
+
+class LoginIpsOut(BaseModel):
+    """IP các phiên của chính người gọi. `view`: full (cá nhân, đang hiện), hidden (cá nhân,
+    đang ẩn: ip là None), masked (thuộc workspace công ty: chỉ phần đuôi). `can_toggle`:
+    chỉ tài khoản cá nhân đổi được hiện/ẩn."""
+
+    view: IpView
+    can_toggle: bool
+    retention_days: int
+    sessions: list[SessionOut]
+
+
+class LoginIpsPrefIn(BaseModel):
+    show: bool
 
 
 class WorkspaceOut(BaseModel):
@@ -282,6 +305,30 @@ class AuditEventOut(BaseModel):
     target: AuditUserOut | None
     details: dict[str, object]
     ip: str | None
+
+
+class MemberIpOut(BaseModel):
+    ip: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    user_agent: str | None
+    session_active: bool
+
+
+class MemberIpsOut(BaseModel):
+    user: AuditUserOut
+    role: WorkspaceRole
+    is_active: bool
+    items: list[MemberIpOut]
+
+
+class WorkspaceLoginIpsOut(BaseModel):
+    """IP thành viên dùng trong workspace công ty, theo từng người. `hidden_owners`: số owner
+    không hiện vì người xem là admin (chỉ owner xem IP của owner)."""
+
+    retention_days: int
+    members: list[MemberIpsOut]
+    hidden_owners: int
 
 
 class AuditPage(BaseModel):

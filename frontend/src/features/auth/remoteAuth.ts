@@ -43,6 +43,7 @@ export type AuditAction =
   | "member.reactivated"
   | "member.removed"
   | "member.left"
+  | "member.login_ips_viewed"
   | "invite.created"
   | "invite.revoked"
   | "invite.accepted"
@@ -59,6 +60,54 @@ export type AuditAction =
   | "account.mfa_recovery_used"
   | "account.mfa_recovery_regenerated"
   | "account.mfa_challenge_locked";
+
+/**
+ * Cách tài khoản thấy IP của chính mình (khớp `IpView`, backend auth/login_ips.py):
+ * full / hidden là tài khoản cá nhân đang hiện / ẩn; masked là tài khoản thuộc workspace
+ * công ty, chỉ thấy phần đuôi IP.
+ */
+export type IpView = "full" | "hidden" | "masked";
+
+/** Một phiên của chính mình (khớp `SessionOut`); ip đã được backend che theo `IpView`. */
+export interface RemoteSession {
+  id: string;
+  user_agent: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  current: boolean;
+  ip: string | null;
+  login_ip: string | null;
+}
+
+/** GET/PUT /api/me/login-ips (khớp `LoginIpsOut`). */
+export interface LoginIps {
+  view: IpView;
+  can_toggle: boolean;
+  retention_days: number;
+  sessions: RemoteSession[];
+}
+
+/** IP một thành viên dùng trong workspace công ty (khớp `MemberIpOut`). */
+export interface MemberIp {
+  ip: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  user_agent: string | null;
+  session_active: boolean;
+}
+
+/** GET /api/admin/login-ips (khớp `WorkspaceLoginIpsOut`). */
+export interface WorkspaceLoginIps {
+  retention_days: number;
+  hidden_owners: number;
+  members: {
+    user: AuditUser;
+    role: WorkspaceRole;
+    is_active: boolean;
+    items: MemberIp[];
+  }[];
+}
 
 /** Người trong một sự kiện (khớp `AuditUserOut`); null khi tài khoản đã bị xoá. */
 export interface AuditUser {
@@ -252,6 +301,15 @@ export const authApi = {
     }),
   revokeInvite: (id: string) =>
     call<void>(`/admin/invites/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** IP thành viên trong workspace công ty; mỗi lần gọi được ghi vào nhật ký hoạt động. */
+  memberLoginIps: () => call<WorkspaceLoginIps>("/admin/login-ips"),
+
+  // --- IP đăng nhập của chính mình (backend api/routers/me.py) ---
+  loginIps: () => call<LoginIps>("/me/login-ips"),
+  setLoginIpsVisible: (show: boolean) =>
+    call<LoginIps>("/me/login-ips", { method: "PUT", body: JSON.stringify({ show }) }),
+  revokeSession: (id: string) =>
+    call<void>(`/me/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   audit: (input: { before?: string | null; action?: AuditAction | null; limit?: number } = {}) => {
     const q = new URLSearchParams();
     if (input.before) q.set("before", input.before);

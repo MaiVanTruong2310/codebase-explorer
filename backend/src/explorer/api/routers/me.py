@@ -10,6 +10,7 @@ from ...auth import mfa, notify
 from ...auth.audit import record
 from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
+from ...auth.login_ips import IpView, is_company_member, own_view, present
 from ...auth.onboarding import (
     OnboardingError,
     complete_onboarding,
@@ -19,9 +20,12 @@ from ...auth.onboarding import (
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
 from ...auth.sessions import list_sessions, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
+from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...store.models import User
 from ..auth_schemas import (
+    LoginIpsOut,
+    LoginIpsPrefIn,
     MeOut,
     OnboardingIn,
     OnboardingStep,
@@ -165,11 +169,41 @@ def resend_verification(request: Request, session: SessionDep, account: AccountD
     return {"sent": sent}
 
 
+def _sessions_out(db: SessionDep, account: Account, view: IpView) -> list[SessionOut]:
+    current = account.session.id if account.session else None
+    return [SessionOut(id=s.id, user_agent=s.user_agent, created_at=s.created_at,
+                       last_seen_at=s.last_seen_at, expires_at=s.expires_at,
+                       current=s.id == current, ip=present(s.last_ip, view),
+                       login_ip=present(s.login_ip, view))
+            for s in list_sessions(db, account.user.id)]
+
+
 @router.get("/sessions")
 def sessions(session: SessionDep, account: AccountDep) -> list[SessionOut]:
-    current = account.session.id if account.session else None
-    return [SessionOut.model_validate(s).model_copy(update={"current": s.id == current})
-            for s in list_sessions(session, account.user.id)]
+    """Phiên còn hiệu lực; IP theo cùng chính sách với `GET /me/login-ips`."""
+    return _sessions_out(session, account, own_view(session, account.user))
+
+
+@router.get("/login-ips")
+def login_ips(session: SessionDep, account: AccountDep) -> LoginIpsOut:
+    """IP các phiên của chính mình (auth/login_ips.py): tài khoản cá nhân tự chọn hiện/ẩn;
+    tài khoản thuộc workspace công ty chỉ thấy phần đuôi."""
+    view = own_view(session, account.user)
+    return LoginIpsOut(view=view, can_toggle=view != "masked",
+                       retention_days=get_settings().login_ip_retention_days,
+                       sessions=_sessions_out(session, account, view))
+
+
+@router.put("/login-ips")
+def set_login_ips(body: LoginIpsPrefIn, session: SessionDep,
+                  account: AccountDep) -> LoginIpsOut:
+    """Tài khoản cá nhân hiện hoặc ẩn IP của mình. 409 khi tài khoản thuộc workspace công ty
+    (luôn chỉ thấy phần đuôi, không mở ra được)."""
+    if is_company_member(session, account.user.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "company_managed")
+    account.user.show_login_ips = body.show
+    session.commit()
+    return login_ips(session, account)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)

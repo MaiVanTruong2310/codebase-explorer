@@ -53,6 +53,7 @@ import {
 } from "../../features/auth/validation";
 import "../../styles/pages-auth.css";
 import { PasswordStrengthMeter } from "../register/PasswordStrengthMeter";
+import { LoginIpsCard } from "../../features/auth/LoginIpsCard";
 import { MfaSettingsCard } from "../../features/auth/MfaSettingsCard";
 
 /**
@@ -581,6 +582,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               </form>
             </CardContent>
           </Card>
+
+          {session.source === "api" ? <LoginIpsCard /> : null}
 
           {session.source === "api" ? (
             <MfaSettingsCard />

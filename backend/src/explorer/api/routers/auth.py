@@ -99,7 +99,7 @@ def _start_session(db: Session, request: Request, response: Response, user: User
     """Tạo phiên mới, mở sẵn `tenant_id` (hoặc workspace tham gia gần nhất)."""
     raw, row = create_session(db, user, remember=remember,
                               user_agent=request.headers.get("user-agent"), tenant_id=tenant_id,
-                              mfa_verified=mfa_verified)
+                              mfa_verified=mfa_verified, ip=client_ip(request))
     db.commit()
     _set_session_cookie(response, raw, remember)
     current = active_membership(db, row.tenant_id, user.id)
@@ -389,7 +389,7 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
 
     if saved.mode == "link":
         raw = request.cookies.get(COOKIE_NAME)
-        active = resolve_session(db, raw) if raw else None
+        active = resolve_session(db, raw, client_ip(request)) if raw else None
         if active is None:
             return _redirect("/login", error="login_required")
         try:
@@ -431,7 +431,7 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
     response = _redirect("/welcome", login=provider)
     raw_token, _row = create_session(db, result.user, remember=True,
                                      user_agent=request.headers.get("user-agent"),
-                                     tenant_id=result.tenant_id)
+                                     tenant_id=result.tenant_id, ip=client_ip(request))
     db.commit()
     _set_session_cookie(response, raw_token, remember=True)
     return response

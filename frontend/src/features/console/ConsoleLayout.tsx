@@ -10,6 +10,7 @@ import {
   KeyIcon,
   LayersIcon,
   LogOutIcon,
+  MonitorIcon,
   MoonIcon,
   ShieldCheckIcon,
   SunIcon,
@@ -94,6 +95,12 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         to: CONSOLE_PATHS.audit,
         label: "Nhật ký hoạt động",
         icon: <ClockIcon size={16} />,
+        adminOnly: true,
+      },
+      {
+        to: CONSOLE_PATHS.loginIps,
+        label: "IP đăng nhập",
+        icon: <MonitorIcon size={16} />,
         adminOnly: true,
       },
       {

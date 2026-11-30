@@ -1,6 +1,7 @@
 import type { AppRoute } from "./router";
 import { Navigate, ProtectedRoute } from "./router";
 import { ConsoleAuditPage } from "../features/console/ConsoleAuditPage";
+import { ConsoleLoginIpsPage } from "../features/console/ConsoleLoginIpsPage";
 import { ConsoleHomePage } from "../features/console/ConsoleHomePage";
 import { ConsoleLayout } from "../features/console/ConsoleLayout";
 import { ConsoleMembersPage } from "../features/console/ConsoleMembersPage";
@@ -191,6 +192,19 @@ export const APP_ROUTES: AppRoute[] = [
         <ConsoleLayout>
           <RequireAdmin>
             <ConsoleAuditPage />
+          </RequireAdmin>
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: CONSOLE_PATHS.loginIps,
+    title: "IP đăng nhập — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <RequireAdmin>
+            <ConsoleLoginIpsPage />
           </RequireAdmin>
         </ConsoleLayout>
       </ProtectedRoute>
