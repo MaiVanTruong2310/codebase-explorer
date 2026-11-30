@@ -612,3 +612,22 @@ class Ref(Base):
     name: Mapped[str] = mapped_column(Text)
     via: Mapped[str] = mapped_column(String(32))
     candidates: Mapped[list[str]] = mapped_column(ARRAY(Text))
+
+
+class OpsSession(Base):
+    """Phiên đăng nhập khu Operator trên web (ops/operator_auth.py), tách khỏi phiên người
+    dùng. Cookie `cbx_ops` chứa token gốc; DB chỉ lưu SHA-256. Chỉ tạo sau khi đã qua mật khẩu
+    và mã TOTP. Hết hạn khi quá `expires_at` hoặc không thao tác quá thời gian chờ."""
+
+    __tablename__ = "ops_sessions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary, unique=True)
+    login: Mapped[str] = mapped_column(String(200))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

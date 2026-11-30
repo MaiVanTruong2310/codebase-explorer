@@ -2,26 +2,39 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Navigate, useRouter } from "../../app/router";
 import { Button } from "../../components/ui/Button";
-import { AlertCircleIcon, BrandMark, LockIcon, MailIcon } from "../../components/ui/Icons";
+import {
+  AlertCircleIcon,
+  BrandMark,
+  LockIcon,
+  MailIcon,
+  ShieldCheckIcon,
+} from "../../components/ui/Icons";
 import { InputField } from "../../components/ui/InputField";
 import "../../styles/ops.css";
 import { OPS_PATHS } from "./OpsLayout";
-import { OPS_CONFIGURED, useOpsAuth } from "./opsAuth";
+import { useOpsAuth } from "./opsAuth";
 
 /**
- * Đăng nhập Operator. Không có liên kết từ trang giới thiệu, không có "quên mật khẩu" hay
- * đăng ký: chỉ một tài khoản, cấp lại bằng script tạo bản băm mới trong .env.local.
+ * Đăng nhập Operator: tên đăng nhập, mật khẩu và mã 6 số từ ứng dụng Authenticator (MFA bắt
+ * buộc), kiểm tra ở backend. Không có liên kết từ trang giới thiệu, không có "quên mật khẩu"
+ * hay đăng ký: chỉ một tài khoản, cấp lại bằng `python -m explorer.cli ops-account` rồi đổi
+ * biến môi trường trên máy chủ.
  */
 export function OpsLoginPage() {
   const { navigate } = useRouter();
   const session = useOpsAuth((s) => s.session);
+  const status = useOpsAuth((s) => s.status);
+  const check = useOpsAuth((s) => s.check);
   const login = useOpsAuth((s) => s.login);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [lockedUntil, setLockedUntil] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    if (status === "unknown") void check();
+  }, [status, check]);
 
   useEffect(() => {
     const meta = document.createElement("meta");
@@ -31,30 +44,24 @@ export function OpsLoginPage() {
     return () => meta.remove();
   }, []);
 
-  useEffect(() => {
-    if (!lockedUntil) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [lockedUntil]);
-
   if (session) return <Navigate to={OPS_PATHS.home} />;
 
-  const remaining = lockedUntil ? Math.max(0, Math.ceil((lockedUntil - now) / 1000)) : 0;
+  const unconfigured = status === "unconfigured";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || remaining > 0) return;
+    if (submitting) return;
     setSubmitting(true);
     setError(null);
-    const result = await login(email, password);
+    const result = await login(email, password, code);
     setSubmitting(false);
-    setPassword("");
+    setCode("");
     if (result.ok) {
+      setPassword("");
       navigate(OPS_PATHS.home, { replace: true });
       return;
     }
     setError(result.error);
-    setLockedUntil(result.lockedUntil ?? null);
   }
 
   return (
@@ -68,17 +75,23 @@ export function OpsLoginPage() {
           </div>
         </div>
 
-        {!OPS_CONFIGURED ? (
+        {unconfigured ? (
           <p className="ce-ops-alert" role="alert">
             <AlertCircleIcon size={16} />
-            Chưa cấu hình tài khoản Operator (thiếu VITE_OPS_* trong frontend/.env.local).
+            Máy chủ chưa cấu hình tài khoản Operator (thiếu OPS_LOGIN, OPS_PASSWORD_HASH,
+            OPS_TOTP_SECRET).
+          </p>
+        ) : null}
+        {status === "offline" ? (
+          <p className="ce-ops-alert" role="alert">
+            <AlertCircleIcon size={16} />
+            Không kết nối được máy chủ.
           </p>
         ) : null}
         {error ? (
           <p className="ce-ops-alert" role="alert">
             <AlertCircleIcon size={16} />
             {error}
-            {remaining > 0 ? ` Thử lại sau ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}.` : ""}
           </p>
         ) : null}
 
@@ -101,17 +114,30 @@ export function OpsLoginPage() {
           showPasswordToggle
           required
         />
+        <InputField
+          label="Mã xác thực"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={6}
+          placeholder="6 chữ số từ ứng dụng Authenticator"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          leftIcon={<ShieldCheckIcon size={16} />}
+          required
+        />
         <Button
           type="submit"
           fullWidth
           loading={submitting}
-          disabled={!OPS_CONFIGURED || remaining > 0 || !email || !password}
+          disabled={unconfigured || !email || !password || code.length !== 6}
         >
           Đăng nhập
         </Button>
         <p className="ce-ops-login-note muted">
-          Phiên kết thúc khi đóng tab, sau 15 phút không thao tác hoặc tối đa 8 giờ. Sai 5 lần sẽ
-          khoá 5 phút. Mọi lần đăng nhập đều được ghi nhật ký.
+          Mã lấy từ Microsoft Authenticator hoặc Google Authenticator, mỗi mã chỉ dùng một lần.
+          Phiên kết thúc khi đóng trình duyệt, sau 15 phút không thao tác hoặc tối đa 8 giờ. Sai
+          nhiều lần sẽ bị tạm khoá. Mọi lần đăng nhập đều được ghi nhật ký ở máy chủ.
         </p>
       </form>
     </main>

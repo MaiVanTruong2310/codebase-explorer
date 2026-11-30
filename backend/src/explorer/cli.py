@@ -5,6 +5,7 @@
     python -m explorer.cli repos                 # liệt kê repo đã quét
     python -m explorer.cli ops-key               # tạo khoá Operator (chế độ bảo trì)
     python -m explorer.cli mfa-key               # tạo khoá mã hoá secret xác thực 2 lớp
+    python -m explorer.cli ops-account TÊN       # tài khoản Operator trên web (mật khẩu + TOTP)
 
 Cần DATABASE_URL và đã chạy `alembic upgrade head`.
 """
@@ -12,6 +13,7 @@ Cần DATABASE_URL và đã chạy `alembic upgrade head`.
 from __future__ import annotations
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from .auth.mfa import new_encryption_key
 from .ops.keys import hash_key, new_key
+from .ops.operator_auth import new_account
 from .store.db import make_engine, make_session_factory
 from .store.seed import ensure_dev_account
 from .tenancy import create_repo, dev_context, find_repo_by_name, list_repos, open_repo
@@ -78,6 +81,44 @@ def cmd_mfa_key() -> int:
     return 0
 
 
+def _read_password() -> str:
+    """Mật khẩu nhập ẩn, hoặc đọc từ stdin khi được pipe vào (console Windows thường không
+    cho dán vào ô nhập ẩn): `Get-Clipboard -Raw | python -m explorer.cli ops-account TÊN`."""
+    if sys.stdin.isatty():
+        password = getpass.getpass("Mật khẩu Operator (nhập ẩn): ")
+        if password != getpass.getpass("Nhập lại: "):
+            raise SystemExit("Hai lần nhập không khớp.")
+        return password
+    password = sys.stdin.buffer.read().decode("utf-8-sig").rstrip("\r\n")
+    if "\n" in password or "\r" in password:
+        raise SystemExit("Mật khẩu đọc từ stdin có nhiều dòng; chỉ đưa vào đúng mật khẩu.")
+    return password
+
+
+def cmd_ops_account(login: str, qr_file: str | None) -> int:
+    """In ba biến môi trường cho tài khoản Operator trên web và mã QR để thêm vào ứng dụng
+    Authenticator. Mật khẩu không được in hay lưu; chỉ in bản băm argon2id."""
+    try:
+        acc = new_account(login, _read_password())
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    import segno
+
+    qr = segno.make(acc.otpauth_uri, error="m")
+    print("Quét mã QR này bằng Microsoft Authenticator / Google Authenticator:")
+    qr.terminal(compact=True)
+    if qr_file:
+        qr.save(qr_file, scale=6, border=2)
+        print(f"Đã lưu mã QR vào {qr_file} (xoá file sau khi quét).")
+    print(f"Không quét được thì nhập khoá thủ công (loại TOTP): {acc.totp_secret}")
+    print()
+    print("Đặt các biến bí mật sau trên máy chủ backend (Railway), rồi deploy lại:")
+    print(f"  OPS_LOGIN={acc.login}")
+    print(f"  OPS_PASSWORD_HASH={acc.password_hash}")
+    print(f"  OPS_TOTP_SECRET={acc.totp_secret}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m explorer.cli")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -89,9 +130,15 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("repos", help="liệt kê repo").set_defaults(func=cmd_repos)
     sub.add_parser("ops-key", help="tạo khoá Operator mới (không cần DB)")
     sub.add_parser("mfa-key", help="tạo khoá mã hoá secret MFA (không cần DB)")
+    p_ops = sub.add_parser("ops-account",
+                           help="tạo tài khoản Operator trên web: mật khẩu + TOTP (không cần DB)")
+    p_ops.add_argument("login")
+    p_ops.add_argument("--qr-file", help="lưu thêm mã QR ra file (.png hoặc .svg)")
     args = ap.parse_args(argv)
     if args.command == "ops-key":
         return cmd_ops_key()
+    if args.command == "ops-account":
+        return cmd_ops_account(args.login, args.qr_file)
     if args.command == "mfa-key":
         return cmd_mfa_key()
 

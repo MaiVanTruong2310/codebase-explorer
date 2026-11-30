@@ -41,9 +41,19 @@ const NAV = [
   { to: OPS_PATHS.maintenance, label: "Bảo trì", icon: <SlidersIcon size={16} /> },
 ];
 
-/** Chỉ render nội dung khi có phiên Operator; nếu không thì về trang đăng nhập Operator. */
+/**
+ * Chỉ render nội dung khi backend xác nhận có phiên Operator; nếu không thì về trang đăng
+ * nhập Operator. Lần đầu mở khu Operator thì hỏi backend trước (cookie HttpOnly, giao diện
+ * không tự đọc được).
+ */
 export function RequireOperator({ children }: { children: ReactNode }) {
   const session = useOpsAuth((s) => s.session);
+  const status = useOpsAuth((s) => s.status);
+  const check = useOpsAuth((s) => s.check);
+  useEffect(() => {
+    if (status === "unknown") void check();
+  }, [status, check]);
+  if (status === "unknown" || status === "checking") return null;
   if (!session) return <Navigate to={OPS_PATHS.login} />;
   return <>{children}</>;
 }
@@ -60,7 +70,8 @@ function useNoIndex() {
 
 /**
  * Khung khu vực Operator (chủ nền tảng). Dùng lại bố cục console nhưng tách phiên:
- * phiên Operator ở sessionStorage, tự đăng xuất sau 15 phút không thao tác.
+ * phiên Operator là cookie HttpOnly của backend (ops/operator_auth.py), tự đăng xuất sau
+ * 15 phút không thao tác.
  * Operator chỉ thấy số liệu tổng hợp và siêu dữ liệu workspace, không thấy repo hay mã nguồn.
  */
 export function OpsLayout({ children }: { children: ReactNode }) {

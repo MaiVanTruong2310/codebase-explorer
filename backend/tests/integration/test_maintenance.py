@@ -43,8 +43,10 @@ def test_ops_api_hidden_without_key(app_factory: Callable[[], TestClient],
 def test_wrong_key_rejected_and_rate_limited(app_factory: Callable[[], TestClient],
                                              ops_key: None) -> None:
     c = app_factory()
-    assert c.get("/api/ops/maintenance").status_code == 401  # thiếu header
-    for _ in range(get_settings().login_max_failures - 1):
+    # Thiếu header (ví dụ trang web khi phiên Operator đã hết) trả 401 nhưng không bị đếm là
+    # dò khoá, để Operator không tự khoá IP của mình khỏi trang đăng nhập.
+    assert c.get("/api/ops/maintenance").status_code == 401
+    for _ in range(get_settings().login_max_failures):
         assert c.get("/api/ops/maintenance",
                      headers={"X-Ops-Key": "sai"}).status_code == 401
     # Hết lượt: kể cả khoá đúng cũng bị chặn tạm thời theo IP.
