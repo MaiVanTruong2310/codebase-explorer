@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BillingCycle, PlanId } from "../auth/authStore";
+import { opsFetch } from "../maintenance/maintenance";
 import { PRICING_TIERS } from "./pricingData";
 
 /**
@@ -133,42 +134,14 @@ export function validatePriceTable(table: PriceTable): string | null {
   return null;
 }
 
-// --- Operator: lịch sử và phát hành (cần khoá X-Ops-Key, backend kiểm tra) ---
-
-export class OpsPricingError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-async function opsFetch<T>(key: string, init: RequestInit = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: "application/json", "X-Ops-Key": key };
-  if (init.body) headers["Content-Type"] = "application/json";
-  const res = await fetch("/api/ops/pricing", { ...init, headers });
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = (await res.json()) as { detail?: unknown };
-      if (typeof body.detail === "string") detail = body.detail;
-    } catch {
-      // giữ statusText
-    }
-    if (res.status === 404) detail = "Máy chủ chưa cấu hình khoá Operator (OPS_KEY_SHA256).";
-    throw new OpsPricingError(res.status, detail);
-  }
-  return (await res.json()) as T;
-}
+// --- Operator: lịch sử và phát hành (phiên Operator qua cookie, backend kiểm tra) ---
 
 /** Hook: toàn bộ lịch sử phiên bản giá cho Operator (mới nhất trước). */
-export function useOpsPricingHistory(key: string) {
+export function useOpsPricingHistory() {
   return useQuery({
-    queryKey: [...OPS_PRICING_KEY, key],
-    enabled: key !== "",
+    queryKey: OPS_PRICING_KEY,
     queryFn: async () => {
-      const body = await opsFetch<{ versions: ApiPriceVersion[] }>(key);
+      const body = await opsFetch<{ versions: ApiPriceVersion[] }>("/pricing");
       const versions = body.versions.map(fromApi);
       remember(versions);
       return versions;
@@ -177,11 +150,11 @@ export function useOpsPricingHistory(key: string) {
 }
 
 /** Phát hành một phiên bản giá mới (Operator). */
-export function usePublishPrice(key: string) {
+export function usePublishPrice() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { prices: PriceTable; note: string }) =>
-      opsFetch<ApiPriceVersion>(key, { method: "POST", body: JSON.stringify(input) }),
+      opsFetch<ApiPriceVersion>("/pricing", { method: "POST", body: JSON.stringify(input) }),
     onSuccess: (v) => {
       remember([fromApi(v)]);
       void client.invalidateQueries({ queryKey: PRICING_KEY });

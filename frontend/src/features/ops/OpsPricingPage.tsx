@@ -1,11 +1,10 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
-import { AlertCircleIcon, InfoIcon, KeyIcon } from "../../components/ui/Icons";
+import { AlertCircleIcon, InfoIcon } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
-import { readOpsKey, saveOpsKey } from "../maintenance/maintenance";
+import { OpsApiError } from "../maintenance/maintenance";
 import { formatVnd } from "../pricing/pricingData";
 import {
-  OpsPricingError,
   PAID_PLANS,
   type PaidPlanId,
   type PriceTable,
@@ -15,31 +14,26 @@ import {
   validatePriceTable,
 } from "../pricing/priceBook";
 import { recordAudit } from "./auditLog";
+import { useOpsAuth } from "./opsAuth";
 
 const PLAN_NAME: Record<PaidPlanId, string> = { pro: "Pro", teams: "Teams (mỗi seat)" };
 const DATE_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short" });
 
 function errorText(error: unknown): string {
-  if (error instanceof OpsPricingError) {
-    if (error.status === 401) return "Khoá Operator không đúng.";
-    if (error.status === 429) return "Sai khoá quá nhiều lần. Thử lại sau ít phút.";
-    return error.message;
-  }
+  if (error instanceof OpsApiError) return error.message;
   return "Không kết nối được máy chủ.";
 }
 
 /**
- * Sửa giá theo phiên bản, lưu ở server (backend billing/pricing.py). Phát hành cần khoá
- * Operator (như trang Bảo trì). Phiên bản mới chỉ áp cho khách đăng ký hoặc nâng gói sau thời
- * điểm phát hành; workspace đã nâng gói giữ số tiền đã chốt.
+ * Sửa giá theo phiên bản, lưu ở server (backend billing/pricing.py). Backend kiểm tra phiên
+ * Operator (đã qua MFA) cho thao tác phát hành. Phiên bản mới chỉ áp cho khách đăng ký hoặc
+ * nâng gói sau thời điểm phát hành; workspace đã nâng gói giữ số tiền đã chốt.
  */
 export function OpsPricingPage() {
-  const [key, setKey] = useState(readOpsKey);
-  const [keyInput, setKeyInput] = useState("");
-
+  const expire = useOpsAuth((s) => s.expire);
   const latest = useLatestPrices();
-  const history = useOpsPricingHistory(key);
-  const publish = usePublishPrice(key);
+  const history = useOpsPricingHistory();
+  const publish = usePublishPrice();
 
   const [form, setForm] = useState<PriceTable>(latest.prices);
   const [note, setNote] = useState("");
@@ -51,13 +45,10 @@ export function OpsPricingPage() {
     if (!touched) setForm(latest.prices);
   }, [latest, touched]);
 
-  // Khoá sai thì xoá khỏi tab để hiện lại ô nhập.
+  // Phiên Operator hết hạn (401) thì về trang đăng nhập Operator.
   useEffect(() => {
-    if (history.error instanceof OpsPricingError && history.error.status === 401) {
-      saveOpsKey("");
-      setKey("");
-    }
-  }, [history.error]);
+    if (history.error instanceof OpsApiError && history.error.status === 401) expire();
+  }, [history.error, expire]);
 
   const formError = validatePriceTable(form);
 
@@ -65,15 +56,6 @@ export function OpsPricingPage() {
     setTouched(true);
     const value = Number(raw.replace(/\D/g, ""));
     setForm((f) => ({ ...f, [plan]: { ...f[plan], [field]: value } }));
-  }
-
-  function handleKey(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const value = keyInput.trim();
-    if (!value) return;
-    saveOpsKey(value);
-    setKey(value);
-    setKeyInput("");
   }
 
   function handlePublish() {
@@ -93,32 +75,11 @@ export function OpsPricingPage() {
           toast.success(`Đã phát hành v${v.version}`,
             "Trang Bảng giá dùng giá mới cho khách mới.");
         },
-        onError: (err) => setError(errorText(err)),
+        onError: (err) => {
+          setError(errorText(err));
+          if (err instanceof OpsApiError && err.status === 401) expire();
+        },
       },
-    );
-  }
-
-  if (!key) {
-    return (
-      <div className="ce-console-page">
-        <header className="ce-console-hero">
-          <h1 className="ce-console-h1">Bảng giá</h1>
-          <p className="ce-console-lead">
-            Xem và phát hành giá cần khoá Operator do backend kiểm tra (tạo bằng{" "}
-            <code>python -m explorer.cli ops-key</code>). Khoá chỉ giữ trong tab này.
-          </p>
-        </header>
-        <form className="ce-ops-field" onSubmit={handleKey} style={{ maxWidth: 420 }}>
-          <span>Khoá Operator</span>
-          <input type="password" autoComplete="off" value={keyInput}
-            onChange={(e) => setKeyInput(e.target.value)} placeholder="Khoá Operator" />
-          <div style={{ marginTop: 8 }}>
-            <Button type="submit" variant="primary" disabled={!keyInput.trim()}>
-              <KeyIcon size={15} /> Dùng khoá
-            </Button>
-          </div>
-        </form>
-      </div>
     );
   }
 
@@ -205,9 +166,6 @@ export function OpsPricingPage() {
             }}
           >
             Đặt lại theo giá hiện tại
-          </Button>
-          <Button variant="ghost" onClick={() => { saveOpsKey(""); setKey(""); }}>
-            Quên khoá
           </Button>
         </div>
       </section>
