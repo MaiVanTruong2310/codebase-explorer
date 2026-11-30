@@ -40,7 +40,7 @@ from ..core.plans import (
 )
 from ..store.models import PlanRequest, Tenant
 from . import payee as payee_mod
-from . import vietqr
+from . import pricing, vietqr
 
 # Bỏ ký tự dễ nhầm (0/O, 1/I/L) vì Operator đọc mã này trên sao kê.
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -120,9 +120,10 @@ def create(db: Session, tenant: Tenant, *, actor_id: uuid.UUID, plan: PlanId,
                                "trước khi tạo yêu cầu mới.", "request_pending", 409)
     # Teams dưới mức tối thiểu vẫn tính tiền TEAMS_MIN_SEATS; `seats` lưu số seat tính tiền.
     billed_seats = max(seats, TEAMS_MIN_SEATS) if plan == "teams" else 1
+    # Giá đang áp dụng do Operator phát hành (billing/pricing.py); chốt vào amount_vnd ngay.
+    amount = upgrade_amount_vnd(plan, cycle, billed_seats, pricing.latest_price_table(db))
     req = PlanRequest(tenant_id=tenant.id, requested_by=actor_id, from_plan=tenant.plan,
-                      to_plan=plan, cycle=cycle, seats=billed_seats,
-                      amount_vnd=upgrade_amount_vnd(plan, cycle, billed_seats),
+                      to_plan=plan, cycle=cycle, seats=billed_seats, amount_vnd=amount,
                       reference=new_reference(), status="pending")
     db.add(req)
     try:

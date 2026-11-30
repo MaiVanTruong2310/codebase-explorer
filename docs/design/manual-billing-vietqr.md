@@ -10,7 +10,8 @@ phí, dù hệ thống chưa thu tiền.
 - `PUT /api/tenant/plan` chỉ còn cho **hạ gói** (hoặc giữ nguyên). Nâng gói trả `402`. Hạ gói
   cũng huỷ yêu cầu nâng gói đang chờ, vì số tiền của yêu cầu đó tính theo gói cũ.
 - Owner tạo yêu cầu: `POST /api/tenant/plan-requests {plan, cycle, seats}`. Backend chốt số tiền
-  theo `core/plans.py::PAID_PLAN_PRICES_VND`, sinh mã nội dung `CEX` + 8 ký tự, rồi trả mã VietQR.
+  theo bảng giá đang áp dụng (`billing/pricing.py::latest_price_table`, mặc định lấy từ
+  `core/plans.py::PAID_PLAN_PRICES_VND`), sinh mã nội dung `CEX` + 8 ký tự, rồi trả mã VietQR.
   Mỗi workspace có tối đa một yêu cầu đang chờ. Owner huỷ được yêu cầu của mình.
 - Operator dùng khoá `X-Ops-Key` để duyệt hoặc từ chối: `GET /api/ops/plan-requests`, rồi
   `POST /api/ops/plan-requests/{id}/approve|reject`. Duyệt sẽ đổi `tenants.plan` trong cùng
@@ -50,7 +51,8 @@ API duyệt cần phiên Operator hoặc `OPS_KEY_SHA256`.
 - Không có gì tự xác nhận tiền đã về: Operator phải đối chiếu sao kê bằng tay.
 - Gói chưa có ngày hết hạn, nên chưa có gia hạn hay tự hạ gói khi hết kỳ.
 - Số seat của Teams chỉ dùng để tính tiền; hạn mức seat vẫn là trần chung `TEAMS_MAX_SEATS`.
-- Trang Bảng giá phía Operator (`/ops/pricing`, bảng giá lưu ở trình duyệt) không đổi được giá
-  mà backend dùng để tính tiền. Giá thật nằm ở `core/plans.py`, và có test kiểm tra giá này
-  khớp `pricingData.ts`.
+- Bảng giá do Operator phát hành ở `/ops/pricing` nay lưu ở server (`billing/pricing.py`,
+  bảng `platform_settings` dòng `pricing`) và chính là giá backend dùng để tính tiền nâng gói.
+  Phiên bản đầu lấy từ `core/plans.py::PAID_PLAN_PRICES_VND` (có test kiểm tra khớp
+  `pricingData.ts`). Chi tiết: `docs/design/pricing-server.md`.
 - Chưa quét mã QR thật bằng ứng dụng ngân hàng. Unit test chỉ kiểm tra cấu trúc chuỗi và CRC.
