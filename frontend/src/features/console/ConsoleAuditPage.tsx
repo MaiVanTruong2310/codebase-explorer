@@ -10,6 +10,7 @@ import {
   apiErrorMessage,
   authApi,
 } from "../auth/remoteAuth";
+import { useTenantPlan } from "../plan/plan";
 import "../../styles/ops.css";
 
 /**
@@ -35,6 +36,19 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "member.removed": "Gỡ thành viên",
   "member.left": "Rời workspace",
   "member.login_ips_viewed": "Xem IP đăng nhập của thành viên",
+  "member.account_created": "Cấp tài khoản",
+  "member.temp_password_issued": "Cấp lại mật khẩu tạm",
+  "group.created": "Tạo nhóm",
+  "group.updated": "Đổi tên nhóm",
+  "group.deleted": "Xoá nhóm",
+  "group.member_added": "Thêm vào nhóm",
+  "group.member_removed": "Gỡ khỏi nhóm",
+  "group.repo_granted": "Cấp quyền repo cho nhóm",
+  "group.repo_revoked": "Thu hồi quyền repo của nhóm",
+  "audit.exported": "Xuất nhật ký",
+  "platform.tenant_provisioned": "Operator tạo công ty",
+  "platform.contract_updated": "Operator đổi hạn mức hợp đồng",
+  "platform.owner_reissued": "Operator cấp lại owner",
   "invite.created": "Gửi lời mời",
   "invite.revoked": "Thu hồi lời mời",
   "invite.accepted": "Nhận lời mời",
@@ -59,6 +73,12 @@ const ACTION_LABEL: Record<AuditAction, string> = {
 const WARN = new Set<AuditAction>(["member.removed", "member.deactivated", "invite.revoked"]);
 
 const FILTERS: AuditAction[] = [
+  "member.account_created",
+  "member.temp_password_issued",
+  "group.created",
+  "group.repo_granted",
+  "group.repo_revoked",
+  "audit.exported",
   "member.role_changed",
   "member.deactivated",
   "member.removed",
@@ -111,7 +131,31 @@ function describe(e: AuditEvent): string {
     case "member.reactivated":
       return who(e.target);
     case "member.removed":
-      return `${who(e.target)} (${role(d.role)})`;
+      // Tài khoản công ty bị xoá khi gỡ: nhật ký giữ email trong `details`.
+      return `${d.email ? str(d.email) : who(e.target)} (${role(d.role)})`;
+    case "member.account_created":
+      return `${who(e.target)} · ${role(d.role)}`;
+    case "member.temp_password_issued":
+      return who(e.target);
+    case "group.created":
+    case "group.deleted":
+      return str(d.name);
+    case "group.updated":
+      return `${str(d.from)} → ${str(d.name)}`;
+    case "group.member_added":
+    case "group.member_removed":
+      return `${who(e.target)} · ${str(d.name)}`;
+    case "group.repo_granted":
+    case "group.repo_revoked":
+      return `${str(d.group)} · ${str(d.name)} · ${str(d.role)}`;
+    case "audit.exported":
+      return `${str(d.format).toUpperCase()} · ${typeof d.rows === "number" ? d.rows : 0} dòng`;
+    case "platform.tenant_provisioned":
+      return `${str(d.name)} · ${str(d.domain)}`;
+    case "platform.owner_reissued":
+      return `${str(d.email)} · ${str(d.reason)}`;
+    case "platform.contract_updated":
+      return "";
     case "member.left":
       return `${role(d.role)}`;
     case "member.login_ips_viewed":
@@ -169,6 +213,9 @@ export function ConsoleAuditPage() {
   });
 
   const events = query.data?.pages.flatMap((p) => p.items) ?? [];
+  const canExport = useTenantPlan().data?.plan === "enterprise";
+  const exportHref = (format: "csv" | "json") =>
+    `/api/admin/audit/export?format=${format}${action ? `&action=${encodeURIComponent(action)}` : ""}`;
 
   return (
     <div className="ce-console-page">
@@ -198,6 +245,19 @@ export function ConsoleAuditPage() {
               ]}
             />
           </div>
+          {canExport ? (
+            <p className="ce-text-sm">
+              Xuất toàn bộ nhật ký (theo loại sự kiện đang chọn):{" "}
+              <a className="ce-link-accent" href={exportHref("csv")} download>
+                CSV
+              </a>
+              {" · "}
+              <a className="ce-link-accent" href={exportHref("json")} download>
+                JSON
+              </a>
+              . Mỗi lần xuất được ghi vào nhật ký.
+            </p>
+          ) : null}
 
           {query.isError ? (
             <p role="alert" className="ce-text-sm">

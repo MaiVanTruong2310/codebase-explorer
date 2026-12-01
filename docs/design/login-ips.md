@@ -10,7 +10,10 @@ Code: `backend/src/explorer/auth/login_ips.py`, migration `0016_login_ips`.
 | Thành viên của workspace công ty | Chỉ phần đuôi IP của mình (`*.*.*.23`, IPv6 giữ nhóm cuối), không mở được | Như trên; `PUT` trả 409 `company_managed` |
 | Owner/admin workspace công ty | IP đầy đủ của từng thành viên, chỉ IP lúc người đó làm việc trong workspace này | Console → IP đăng nhập, `GET /api/admin/login-ips` |
 
-- Workspace công ty: gói Teams hoặc Enterprise. Starter và Pro chỉ có một người nên là cá nhân.
+- Workspace công ty: chỉ gói **Enterprise**. Starter, Pro và Teams là cá nhân / hợp tác (Teams
+  kiểu Google Family, xem `enterprise-plan.md`): không ghi và không cho chủ nhà xem IP của thành
+  viên, kể cả trong nhật ký hoạt động (`audit_events.ip` bị ẩn ở Teams). Migration
+  `0021_teams_family` xoá IP đã ghi của các workspace Teams.
 - Admin không thấy IP của owner (cùng quy tắc với quản lý thành viên); owner thấy tất cả.
 - Mỗi lần owner/admin mở danh sách được ghi sự kiện `member.login_ips_viewed` vào nhật ký.
 - Tài khoản vừa thuộc workspace công ty vừa có workspace riêng: chỉ thấy phần đuôi ở mọi
@@ -38,7 +41,7 @@ Code: `backend/src/explorer/auth/login_ips.py`, migration `0016_login_ips`.
   --forwarded-allow-ips='*'`: nếu backend nhận được kết nối không qua proxy tin cậy, client có
   thể tự khai `X-Forwarded-For` giả. Cần thu hẹp `--forwarded-allow-ips` về dải IP của proxy
   khi triển khai.
-- Workspace nâng lên Teams: chỉ ghi IP từ request sau khi nâng gói, không ghi ngược quá khứ.
+- Workspace nâng lên Enterprise: chỉ ghi IP từ request sau khi nâng gói, không ghi ngược quá khứ.
 - Một request bị từ chối vì thiếu quyền (ví dụ developer gọi API admin) vẫn là request trong
   workspace đó nên IP vẫn được ghi.
 - Nhật ký hoạt động (`audit_events.ip`) vẫn lưu IP đầy đủ của người thực hiện và hiện cho

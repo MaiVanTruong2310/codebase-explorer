@@ -53,10 +53,11 @@ from ...auth.invites import (
     has_account,
     join_invite,
 )
+from ...auth.managed import temp_password_expired
 from ...auth.onboarding import accept_terms
 from ...auth.passwords import WeakPasswordError
 from ...auth.rbac import is_admin
-from ...auth.sessions import COOKIE_NAME, create_session, resolve_session, revoke_by_token
+from ...auth.sessions import COOKIE_NAME, create_session, now, resolve_session, revoke_by_token
 from ...auth.workspaces import active_membership
 from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
@@ -218,6 +219,9 @@ def login(body: LoginIn, request: Request, response: Response, session: SessionD
         limiter.fail(email_key, ip_key)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "email hoặc mật khẩu không đúng")
     limiter.reset(email_key)
+    if temp_password_expired(user, now()):
+        # Mật khẩu đúng nhưng là mật khẩu tạm đã quá hạn: báo rõ để người dùng nhờ admin cấp lại.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "temp_password_expired")
     if mfa.is_enabled(session, user.id):
         raw = mfa.create_challenge(session, user, method="password", remember=body.remember)
         session.commit()
@@ -247,7 +251,7 @@ def preview_invite(token: str, session: SessionDep) -> InvitePreview:
         raise NotFoundError("invite")
     inv, tenant = found
     return InvitePreview(email=inv.email, name=inv.name, role=invite_role(inv.role),
-                         tenant_name=tenant.name, expires_at=inv.expires_at,
+                         tenant_name=tenant.name, plan=tenant.plan, expires_at=inv.expires_at,
                          has_account=has_account(session, inv))
 
 
@@ -408,6 +412,9 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
         active = resolve_session(db, raw, client_ip(request)) if raw else None
         if active is None:
             return _redirect("/login", error="login_required")
+        if active.user.account_kind == "managed":
+            # Danh tính GitHub/Google cá nhân nằm ngoài sự kiểm soát của công ty.
+            return _redirect("/profile", error="managed_no_link")
         try:
             link_identity(db, active.user, provider, identity)
         except IdentityLoginError as exc:

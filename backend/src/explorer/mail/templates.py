@@ -234,3 +234,26 @@ def mfa_recovery_used(to: str, name: str, left: int, link: str) -> MailMessage:
                    note="Mỗi mã khôi phục chỉ dùng được một lần.")
     return MailMessage(to=to, subject=_subject(f"Mã khôi phục {PRODUCT} vừa được dùng"),
                        text=text, html=html, kind="mfa_recovery_used")
+
+
+def contract_expiring(to: str, company: str, stage: str, ends_at: str, locks_at: str,
+                      link: str) -> MailMessage:
+    """Nhắc owner công ty Enterprise về hợp đồng. `stage`: "30" và "7" (còn ngần ấy ngày),
+    "expired" (đã hết hạn, còn ân hạn tới `locks_at`)."""
+    if stage == "expired":
+        title = _subject(f"Hợp đồng của {company} đã hết hạn")
+        body = (f"Hợp đồng Enterprise của \"{company}\" trên {PRODUCT} đã hết hạn vào {ends_at}. "
+                f"Công ty vẫn dùng bình thường tới {locks_at}; sau đó truy cập bị khoá chờ gia "
+                "hạn (dữ liệu được giữ nguyên). Hãy liên hệ để gia hạn.")
+        kicker, tone, callout = "Hợp đồng đã hết hạn", "danger", f"Khoá chờ gia hạn từ {locks_at}."
+    else:
+        title = _subject(f"Hợp đồng của {company} còn {stage} ngày")
+        body = (f"Hợp đồng Enterprise của \"{company}\" trên {PRODUCT} hết hạn vào {ends_at}. "
+                "Hãy liên hệ để gia hạn trước ngày đó, tránh gián đoạn truy cập của nhân viên.")
+        kicker, tone, callout = "Sắp hết hạn", "security", f"Còn {stage} ngày tới {ends_at}."
+    text = _plain(body, f"Mở {PRODUCT}: {link}")
+    html = _render(title=title, kicker=kicker, preheader=callout,
+                   paragraphs=[escape(body)], callout=callout, button_text=f"Mở {PRODUCT}",
+                   link=link, tone=tone,
+                   note="Thư này gửi tới owner của công ty. Liên hệ đội ngũ hỗ trợ để gia hạn.")
+    return MailMessage(to=to, subject=title, text=text, html=html, kind="contract_expiring")

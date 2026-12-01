@@ -311,6 +311,17 @@ export function InvitePage() {
             </CardHeader>
             <CardContent>
               <div className="site-stack">
+                {preview?.plan === "teams" ? (
+                  <div className="ce-callout ce-callout--info" role="note">
+                    <AlertCircleIcon size={17} />
+                    <div>
+                      Đây là workspace hợp tác: bạn vẫn giữ tài khoản cá nhân và các workspace
+                      khác của mình. Chủ nhà thấy tên, email và các thay đổi quản trị trong
+                      workspace (mời, gỡ, đổi quyền), không thấy IP, thiết bị hay hoạt động của
+                      bạn ở nơi khác. Bạn rời workspace được bất cứ lúc nào.
+                    </div>
+                  </div>
+                ) : null}
                 {formError ? (
                   <div className="ce-callout ce-callout--danger" role="alert">
                     <AlertCircleIcon size={17} />

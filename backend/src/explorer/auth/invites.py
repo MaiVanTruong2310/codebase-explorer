@@ -17,6 +17,8 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
+from ..core.errors import PlanLimitError
+from ..core.plans import check_member_role, limits_of
 from ..store.models import INVITE_ROLES, Invite, Membership, Tenant, User
 from .accounts import AccountError, create_account, find_user_by_email, normalize_email
 from .audit import record
@@ -49,6 +51,13 @@ def create_invite(db: Session, tenant_id: uuid.UUID, inviter: User, *, email: st
     Mời được cả email đã có tài khoản, trừ khi tài khoản đó đã là thành viên."""
     if role not in INVITE_ROLES:
         raise AccountError("vai trò không hợp lệ")
+    plan = db.scalar(select(Tenant.plan).where(Tenant.id == tenant_id))
+    if plan == "enterprise":
+        # Nhân viên công ty chỉ vào bằng tài khoản do admin cấp (auth/provisioning.py).
+        raise PlanLimitError("Workspace Enterprise không dùng lời mời: hãy cấp tài khoản cho "
+                             "nhân viên ở trang Thành viên.", plan)
+    if plan is not None:
+        check_member_role(limits_of(plan), role)  # Teams chỉ mời được thành viên (developer)
     email = normalize_email(email)
     existing = find_user_by_email(db, email)
     if existing is not None and db.get(Membership, (tenant_id, existing.id)) is not None:

@@ -2,8 +2,8 @@
 
 Chính sách (docs/design/login-ips.md):
 
-- Workspace công ty là workspace gói Teams hoặc Enterprise (`COMPANY_PLANS`); Starter và Pro
-  chỉ có một người nên là workspace cá nhân.
+- Workspace công ty là workspace gói Enterprise (`COMPANY_PLANS`). Starter, Pro và Teams là
+  workspace cá nhân / hợp tác: không ghi và không cho ai xem IP của người khác.
 - Tài khoản cá nhân (không là thành viên đang hoạt động của workspace công ty nào) tự chọn
   hiện hay ẩn IP ở danh sách phiên của mình (`users.show_login_ips`, mặc định ẩn).
 - Tài khoản thuộc ít nhất một workspace công ty chỉ thấy phần đuôi IP của chính mình
@@ -35,7 +35,9 @@ from sqlalchemy.orm import Session
 from ..core.config import get_settings
 from ..store.models import AuthSession, LoginIp, Membership, Tenant, User
 
-COMPANY_PLANS = ("teams", "enterprise")
+# Chỉ Enterprise là workspace công ty (công ty quản lý tài khoản nhân viên). Teams là nhóm
+# hợp tác giữa các tài khoản cá nhân, kiểu Google Family: chủ nhà không xem IP của thành viên.
+COMPANY_PLANS = ("enterprise",)
 
 # Cách tài khoản thấy IP của chính mình: full (cá nhân, đã chọn hiện), hidden (cá nhân, đang
 # ẩn), masked (thuộc workspace công ty, chỉ thấy phần đuôi).

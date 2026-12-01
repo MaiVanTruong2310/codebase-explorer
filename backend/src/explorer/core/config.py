@@ -17,6 +17,9 @@ class Settings(BaseSettings):
                                       env_file_encoding="utf-8", extra="ignore")
 
     database_url: str = ""
+    # Xác minh domain công ty bằng bản ghi TXT: hỏi DNS qua DNS-over-HTTPS (JSON). Chỉ gửi tên
+    # domain (thông tin công khai) tới dịch vụ này; đổi sang dịch vụ khác nếu cần.
+    dns_doh_url: str = "https://cloudflare-dns.com/dns-query"
     # Tài khoản test (tạo bằng `python -m explorer.cli seed`).
     dev_tenant_slug: str = "dev"
     dev_user_email: str = "test@codebase-explorer.local"

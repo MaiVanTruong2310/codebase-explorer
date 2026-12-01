@@ -36,6 +36,8 @@ class WorkspaceRow:
 
 def create_workspace(db: Session, user: User, name: str) -> WorkspaceRow:
     """Tạo workspace mới (gói Starter), `user` là owner."""
+    if user.account_kind == "managed":
+        raise WorkspaceError("tài khoản do công ty cấp không tạo được workspace riêng")
     clean = name.strip()
     if len(clean) < 2:
         raise AccountError("tên workspace cần ít nhất 2 ký tự")
@@ -111,6 +113,11 @@ def ensure_owner_remains(db: Session, member: Membership, *, new_role: str | Non
 
 def add_member(db: Session, tenant_id: uuid.UUID, user: User, role: str) -> Membership:
     """Thêm user vào workspace; đã là thành viên (kể cả đang bị khoá) thì báo lỗi."""
+    if user.account_kind == "managed" and user.managed_tenant_id != tenant_id:
+        raise WorkspaceError("tài khoản do công ty cấp không tham gia được workspace khác")
+    if (user.account_kind != "managed"
+            and db.scalar(select(Tenant.plan).where(Tenant.id == tenant_id)) == "enterprise"):
+        raise WorkspaceError("workspace Enterprise chỉ nhận tài khoản do công ty cấp")
     if membership_of(db, tenant_id, user.id) is not None:
         raise WorkspaceError("tài khoản đã là thành viên của workspace này")
     membership = Membership(tenant_id=tenant_id, user_id=user.id, role=role, is_active=True)

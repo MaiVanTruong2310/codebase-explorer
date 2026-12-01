@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from ...auth.audit import record
 from ...auth.seats import seats_used
 from ...billing import payee, plan_requests
-from ...core.plans import PlanLimits, limits_of, plan_rank
+from ...billing.contracts import limits_for
+from ...core.plans import PlanLimits, plan_rank
 from ...store.models import PlanRequest
 from ...tenancy import count_repos
 from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep, client_ip
@@ -51,7 +52,8 @@ def request_out(session: Session, req: PlanRequest, *, with_payment: bool) -> Pl
 
 @router.get("/plan")
 def get_plan(tenant: TenantDep, session: SessionDep, ctx: ContextDep) -> PlanOut:
-    return _plan_out(session, limits_of(tenant.plan), tenant.id, count_repos(session, ctx))
+    return _plan_out(session, limits_for(session, tenant), tenant.id,
+                     count_repos(session, ctx))
 
 
 @router.put("/plan")
@@ -77,7 +79,7 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
             plan_requests.cancel(session, admin.tenant.id, pending.id, actor_id=admin.user.id,
                                  ip=client_ip(request))
     session.commit()
-    return _plan_out(session, limits_of(admin.tenant.plan), admin.tenant.id,
+    return _plan_out(session, limits_for(session, admin.tenant), admin.tenant.id,
                      count_repos(session, admin.context))
 
 

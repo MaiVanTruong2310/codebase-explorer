@@ -70,6 +70,15 @@ class MeOut(BaseModel):
     github_connect_required: bool = False
     # Đường dẫn ảnh đại diện (kèm số phiên bản để trình duyệt tải lại khi đổi); None: chưa đặt.
     avatar_url: str | None = None
+    # Tài khoản do công ty Enterprise cấp (khoá vào một công ty) hay tài khoản cá nhân.
+    account_kind: Literal["personal", "managed"] = "personal"
+    # Đang dùng mật khẩu tạm: giao diện bắt đổi mật khẩu trước khi dùng workspace.
+    must_change_password: bool = False
+    # Workspace Enterprise: trạng thái hợp đồng (active, expiring, grace, expired) và hạn; công
+    # ty bắt buộc MFA mà tài khoản chưa bật (phải thiết lập trước khi dùng workspace).
+    contract_state: Literal["active", "expiring", "grace", "expired"] | None = None
+    contract_ends_at: datetime | None = None
+    mfa_setup_required: bool = False
 
 
 class MfaRequiredOut(BaseModel):
@@ -264,6 +273,8 @@ class InvitePreview(BaseModel):
     name: str
     role: InviteRole
     tenant_name: str
+    # Gói của workspace: giao diện nêu rõ chủ nhà thấy gì ở workspace hợp tác (Teams).
+    plan: str
     expires_at: datetime
     # Email đã có tài khoản: giao diện mời đăng nhập rồi tham gia, thay vì tạo tài khoản.
     has_account: bool = False
@@ -294,6 +305,49 @@ class UserOut(BaseModel):
     # Email đã được chứng minh thuộc về người này (auth/email_flow.py). False: có thể là người
     # khác đăng ký bằng email đó; admin nên xem xét trước khi trao quyền cao.
     email_verified: bool = False
+    # Tài khoản do công ty Enterprise cấp; `pending_activation`: chưa đổi mật khẩu tạm lần nào
+    # (hoặc vừa được cấp lại), `temp_password_expires_at` là hạn của mật khẩu tạm đó.
+    account_kind: Literal["personal", "managed"] = "personal"
+    pending_activation: bool = False
+    temp_password_expires_at: datetime | None = None
+
+
+class MemberCreate(BaseModel):
+    """Admin Enterprise cấp một tài khoản cho nhân viên. `ttl_hours` để trống: dùng hạn mặc
+    định của hợp đồng (auth/managed.py: 1 tới 168 giờ)."""
+
+    email: str = Field(min_length=3, max_length=320)
+    name: str = Field(default="", max_length=200)
+    job_title: str | None = Field(default=None, max_length=200)
+    role: InviteRole = "developer"
+    ttl_hours: int | None = Field(default=None, ge=1, le=168)
+
+
+class MemberCredential(BaseModel):
+    """Tài khoản vừa cấp kèm mật khẩu tạm. Mật khẩu chỉ trả đúng một lần; DB chỉ lưu hash."""
+
+    user: UserOut
+    temp_password: str
+    expires_at: datetime
+
+
+class MemberBulkIn(BaseModel):
+    members: list[MemberCreate] = Field(min_length=1, max_length=100)
+
+
+class MemberBulkRow(BaseModel):
+    email: str
+    ok: bool
+    error: str | None = None
+    credential: MemberCredential | None = None
+
+
+class MemberBulkOut(BaseModel):
+    results: list[MemberBulkRow]
+
+
+class TempPasswordIn(BaseModel):
+    ttl_hours: int | None = Field(default=None, ge=1, le=168)
 
 
 class AuditUserOut(BaseModel):

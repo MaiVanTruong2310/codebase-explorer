@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "../../styles/pages-marketing.css";
 import { useSearchParams } from "../../app/router";
@@ -80,15 +80,6 @@ export function ContactPage() {
   const [errors, setErrors] = useState<ContactErrors>({});
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [receipt, setReceipt] = useState<SubmittedReceipt | null>(null);
-  const submitTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (submitTimerRef.current !== null) {
-        window.clearTimeout(submitTimerRef.current);
-      }
-    };
-  }, []);
 
   function validateForm(): { valid: boolean; nextErrors: ContactErrors } {
     const trimmedMessage = message.trim();
@@ -125,12 +116,38 @@ export function ContactPage() {
     }
 
     setSubmitting(true);
-    submitTimerRef.current = window.setTimeout(() => {
-      setSubmitting(false);
-      const randomCode = Math.floor(1000 + Math.random() * 9000);
-      const refCode = `CE-2026-${randomCode}`;
+    void sendContact();
+  }
+
+  /** Gửi yêu cầu tới backend (POST /api/contact); Operator xử lý ở khu Operator. */
+  async function sendContact() {
+    try {
+      const res = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          topic,
+          name: name.trim(),
+          email: email.trim(),
+          company: company.trim(),
+          size: repoScale,
+          message: message.trim() || "Yêu cầu tư vấn (không ghi chú thêm)",
+        }),
+      });
+      if (!res.ok) {
+        let detail = "Không gửi được yêu cầu, thử lại sau.";
+        try {
+          const body = (await res.json()) as { detail?: unknown };
+          if (typeof body.detail === "string") detail = body.detail;
+        } catch {
+          // giữ thông báo mặc định
+        }
+        toast.error("Chưa gửi được yêu cầu", detail);
+        return;
+      }
+      const { reference } = (await res.json()) as { reference: string };
       setReceipt({
-        refCode,
+        refCode: reference,
         topic,
         name: name.trim(),
         email: email.trim(),
@@ -138,8 +155,12 @@ export function ContactPage() {
         repoScale,
         message: message.trim(),
       });
-      toast.success("Đã ghi nhận yêu cầu tư vấn", `Mã tham chiếu: ${refCode}`);
-    }, 30);
+      toast.success("Đã ghi nhận yêu cầu tư vấn", `Mã tham chiếu: ${reference}`);
+    } catch {
+      toast.error("Chưa gửi được yêu cầu", "Không kết nối được máy chủ.");
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   function handleReset() {
@@ -162,9 +183,6 @@ export function ContactPage() {
               </Badge>
               <Badge variant="success" size="md" dot>
                 Enterprise BYOK &amp; Teams
-              </Badge>
-              <Badge variant="neutral" size="md">
-                Mô phỏng phía Client (Demo)
               </Badge>
             </div>
             <h1 className="site-h1">Liên hệ Tư vấn &amp; Hỗ trợ Kỹ thuật</h1>

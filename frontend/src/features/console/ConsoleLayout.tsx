@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useRouter } from "../../app/router";
@@ -19,11 +20,15 @@ import {
 } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
 import { WORKSPACE_ROLE_LABEL, currentUserOf, useAuthStore } from "../auth/authStore";
+import { authApi } from "../auth/remoteAuth";
+import { useTenantPlan } from "../plan/plan";
 import { useThemeStore } from "../auth/themeStore";
 import "../../styles/console.css";
 import { InConsoleContext } from "./ConsoleContext";
 import { CONSOLE_PATHS } from "./consolePaths";
 import { EmailVerifyBanner } from "./EmailVerifyBanner";
+import { ContractBanner, ContractExpiredScreen, MfaRequiredScreen } from "./EnterpriseGate";
+import { ForcedPasswordChange } from "./ForcedPasswordChange";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 /**
@@ -49,6 +54,8 @@ interface NavItem {
   tab?: string;
   /** Chỉ hiện với admin (route cũng được RequireAdmin chặn). */
   adminOnly?: boolean;
+  /** Chỉ hiện ở workspace gói Enterprise. */
+  enterpriseOnly?: boolean;
 }
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
@@ -90,6 +97,13 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         label: "Thành viên & quyền repo",
         icon: <UsersIcon size={16} />,
         adminOnly: true,
+      },
+      {
+        to: CONSOLE_PATHS.access,
+        label: "Nhóm & quyền repo",
+        icon: <ShieldCheckIcon size={16} />,
+        adminOnly: true,
+        enterpriseOnly: true,
       },
       {
         to: CONSOLE_PATHS.audit,
@@ -190,6 +204,40 @@ export function ConsoleLayout({
     }
   }, [mustChangePassword, onSecurityTab, navigate]);
 
+  // Tài khoản công ty (phiên thật) đang dùng mật khẩu tạm: backend chặn API workspace, nên thay
+  // nội dung bằng màn đặt mật khẩu mới thay vì để các trang báo lỗi 403.
+  const isRemote = session?.source === "api";
+  const flags = useQuery({
+    queryKey: ["me", "flags", session?.userId],
+    queryFn: authApi.meFlags,
+    enabled: isRemote,
+    staleTime: 0,
+    // Màn bắt buộc MFA: kiểm tra lại định kỳ để tự vào workspace ngay khi bật xong.
+    refetchInterval: (query) => (query.state.data?.mfa_setup_required ? 4000 : false),
+  });
+  const forcePassword = isRemote && flags.data?.must_change_password === true;
+  const contractState = isRemote ? flags.data?.contract_state : null;
+  const contractEndsAt = flags.data?.contract_ends_at ?? null;
+  const forceMfa = isRemote && flags.data?.mfa_setup_required === true;
+  const planId = useTenantPlan().data?.plan;
+  // Chưa biết loại tài khoản (đang tải) thì ẩn luôn, tránh chớp banner với tài khoản công ty.
+  const hideVerify = isRemote && (flags.data === undefined || flags.data.account_kind === "managed");
+  let content: ReactNode = children;
+  if (forcePassword) {
+    content = <ForcedPasswordChange onDone={() => void flags.refetch()} />;
+  } else if (contractState === "expired") {
+    content = <ContractExpiredScreen endsAt={contractEndsAt} />;
+  } else if (forceMfa) {
+    content = <MfaRequiredScreen />;
+  } else if (contractState === "expiring" || contractState === "grace") {
+    content = (
+      <>
+        <ContractBanner state={contractState} endsAt={contractEndsAt} />
+        {children}
+      </>
+    );
+  }
+
   if (!session) return null;
 
   const activeTab = new URLSearchParams(search).get("tab") ?? "profile";
@@ -274,6 +322,7 @@ export function ConsoleLayout({
               <p className="ce-console-nav-title">{group.title}</p>
               {group.items
                 .filter((item) => !item.adminOnly || me?.role === "admin")
+                .filter((item) => !item.enterpriseOnly || planId === "enterprise")
                 .map((item) => (
                 <Link
                   key={item.label}
@@ -297,13 +346,13 @@ export function ConsoleLayout({
 
         {bare ? (
           <div id="console-content" className="ce-console-content ce-console-content--bare">
-            <EmailVerifyBanner />
-            {children}
+            <EmailVerifyBanner hidden={hideVerify} />
+            {content}
           </div>
         ) : (
           <main id="console-content" className="ce-console-content" tabIndex={-1}>
-            <EmailVerifyBanner />
-            {children}
+            <EmailVerifyBanner hidden={hideVerify} />
+            {content}
           </main>
         )}
       </div>
