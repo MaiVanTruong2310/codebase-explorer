@@ -459,8 +459,11 @@ def test_resolution_counts(graph: Graph) -> None:
     assert by_via["global"] >= 1  # console.log, render, describe không tính (cấu trúc test)
     assert by_via["import_external"] == 1  # useQuery
     assert by_via["jsx"] == 2  # <Button>, <Cart>
-    assert by_reason["value_export"] == 1  # memoized = memo(...) (T8)
-    assert by_reason["unknown_receiver"] == 1  # v.toFixed(): `number` không phải class
+    # Giai đoạn 3: `memoized = memo(() => 1)` là FUNCTION (T11), `v.toFixed()` với `v: number`
+    # là external `builtin` (T10).
+    assert by_reason.get("value_export", 0) == 0
+    assert by_reason.get("unknown_receiver", 0) == 0
+    assert by_via["builtin"] == 1  # v.toFixed()
     assert by_via["assigned"] == 1  # order.price()
 
 

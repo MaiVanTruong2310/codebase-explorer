@@ -53,13 +53,18 @@ _TS_ENTRY_DECORATORS = frozenset({
     "AfterRemove", "AfterLoad", "BeforeCreate", "AfterCreate",
 })
 NEXT_ENTRY_PREFIX = "next:"  # decorator giả, xem `languages/typescript.py::next_entries`
+# Decorator giả `package:export` cho hàm, class mà entry của một package trong repo export ra
+# (API của thư viện, giai đoạn 3 T12), xem `languages/typescript.py::package_entries`.
+PACKAGE_ENTRY = "package:export"
 
 
 def ts_entry_decorator(decorators: list[str]) -> str | None:
     """Decorator đầu tiên làm framework gọi hàm (`Get`, `Cron`...), hoặc decorator giả
-    `next:<loại>` của quy ước file Next.js; None nếu không có."""
+    `next:<loại>` của quy ước file Next.js, `package:export` của API thư viện; None nếu không
+    có."""
     for name in decorators:
-        if name.startswith(NEXT_ENTRY_PREFIX) or name.rsplit(".", 1)[-1] in _TS_ENTRY_DECORATORS:
+        if name.startswith(NEXT_ENTRY_PREFIX) or name == PACKAGE_ENTRY or (
+                name.rsplit(".", 1)[-1] in _TS_ENTRY_DECORATORS):
             return name
     return None
 

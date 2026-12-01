@@ -30,6 +30,18 @@ có 7 file, bulletproof-react có 7 file `.d.ts`). Đây không phải số do t
 `frontend/` của repo này (124 file: `.tsx` 89, `.ts` 22, `.mjs` 13), và một repo JS/TS cá nhân
 do người dùng chọn (chưa có).
 
+Giai đoạn 3 thêm hai repo công khai, người dùng chốt ngày 01/12/2026. Claude đề cử dựa trên
+metadata GitHub API (ngôn ngữ, số file, `package.json`, file workspace), chưa mở mã nguồn trước
+khi chốt; Claude biết các dự án này từ dữ liệu huấn luyện.
+
+| Nhóm | Repo | Commit | File TS/JS |
+|---|---|---|---|
+| CommonJS | [fastify/fastify](https://github.com/fastify/fastify) | `a319fa2dfcfa03452a555c621afb867634946b23` | 289 (`.js` 265) |
+| Monorepo pnpm | [changesets/changesets](https://github.com/changesets/changesets) | `e7b07117723c9c24568a48a35638aa582958315e` | 169 (`.ts` 167), 25 `package.json` |
+
+Ứng viên đã xem metadata nhưng không chọn: koa (91 file, gần express của tập kiểm tra), mocha
+(dự phòng), trpc (1.499 file, quá lớn để xem từng lời gọi), honojs/middleware.
+
 ## Quy tắc
 
 - Không mở code hay chạy tool trên 4 repo này để sửa extractor hoặc resolver TS/JS. Lỗi tìm ra
@@ -135,3 +147,68 @@ Các lỗi khác:
 
 Chưa đo recall theo từng loại `via`, chưa chấm cạnh REFERENCES, INHERITS, IMPORTS, và chưa chấm
 bài test ảo hay điểm vào.
+
+## Kết quả chấm lần 2 (2026-12-01, sau giai đoạn 3)
+
+### Phiên bản tool
+
+Nhánh `feature/ts-phase3` (tách từ `origin/main` ở `d4781ab`), `pipeline_version` 9. Tool được
+đóng băng trước khi chạy trên tập kiểm tra: SHA-256 của mọi file `.py` trong
+`backend/src/explorer/analysis/` (đổi CRLF thành LF, nối đường dẫn và nội dung theo thứ tự tên)
+là `019746b1d7c78b205965a9ae6afce16964e6acea036eb546302bc69c9e66eed4`, 47 file.
+
+### Lần 2 không độc lập với lần 1
+
+- **Loại lỗi cần sửa lấy từ chính lần chấm 1** trên tập này (plan giai đoạn 3 viết từ danh sách
+  lỗi ở trên). Code được viết và tinh chỉnh trên tập tinh chỉnh (fastify, changesets,
+  `frontend/`), không mở code của 4 repo này, nhưng việc chọn sửa gì đã nhìn thấy lỗi của tập
+  này. Vì vậy lần 2 đo xem các lỗi đã biết có được sửa không; đây không phải ước lượng độc lập
+  của tỷ lệ lỗi trên repo mới.
+- Cùng mẫu (seed `20261201`, `20261202`), cùng nhãn. 6 nhãn `nonode` được đổi thành `internal`
+  theo quy tắc đặt tên của T11, viết trước khi chạy tool mới (`paths.home.getHref`,
+  `DropdownMenuItem`, `app.enable`, `app.enabled`, `app.use`, `exports.normalizeType`); 4 nhãn
+  `nonode` giữ nguyên (store zustand, `app[method]` trong vòng lặp). Nhãn vẫn do Claude gán.
+- Lời gọi trong mẫu được tìm lại theo (file, dòng, chuỗi gọi); cả 200 đều tìm lại được.
+
+### Số đếm toàn repo
+
+| Repo | Thời gian | resolved | external | unresolved | trong đó `external_chain` / `builtin` | CALLS | OVERRIDES |
+|---|---|---|---|---|---|---|---|
+| date-fns | 4,4 s | 8.895 (lần 1: 8.068) | 19.128 | 2.199 (7.259) | 4.249 / 822 | 2.760 | 22 |
+| bulletproof-react | 1,0 s | 1.588 (1.120) | 2.484 | 1.161 (2.177) | 494 / 51 | 1.272 | 0 |
+| nestjs-boilerplate | 0,4 s | 268 (268) | 1.313 | 223 (633) | 372 / 36 | 201 | 0 |
+| express | 0,6 s | 1.108 (309) | 7.277 | 3.279 (7.493) | 3.310 / 55 | 207 | 0 |
+
+Thời gian là lần chạy thứ hai của `python -m explorer.analysis` (không ghi DB). Ghi DB qua
+`scan_repo` trên date-fns: 13,4 s lần đầu, 10,1 s khi quét lại (4.615 node, 8.850 cạnh), xem
+`core-public-repos.md`.
+
+Phần lớn lời gọi rời khỏi `unresolved` sang external được suy ra (`external_chain`, `builtin`),
+không phải cạnh mới. express còn 2.680 `unknown_receiver`, chủ yếu `app.get()`, `request(app)`
+trên `app = express()` (kết quả của lời gọi vào repo vẫn là không biết).
+
+### Kết quả
+
+| Phần | n | Lần 1 (nhãn mới) | Lần 2 |
+|---|---|---|---|
+| A: mọi lời gọi | 80 | đúng 53 (49 + 4 dynamic); lẽ ra external 20; bỏ sót 6; nonode 1 | đúng 75 (71 + 4 dynamic); lẽ ra external 3; bỏ sót 1; nonode 1 |
+| B: cạnh tool resolve lần 1 | 80 | 80 đúng đích | 80 đúng đích |
+| C: tool để unresolved lần 1 | 20 | lẽ ra external 14; nonode 3; bỏ sót 2; dynamic 1 | đúng 9 và dynamic 1; lẽ ra external 6; nonode 2; bỏ sót 1; **external sai 1** |
+| D: `assigned`/`annotation` | 20 | 20 đúng đích | 20 đúng đích |
+
+- **Precision của cạnh CALLS**: 124/124 cạnh trong mẫu đúng đích (lần 1: 118/118).
+- **Recall phần A** (đích có node, theo nhãn mới): 23/24 (lần 1: 18/24).
+- **Lời gọi external bị để unresolved**: 9/100 lời gọi của phần A và C (lần 1: 34/100). Còn lại:
+  receiver là giá trị trả về của hàm trong repo hoặc phần tử của chuỗi (`firstCharacter.match()`,
+  `result.getTime()`, `parsedDate.toISOString()`), tham số không chú thích kiểu (`input.trim()`),
+  hàm cục bộ là setter của `useState` (`setIsOpen`), chuỗi gọi trên tham số
+  (`page.getByRole().click()`), `fn.bind()`.
+- **Lỗi mới, external sai: 1** (id 106, phần C): `result.current.addNotification()` với `result =
+  renderHook(() => useNotifications())`. `external_chain` coi kết quả của `renderHook` (thư viện)
+  là external, nhưng `addNotification` là hàm của store zustand trong repo. Đúng loại sai đã ghi
+  trước trong giới hạn của T9.
+- **Còn bỏ sót 2** (express, id 42 và 177): `app.enable()`, `app.use()` với `app = express()`.
+  Node `app.enable`, `app.use` đã có, nhưng kiểu của kết quả `express()` chưa suy được.
+
+Chưa chấm cạnh OVERRIDES, REFERENCES, IMPORTS, điểm vào `package:export`, và chưa có mẫu cho
+import workspace (`@date-fns/tz`) trên tập này.

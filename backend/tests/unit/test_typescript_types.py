@@ -47,7 +47,7 @@ function run(a: Svc, b: Svc | null | undefined, c: Svc | Other, d: ns.Svc<T>, e:
         "b.go": ("Svc", "annotation"),  # bỏ null/undefined
         "c.go": ("", ""),  # union hai kiểu: không biết
         "d.go": ("ns.Svc", "annotation"),
-        "e.map": ("", ""),
+        "e.map": ("Array", "annotation"),  # giai đoạn 3: kiểu dựng sẵn (T10)
         "x.go": ("Svc", "assigned"),
         "y.go": ("Svc", "annotation"),
         "z.go": ("Svc", "annotation"),
@@ -81,6 +81,7 @@ class C {
     assert cls.fields == {
         "repo": ("Repo", "annotation"),
         "cache": ("Cache", "assigned"),
+        "plain": ("number", "assigned"),  # giai đoạn 3: literal (T10)
         "users": ("UsersService", "annotation"),
         "log": ("Logger", "annotation"),
     }
@@ -181,7 +182,9 @@ def test_calls_through_interfaces(nest: Graph) -> None:
     assert by_via["interface"] == 2
     by_reason = nest.stats["calls_by_reason"]
     assert by_reason["no_implementation"] == 1  # o.run()
-    assert by_reason["unknown_receiver"] == 1  # m.get(): `Map` không phải kiểu trong repo
+    # m.get(): `Map` là kiểu dựng sẵn, external `builtin` (giai đoạn 3, T10).
+    assert by_reason.get("unknown_receiver", 0) == 0
+    assert by_via["builtin"] == 1
 
 
 def test_entry_decorators_for_nest(nest: Graph) -> None:
