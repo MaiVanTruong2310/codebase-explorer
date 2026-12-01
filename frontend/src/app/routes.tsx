@@ -27,7 +27,6 @@ import { MAINTENANCE_PATH } from "../features/maintenance/maintenance";
 import { MaintenancePage } from "../pages/maintenance/MaintenancePage";
 import { OpsPricingPage } from "../features/ops/OpsPricingPage";
 import { OpsTenantsPage } from "../features/ops/OpsTenantsPage";
-import { CoreBridgePage } from "../pages/app-bridge/CoreBridgePage";
 import { ChangelogPage } from "../pages/changelog/ChangelogPage";
 import { ContactPage } from "../pages/contact/ContactPage";
 import { DocsPage } from "../pages/docs/DocsPage";
@@ -128,16 +127,6 @@ export const APP_ROUTES: AppRoute[] = [
     path: "/legal",
     title: "Điều khoản & Chính sách — Codebase Explorer",
     element: <LegalPage />,
-  },
-  {
-    path: "/app",
-    title: "Core Explorer — Codebase Explorer",
-    element: <CoreBridgePage />,
-  },
-  {
-    path: "/app/*",
-    title: "Core Explorer — Codebase Explorer",
-    element: <CoreBridgePage />,
   },
   // ---------------- Console: khu vực sau đăng nhập ----------------
   // Mọi route /console* đều nằm sau ProtectedRoute (kể cả đường dẫn con không tồn tại),

@@ -142,8 +142,8 @@ def limits_of(plan: str) -> PlanLimits:
 def require_feature(limits: PlanLimits, feature: Feature) -> None:
     if feature not in limits.features:
         raise PlanLimitError(
-            f"Gói {limits.name} chưa có {FEATURE_NAMES[feature]}. Nâng cấp lên Pro để dùng; "
-            "có thể dùng thử trong Demo Sandbox.", limits.plan)
+            f"Gói {limits.name} chưa có {FEATURE_NAMES[feature]}. Nâng cấp lên Pro để dùng.",
+            limits.plan)
 
 
 def check_depth(limits: PlanLimits, depth: int) -> None:

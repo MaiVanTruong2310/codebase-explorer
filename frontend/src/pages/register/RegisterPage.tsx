@@ -303,9 +303,6 @@ export function RegisterPage() {
               <FormCardDecor progress={backdropProgress} complete={completed} />
               <CardHeader>
                 <div className="site-cluster site-cluster--sm">
-                  <Badge variant="accent" size="sm" dot>
-                    Beta · chạy trên trình duyệt
-                  </Badge>
                   <Badge variant="success" size="sm">
                     Starter miễn phí, không cần thẻ
                   </Badge>

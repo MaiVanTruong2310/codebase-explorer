@@ -215,7 +215,7 @@ export function McpConfigGenerator({ className = "" }: McpConfigGeneratorProps) 
             placeholder="acme-tech/fastapi-payments"
           />
           <InputField
-            label="Token mẫu (Demo)"
+            label="Token mẫu"
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
             placeholder="ce_mcp_live_8a3f92c1••••"

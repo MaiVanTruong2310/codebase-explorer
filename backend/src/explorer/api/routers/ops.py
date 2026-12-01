@@ -6,6 +6,7 @@
 - Mọi API `/ops/*` khác cần phiên Operator (cookie) hoặc header `X-Ops-Key` khớp
   `OPS_KEY_SHA256` (ops/keys.py, cho script). Chưa cấu hình cả tài khoản lẫn khoá thì trả
   404 như không có API này.
+- `GET /ops/overview`: số liệu tổng hợp mọi workspace cho trang Tổng quan và Công ty.
 - `GET|PUT /ops/maintenance`: bật/tắt bảo trì.
 - `GET|PUT|DELETE /ops/billing-payee`: tài khoản nhận tiền in trên mã VietQR
   (billing/payee.py). Chưa có thì owner không tạo được yêu cầu nâng gói.
@@ -30,7 +31,7 @@ from sqlalchemy.orm import Session
 from ...auth.audit import record
 from ...billing import payee, plan_requests, pricing
 from ...core.config import get_settings
-from ...ops import operator_auth
+from ...ops import operator_auth, overview
 from ...ops.keys import key_matches
 from ...ops.maintenance import MAX_MESSAGE, MaintenanceCache, MaintenanceState, write_state
 from ...store.models import OpsSession, PlanRequest, Tenant, User
@@ -355,3 +356,26 @@ def publish_pricing(body: PricePublishIn, request: Request, session: SessionDep,
     new = pricing.publish(session, body.prices.model_dump(), body.note, ip=client_ip(request))
     session.commit()
     return _version_out(new)
+
+
+# --- Tổng quan nền tảng (ops/overview.py) ---
+
+class TenantOverviewOut(BaseModel):
+    tenant_id: uuid.UUID
+    name: str
+    slug: str
+    created_at: datetime
+    plan: str
+    members: int
+    active_members: int
+    admins: int
+    mfa_members: int
+    cycle: str | None
+    # Doanh thu tháng ước tính; None: Enterprise báo giá riêng.
+    mrr: int | None
+
+
+@router.get("/ops/overview")
+def get_overview(session: SessionDep, _op: OperatorDep) -> list[TenantOverviewOut]:
+    """Mọi workspace với số liệu tổng hợp, mới nhất trước. Không có email, repo hay mã nguồn."""
+    return [TenantOverviewOut(**vars(r)) for r in overview.platform_overview(session)]

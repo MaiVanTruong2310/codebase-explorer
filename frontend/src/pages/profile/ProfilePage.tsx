@@ -678,7 +678,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                         <strong>{session.email}</strong>.
                       </li>
                       <li>
-                        Nhập mã 6 chữ số ứng dụng đang hiện. Bản Beta mô phỏng ứng dụng này: mã là{" "}
+                        Nhập mã 6 chữ số ứng dụng đang hiện. Ứng dụng này được mô phỏng: mã là{" "}
                         <code className="site-mono">{MOCK_MFA_CODE}</code>.
                       </li>
                     </ol>
@@ -1201,7 +1201,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 <PlannedTag />
               </div>
               <CardDescription>
-                Thuộc workspace và chỉ admin cấu hình. Chưa có trong bản Beta; mô tả dưới đây là
+                Thuộc workspace và chỉ admin cấu hình. Chưa có; mô tả dưới đây là
                 thiết kế.
               </CardDescription>
             </CardHeader>
@@ -1301,9 +1301,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                   </Badge>
                   <Badge variant="neutral" size="sm" mono>
                     @{session.tenantSlug}
-                  </Badge>
-                  <Badge variant="neutral" size="sm" dot>
-                    Beta · lưu trên trình duyệt
                   </Badge>
                 </div>
                 <h1>{session.name}</h1>
