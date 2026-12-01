@@ -53,8 +53,15 @@ F_ENUM = "enum"
 F_FUNCTION = "function"
 F_METHOD = "method"
 F_NAMESPACE = "namespace"  # không thành node, chỉ để resolve `NS.f()`
+# Object literal hoặc object cấp module có thuộc tính là hàm (giai đoạn 3, T11): không thành
+# node, chỉ để resolve `obj.f()`. Thuộc tính là hàm thành FUNCTION `obj.f`.
+F_OBJECT = "object"
 F_TEST = "test"  # bài test ảo
 F_HOOK = "hook"  # beforeEach/afterAll... của một describe
+
+# Tên export đặc biệt cho giá trị của cả module CommonJS: `module.exports = X`, `exports = X`
+# và `export = X` của TS (T11). `require("m")` trả về đúng giá trị này.
+MODULE_EXPORTS = "module.exports"
 
 
 @dataclass(slots=True)
@@ -73,6 +80,12 @@ class TsDef:
     # Chỉ với class: field có kiểu biết được -> (tên kiểu như viết trong mã, VIA_*). Gồm tham
     # số constructor có `private`/`public`/`readonly` (NestJS DI).
     fields: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # Giai đoạn 3 (T11): định nghĩa là thuộc tính của cha (thuộc tính hàm của object literal,
+    # `X.f = function`, `X.prototype.m = function`), khác hàm lồng khai báo trong thân cha.
+    # Chỉ thuộc tính mới được tìm qua `X.f()` khi X là hàm.
+    prop: bool = False
+    # Chỉ với F_OBJECT: thuộc tính trỏ tới một tên cấp module (`{ f }`, `{ get: getUser }`).
+    aliases: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +104,11 @@ class TsCall:
     # `new A().m()`. Tên kiểu như viết trong mã (`A`, `ns.A`); "" nếu không biết.
     recv_type: str = ""
     recv_via: str = ""  # VIA_ASSIGNED | VIA_ANNOTATION
+    # Giai đoạn 3 (T9): receiver là kết quả của một lời gọi khác, hoặc biến gán từ kết quả
+    # đó. Đây là lời gọi gốc của chuỗi: `expect(x).toBe()` -> `expect(x)`; `const r =
+    # await fetch(u); r.json()` -> `fetch(u)`. Resolver resolve lời gọi gốc: nếu nó ra ngoài
+    # repo thì lời gọi này cũng được tính là ra ngoài (ước lượng).
+    recv_root: TsCall | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +129,10 @@ class TsExport:
     - `export { a as b }` -> ("b", local="a");
     - `export { x as y } from "m"` -> ("y", specifier="m", imported="x");
     - `export * from "m"` -> ("*", specifier="m", imported="*");
-    - `export * as ns from "m"` -> ("ns", specifier="m", imported="*").
+    - `export * as ns from "m"` -> ("ns", specifier="m", imported="*");
+    - CommonJS (giai đoạn 3): `module.exports = f` -> (MODULE_EXPORTS, local="f");
+      `exports.g = g` -> ("g", local="g"); `exports.h = function` -> ("h", local="exports.h");
+      `module.exports = require("./x")` -> (MODULE_EXPORTS, specifier="./x", imported="*").
     """
 
     exported: str
@@ -142,3 +163,5 @@ class TsFile:
     refs: list[TsCall] = field(default_factory=list)
     # Mọi binding import cấp module, kể cả `import type`: dùng để tìm tên kiểu.
     type_bindings: dict[str, TsImport] = field(default_factory=dict)
+    # Tên khai báo bằng `type X = ...` ở mọi cấp: tên này không phải kiểu dựng sẵn (T10).
+    type_aliases: set[str] = field(default_factory=set)

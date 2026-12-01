@@ -35,6 +35,10 @@ DEAD_CODE_LIMITATIONS = (
      "bằng reflection). Method có @Override bị loại, kể cả khi lớp cha ngoài repo không bao "
      "giờ gọi nó. Lời gọi có receiver không biết kiểu (tham số lambda, generic T) không thành "
      "cạnh, nên method chỉ được gọi theo cách đó bị liệt kê."),
+    ("TypeScript/JavaScript: hàm mà entry của package không `private` export ra được coi là "
+     "điểm vào. Lời gọi qua receiver không biết kiểu (tham số callback, `const app = "
+     "express(); app.use()`) và lời gọi mà receiver là kết quả của thư viện (ước lượng là "
+     "external) không thành cạnh, nên hàm chỉ được gọi theo cách đó bị liệt kê."),
     ("Repo nhiều ngôn ngữ: lời gọi xuyên ngôn ngữ (Python gọi Java qua py4j, JNI, frontend gọi "
      "API của backend) không có trong đồ thị, nên hàm chỉ được gọi từ ngôn ngữ khác bị liệt "
      "kê."),

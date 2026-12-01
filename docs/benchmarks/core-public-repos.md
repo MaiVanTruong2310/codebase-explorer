@@ -99,3 +99,17 @@ Phần 3c thêm khoảng 2 s vào một lần quét lại, chủ yếu là đọ
 280 s, với cả code của `main` lẫn nhánh này, trong khi `analyze` + `write_graph` gọi trực tiếp
 chỉ mất khoảng 50 s. Lúc treo, server Postgres chạy 100% CPU ở câu `INSERT INTO edges`. Chưa
 tìm ra nguyên nhân; bảng trên ghi lại số đo không qua `scan_repo`.
+
+## TypeScript/JavaScript: ghi DB trên date-fns (giai đoạn 3, 2026-12-01)
+
+`scan_repo` (phân tích, chụp đồ thị cũ, `write_graph`, `record_changes`) vào DB test, PostgreSQL
+16 trong Docker, máy phát triển Windows, `pipeline_version` 9. Repo date-fns ở commit
+`a9739fb` (tập kiểm tra TS/JS), 1.778 file, đo bằng script ngoài repo gọi thẳng `scan_repo`.
+
+| Lần | Thời gian | Node | Cạnh |
+|---|---|---|---|
+| Quét lần đầu (DB trống) | 13,4 s | 4.615 | 8.850 |
+| Quét lại (ghi đè, có `scan_changes`) | 10,1 s | 4.615 | 8.850 |
+
+Riêng `analyze` trên cùng repo mất 4,4 s (lần chạy thứ hai). Đo một lần mỗi dòng. Không có
+truy vấn mới trong giai đoạn 3, nên không đo lại truy vấn.

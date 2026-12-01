@@ -21,6 +21,16 @@ node, cạnh CALLS, USES_FIXTURE, IMPORTS, INHERITS.
 - Điểm vào Next.js: hàm được export theo quy ước file (`app/**/page.tsx`, `route.ts`,
   `pages/**`, `middleware.ts`) trong thư mục có `next.config.*` được ghi thêm một decorator
   giả `next:<loại>` (ví dụ `next:page`), để dead code không báo chúng. Xem `next_entries`.
+
+Giai đoạn 3:
+- Node mới (T11): hàm bọc `memo`/`forwardRef`/`observer`/`useCallback` là FUNCTION mang tên
+  biến; thuộc tính là hàm của object literal cấp module (`api.get`), của `module.exports` và
+  `exports.f`, của `X.f = function`; `X.prototype.m = function` là METHOD `X.m`. Object không
+  thành node.
+- `package.json` được đọc như file cấu hình (T12): import tên package trong repo trỏ tới file
+  nguồn của entry; hàm, class mà entry của package không `private` export ra được ghi decorator
+  giả `package:export` (API thư viện). Xem `package_entries`.
+- OVERRIDES (T13): method -> method cùng tên gần nhất của lớp cha trong repo, xem `overridden`.
 """
 
 from __future__ import annotations
@@ -28,11 +38,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from ..entry_points import PACKAGE_ENTRY
 from ..graph import (
     CALLS,
     IMPORTS,
     INHERITS,
     MAX_AMBIGUOUS_CANDIDATES,
+    OVERRIDES,
     REFERENCES,
     USES_FIXTURE,
     GraphBuilder,
@@ -40,7 +52,7 @@ from ..graph import (
     Ref,
 )
 from ..kinds import CLASS, FUNCTION, METHOD
-from ..parsing.typescript import EXTENSIONS, TYPESCRIPT, Parsers, TsFile, parse_file
+from ..parsing.typescript import EXTENSIONS, TYPESCRIPT, Parsers, TsDef, TsFile, parse_file
 from ..parsing.typescript.model import (
     F_CLASS,
     F_ENUM,
@@ -52,7 +64,7 @@ from ..parsing.typescript.model import (
 )
 from ..resolve import AMBIGUOUS, HIGH, RESOLVED, confidence
 from ..resolve.ts_modules import IN_REPO, ModuleResolver, is_config_file, parse_jsonc
-from ..resolve.ts_resolver import CLASS_FORMS, TsIndex, TsResolver, node_id
+from ..resolve.ts_resolver import CLASS_FORMS, CONSTRUCTOR, TsIndex, TsResolver, node_id
 from ..test_detection import is_ts_test_file
 from .base import SourceText
 
@@ -100,6 +112,8 @@ def add_ts_graph(b: GraphBuilder, files: list[TsFile],
     index = TsIndex(files, modules)
     resolver = TsResolver(index)
     entries = next_entries(files)
+    for key in package_entries(index, modules):
+        entries.setdefault(key, PACKAGE_ENTRY)
     for f in files:
         _add_nodes(b, f, entries)
     for f in files:
@@ -130,12 +144,38 @@ def add_ts_graph(b: GraphBuilder, files: list[TsFile],
             if mod.kind == IN_REPO and mod.path != f.rel_path:
                 b.edge(f.rel_path, mod.path, IMPORTS)
     for (rel_path, qual), d in index.defs.items():
-        if d.form not in CLASS_FORMS:
+        if d.form in CLASS_FORMS:
+            for sup in index.supers(rel_path, qual, implements=True):
+                sup_def = index.get(sup)
+                if sup_def is not None and sup_def.form in CLASS_FORMS:
+                    b.edge(node_id(rel_path, qual), node_id(sup.file, sup.qual), INHERITS)
+        elif d.form == F_METHOD and not d.is_static and d.name != CONSTRUCTOR:
+            for target in overridden(index, rel_path, d):
+                b.edge(node_id(rel_path, qual), target, OVERRIDES)
+
+
+def overridden(index: TsIndex, rel_path: str, method: TsDef) -> list[str]:
+    """Method cùng tên gần nhất trên chuỗi lớp cha trong repo mà `method` ghi đè (T13). Chỉ so
+    tên, không so tham số. Method của interface và method `abstract` không có node nên không có
+    cạnh tới chúng."""
+    owner = index.defs.get((rel_path, method.parent)) if method.parent else None
+    if owner is None or owner.form != F_CLASS:
+        return []
+    out: list[str] = []
+    seen = {(rel_path, owner.qualname)}
+    queue = index.supers(rel_path, owner.qualname)
+    while queue:
+        sup = queue.pop(0)
+        sup_def = index.get(sup)
+        if sup_def is None or sup_def.form != F_CLASS or (sup.file, sup.qual) in seen:
             continue
-        for sup in index.supers(rel_path, qual, implements=True):
-            sup_def = index.get(sup)
-            if sup_def is not None and sup_def.form in CLASS_FORMS:
-                b.edge(node_id(rel_path, qual), node_id(sup.file, sup.qual), INHERITS)
+        seen.add((sup.file, sup.qual))
+        match = index.defs.get((sup.file, f"{sup.qual}.{method.name}"))
+        if match is not None and match.form == F_METHOD and not match.is_static:
+            out.append(node_id(sup.file, match.qualname))
+        else:
+            queue.extend(index.supers(sup.file, sup.qual))
+    return out
 
 
 # Next.js: tên file theo quy ước của App Router và các export mà framework gọi.
@@ -185,6 +225,14 @@ def next_entries(files: list[TsFile]) -> dict[tuple[str, str], str]:
             marker = wanted.get(e.exported)
             if marker and e.specifier is None and e.local in f.module_defs:
                 out[(f.rel_path, f.module_defs[e.local])] = marker
+    return out
+
+
+def package_entries(index: TsIndex, modules: ModuleResolver) -> set[tuple[str, str]]:
+    """(file, qualname) được export từ entry của package không `private` trong repo (T12)."""
+    out: set[tuple[str, str]] = set()
+    for entry in modules.library_entries():
+        out |= index.exported_defs(entry)
     return out
 
 
