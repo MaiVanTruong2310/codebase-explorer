@@ -83,7 +83,7 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
     Gói của workspace giới hạn số repo (403) và số file mỗi repo (422 khi quét).
     """
     ctx = admin.context
-    if not get_settings().local_scan_enabled:
+    if not get_settings().local_scan_allowed:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "quét thư mục cục bộ đang tắt")
     check_new_repo(plan, count_repos(session, ctx))
     path = Path(body.path).expanduser()
@@ -127,9 +127,9 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
     installation_id: int | None = None
     github_repo_id: int | None = None
     private = False
+    if get_settings().github_connect_enforced and not has_installation(session, ctx.tenant_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, GITHUB_NOT_CONNECTED)
     if app is not None:
-        if not has_installation(session, ctx.tenant_id):
-            raise HTTPException(status.HTTP_409_CONFLICT, GITHUB_NOT_CONNECTED)
         found = find_repo_access(session, app, ctx.tenant_id, source.owner, source.name)
         if found is not None:
             installation_id, info = found

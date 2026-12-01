@@ -59,7 +59,7 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
     connect_required = (
         tenant is not None and membership is not None
         and membership.role in MANAGER_ROLES
-        and get_settings().github_app_enabled
+        and get_settings().github_connect_enforced
         and not has_active_installation(session, tenant.id))
     return MeOut(id=user.id, email=user.email, name=user.name, job_title=user.job_title,
                  role=workspace_role(membership.role) if membership else None,

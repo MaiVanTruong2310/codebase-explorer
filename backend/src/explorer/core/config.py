@@ -141,6 +141,20 @@ class Settings(BaseSettings):
                     and self.github_app_private_key.get_secret_value())
 
     @property
+    def github_connect_enforced(self) -> bool:
+        """Workspace phải kết nối GitHub trước khi thêm repo
+        (docs/design/github-private-repos-plan.md). Bật khi đã cấu hình GitHub App, và luôn bật
+        khi không chạy cục bộ: production thiếu cấu hình App thì chặn và báo lỗi, không quay về
+        cách dán link cũ. Chỉ máy dev (localhost) chưa cấu hình App mới được thêm repo kiểu cũ."""
+        return self.github_app_enabled or not self.is_local
+
+    @property
+    def local_scan_allowed(self) -> bool:
+        """Quét thư mục trên máy chạy backend: chỉ khi bật `local_scan_enabled` và chạy cục bộ.
+        Trên máy chủ, đường dẫn trỏ vào đĩa của máy chủ nên người dùng cuối không được dùng."""
+        return self.local_scan_enabled and self.is_local
+
+    @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret.get_secret_value())
 
