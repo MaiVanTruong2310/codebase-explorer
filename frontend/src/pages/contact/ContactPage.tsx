@@ -314,9 +314,6 @@ export function ContactPage() {
                     <Button variant="secondary" size="md" onClick={handleReset}>
                       Gửi yêu cầu khác
                     </Button>
-                    <ButtonLink to="/app?demo=1" variant="primary" size="md">
-                      Mở Demo Sandbox
-                    </ButtonLink>
                   </div>
                 </CardContent>
               </Card>

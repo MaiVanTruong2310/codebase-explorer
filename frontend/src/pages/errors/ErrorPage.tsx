@@ -37,17 +37,17 @@ const ERROR_DETAILS = {
       "Đường dẫn không tồn tại hoặc tài nguyên không thuộc quyền truy cập của workspace hiện tại.",
     hints: [
       "Vì lý do bảo mật đa tenant, repository không tồn tại và repository của tenant khác đều trả cùng trạng thái 404.",
-      "Kiểm tra lại URL hoặc mở Demo Sandbox để khám phá kho mã nguồn mẫu.",
+      "Kiểm tra lại URL hoặc quay về trang chủ.",
     ],
   },
   500: {
     badgeVariant: "danger" as const,
     title: "500 — Đã xảy ra sự cố tạm thời",
     description:
-      "Hệ thống chưa thể hoàn tất thao tác vào lúc này. Không có dữ liệu mã nguồn nào bị lộ; bạn có thể thử lại hoặc chuyển sang Demo Sandbox ngoại tuyến.",
+      "Hệ thống chưa thể hoàn tất thao tác vào lúc này. Không có dữ liệu mã nguồn nào bị lộ; bạn có thể thử lại sau ít phút.",
     hints: [
       "Thử tải lại trang hoặc kiểm tra trạng thái các dịch vụ tại trang Cập nhật.",
-      "Sử dụng Demo Sandbox (/app?demo=1) để tiếp tục trải nghiệm giao diện không cần backend.",
+      "Nếu lỗi lặp lại, hãy báo sự cố qua trang Liên hệ.",
     ],
   },
 };
@@ -56,7 +56,6 @@ const POPULAR_LINKS = [
   { to: "/", label: "Trang chủ" },
   { to: "/docs", label: "Tài liệu kỹ thuật" },
   { to: "/pricing", label: "Bảng giá" },
-  { to: "/app?demo=1", label: "Demo Sandbox" },
 ];
 
 /** Trang lỗi chuẩn hóa cho 403, 404 (bảo mật cross-tenant) và 500 khôi phục sự cố. */
@@ -153,9 +152,6 @@ export function ErrorPage({ code = 404, onRetry }: ErrorPageProps) {
                       >
                         Thử lại
                       </Button>
-                      <ButtonLink to="/app?demo=1" variant="soft" size="md">
-                        Mở Demo Sandbox
-                      </ButtonLink>
                       <ButtonLink to="/changelog" variant="secondary" size="md">
                         Trạng thái hệ thống
                       </ButtonLink>
@@ -167,9 +163,6 @@ export function ErrorPage({ code = 404, onRetry }: ErrorPageProps) {
                     <>
                       <ButtonLink to="/" variant="primary" size="md">
                         Về Trang chủ
-                      </ButtonLink>
-                      <ButtonLink to="/app?demo=1" variant="soft" size="md">
-                        Mở Demo Sandbox
                       </ButtonLink>
                       <Button
                         type="button"

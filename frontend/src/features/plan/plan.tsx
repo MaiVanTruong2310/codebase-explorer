@@ -53,7 +53,7 @@ export function PlanLockedView({ features }: { features: PlanFeature[] }) {
       <div className="callout callout-info" role="status">
         <p>
           <strong>{features.map((f) => FEATURE_LABEL[f]).join(", ")}</strong> chưa có trong gói{" "}
-          {name}. Gói Pro trở lên có đầy đủ; có thể dùng thử trong Demo Sandbox.
+          {name}. Gói Pro trở lên có đầy đủ.
         </p>
         <p>
           Nâng gói bằng chuyển khoản VietQR; gói đổi sau khi đội vận hành xác nhận đã nhận tiền.

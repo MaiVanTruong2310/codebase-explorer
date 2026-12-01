@@ -4,7 +4,7 @@ import type { BillingCycle, PlanId } from "../auth/authStore";
  * Nguồn duy nhất mô tả các gói: tính năng, hạn mức, kênh hỗ trợ. Trang Bảng giá, Đăng ký,
  * Hồ sơ, Điều khoản và Liên hệ đều đọc từ file này; không chép lại mô tả gói ở nơi khác.
  *
- * Giá là giá dự kiến theo kế hoạch (docs/design/ui-non-core-plan.md §4.6); sản phẩm đang Beta và
+ * Giá là giá dự kiến theo kế hoạch (docs/design/ui-non-core-plan.md §4.6); sản phẩm
  * chưa thu phí. Tính năng chưa có code được đánh dấu `planned`.
  *
  * Hạn mức theo gói (số repo, số file, độ sâu, tính năng phân tích, số người) được backend áp
@@ -44,7 +44,7 @@ export const PLAN_SUMMARY: Record<PlanId, PlanSummary> = {
     repoLimit: "1 repo",
     fileLimit: "≤ 500 file",
     seats: "1 người dùng",
-    analysis: "Call graph độ sâu ≤ 3; impact, tests-for, trace chỉ trong Demo Sandbox.",
+    analysis: "Call graph độ sâu ≤ 3; chưa có impact, tests-for, trace.",
     support: "Tài liệu",
   },
   pro: {
@@ -124,7 +124,6 @@ export const PRICING_TIERS: PricingTier[] = [
     features: [
       { text: "1 repo, tối đa 500 file mã nguồn" },
       { text: "Call graph với 3 mức tin cậy (độ sâu ≤ 3)" },
-      { text: "Impact, tests-for, trace: dùng thử trong Demo Sandbox" },
       { text: "Xem code trực tiếp, không lưu mã nguồn" },
     ],
   },
@@ -225,7 +224,7 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
       },
       {
         criterion: "Impact, tests-for & trace",
-        starter: "Chỉ trong Demo Sandbox",
+        starter: "Không có",
         pro: "Đầy đủ",
         teams: "Đầy đủ",
         enterprise: "Đầy đủ",
@@ -323,13 +322,6 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
     title: "Hỗ trợ & triển khai",
     rows: [
       {
-        criterion: "Demo Sandbox",
-        starter: "Có",
-        pro: "Có",
-        teams: "Có",
-        enterprise: "Có",
-      },
-      {
         criterion: "Self-host / VPC",
         planned: true,
         starter: "—",
@@ -374,7 +366,7 @@ export const PRICING_FAQS: PricingFaqItem[] = [
     id: "faq-starter",
     question: "Gói Starter (Free) giới hạn những gì?",
     answer:
-      "1 repo tối đa 500 file, call graph với độ sâu đến 3, chưa có impact, tests-for, trace, dead-code và architecture. Các tính năng này dùng thử được trong Demo Sandbox tại /app?demo=1, không cần tài khoản. Repo đã quét trước khi hạ xuống Starter vẫn xem được call graph, nhưng quét lại sẽ lỗi nếu vượt 500 file.",
+      "1 repo tối đa 500 file, call graph với độ sâu đến 3, chưa có impact, tests-for, trace, dead-code và architecture. Repo đã quét trước khi hạ xuống Starter vẫn xem được call graph, nhưng quét lại sẽ lỗi nếu vượt 500 file.",
   },
   {
     id: "faq-teams-seat",

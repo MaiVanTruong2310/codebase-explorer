@@ -83,13 +83,6 @@ export function AuthShowcase({
 
       {children}
 
-      <p className="ce-auth-beta">
-        <InfoIcon size={15} />
-        <span>
-          Bản Beta: tài khoản hiện chỉ được lưu trên trình duyệt của bạn để dùng thử, chưa lưu lên
-          máy chủ. Không dùng mật khẩu thật.
-        </span>
-      </p>
     </aside>
   );
 }

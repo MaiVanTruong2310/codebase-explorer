@@ -257,9 +257,6 @@ export function LoginPage() {
             <FormCardDecor progress={backdropProgress} complete={completed} />
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
-                <Badge variant="accent" size="sm" dot>
-                  Beta
-                </Badge>
                 {step === "mfa" ? (
                   <Badge variant="warn" size="sm">
                     Bước 2/2: MFA

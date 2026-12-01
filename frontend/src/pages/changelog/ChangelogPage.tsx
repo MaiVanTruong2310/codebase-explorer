@@ -386,9 +386,6 @@ export function ChangelogPage() {
             <ButtonLink to="/docs" variant="soft" size="md">
               Xem tài liệu kỹ thuật
             </ButtonLink>
-            <ButtonLink to="/app?demo=1" variant="secondary" size="md">
-              Mở Demo Sandbox
-            </ButtonLink>
           </div>
         </div>
       </section>

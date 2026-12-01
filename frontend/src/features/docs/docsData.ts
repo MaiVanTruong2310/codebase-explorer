@@ -70,17 +70,16 @@ export const DOC_CHAPTERS: DocChapter[] = [
     title: "Bắt đầu nhanh",
     shortTitle: "Bắt đầu nhanh",
     summary:
-      "Thử ngay trên Demo Sandbox, chạy phân tích cục bộ không cần database, hoặc dựng đủ PostgreSQL và API trên máy.",
+      "Chạy phân tích cục bộ không cần database, hoặc dựng đủ PostgreSQL và API trên máy.",
     badge: "01 · Quickstart",
     status: "ready",
     keywords: ["quickstart", "bat dau nhanh", "sandbox", "cli", "docker", "alembic", "uvicorn"],
     sections: [
       {
         id: "sandbox-va-khoi-dong",
-        heading: "1. Demo Sandbox, không cần cài đặt",
+        heading: "1. Chọn cách chạy",
         paragraphs: [
-          "Mở /app?demo=1 để thao tác trên một repo mẫu: cây thư mục, đồ thị gọi hàm, phân tích ảnh hưởng và trình đọc code, ngay trên trình duyệt.",
-          "Khi muốn chạy trên repo của bạn, có hai cách: chỉ chạy phân tích (explorer.analysis, không cần database), hoặc chạy đủ API và PostgreSQL (explorer.cli).",
+          "Để chạy trên repo của bạn, có hai cách: chỉ chạy phân tích (explorer.analysis, không cần database), hoặc chạy đủ API và PostgreSQL (explorer.cli).",
         ],
         callout: {
           tone: "info",
