@@ -4,7 +4,7 @@
 
 **Hiểu nhanh một codebase lạ: cây thư mục, class, hàm, biến và ai gọi ai, trong một giao diện duy nhất.**
 
-![Trạng thái](https://img.shields.io/badge/trạng_thái-Beta-orange)
+![Trạng thái](https://img.shields.io/badge/trạng_thái-đang_phát_triển-orange)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-Vite-61DAFB?logo=react&logoColor=black)
@@ -39,7 +39,7 @@ theo từng repo cho nhân viên. Dữ liệu của công ty này không lộ sa
 
 ## 📌 Trạng thái hiện tại
 
-Dự án đang ở giai đoạn **Beta**. Bảng dưới ghi đúng những gì đã có code thật trên nhánh
+Dự án đang phát triển. Bảng dưới ghi đúng những gì đã có code thật trên nhánh
 `main`.
 
 | | Hạng mục | Ghi chú |
@@ -48,9 +48,9 @@ Dự án đang ở giai đoạn **Beta**. Bảng dưới ghi đúng những gì 
 | ✅ | **Phân tích Java** (giai đoạn đầu) | class, method, `CALLS`, `INHERITS`, `OVERRIDES`, `IMPORTS`, nhận diện test |
 | ✅ | **Truy vấn đồ thị** | cây, đồ thị gọi hàm, impact, test liên quan, file lân cận, trace, kiến trúc, mã chết, thay đổi |
 | ✅ | **Cách ly tenant** | repo của tenant khác trả 404, như repo không tồn tại |
-| ✅ | **Đăng nhập** | mật khẩu, GitHub, Google; phiên, vai trò admin / developer |
-| ✅ | **Giao diện web** | React: cây, đồ thị, impact, xem code; trang giới thiệu, bảng giá, tài liệu |
-| ✅ | **Triển khai Beta** | Vercel (giao diện) · Railway (API) · Supabase (PostgreSQL) |
+| ✅ | **Đăng nhập** | email + mật khẩu, GitHub, Google; xác minh email, lời mời, nhiều workspace; vai trò owner / admin / developer / read-only. Không còn tài khoản demo dựng sẵn |
+| ✅ | **Giao diện web** | React: cây, đồ thị, impact, xem code; trang giới thiệu, bảng giá, tài liệu. Không còn chế độ Demo Sandbox |
+| ✅ | **Triển khai** | Vercel (giao diện) · Railway (API) · Supabase (PostgreSQL) |
 | 🚧 | **Nhận repo qua GitHub App** | chưa có code trên `main`. Bản triển khai tắt quét thư mục cục bộ nên **chưa thể đưa repo vào phân tích** |
 | 📋 | Phân tích tăng dần theo push, hàng đợi job, mã hóa BYOK (KMS), cập nhật thời gian thực | mới ở mức thiết kế; thư mục tương ứng còn rỗng |
 
@@ -71,7 +71,7 @@ flowchart LR
     G --> H[Giao diện React]
 ```
 
-### Triển khai Beta
+### Triển khai
 
 ```mermaid
 flowchart LR
@@ -129,8 +129,10 @@ codebase-explorer/
 │   │   ├── tenancy/         lọc tenant_id ở lớp truy cập dữ liệu
 │   │   ├── analysis/        đường ống phân tích (Python, Java)
 │   │   ├── store/           mô hình, truy vấn recursive CTE
-│   │   ├── worker/          điều phối một lần quét
-│   │   └── crypto/ github/ jobs/ realtime/    (mới là khung, chưa có code)
+│   │   ├── github/          tải repo GitHub công khai, đọc file
+│   │   ├── mail/ ops/       gửi mail, API vận hành (khoá Operator)
+│   │   ├── worker/          điều phối quét, phát hiện commit mới
+│   │   └── crypto/ jobs/ realtime/    (mới là khung, chưa có code)
 │   ├── migrations/        Alembic
 │   └── tests/             unit, integration, tenant_isolation
 ├── frontend/              React + Vite + TypeScript, chia theo tính năng
