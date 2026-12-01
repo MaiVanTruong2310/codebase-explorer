@@ -26,7 +26,7 @@ export function OpsAuditPage() {
       <header className="ce-console-hero">
         <h1 className="ce-console-h1">Nhật ký thao tác</h1>
         <p className="ce-console-lead">
-          Mọi lần đăng nhập và thay đổi giá. Không sửa hay xoá được từ giao diện. Bản Beta lưu
+          Mọi lần đăng nhập và thay đổi giá. Không sửa hay xoá được từ giao diện. Chỉ lưu
           500 dòng gần nhất trên trình duyệt này.
         </p>
       </header>

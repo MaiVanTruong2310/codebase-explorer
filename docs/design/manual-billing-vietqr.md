@@ -46,10 +46,32 @@ Nếu cả hai đều thiếu thì tạo yêu cầu trả `503 billing_unavailab
 (`{available}`) cho trang `/console/billing` biết trước, để trang báo và khoá nút tạo mã. Các
 API duyệt cần phiên Operator hoặc `OPS_KEY_SHA256`.
 
+## Kỳ hạn và gia hạn (`billing/period.py`, migration `0021_plan_period`)
+
+- Khi Operator duyệt, workspace nhận một kỳ 1 hoặc 12 tháng theo lịch. Các cột trên `tenants`:
+  `plan_started_at` (ngày đăng ký gói), `plan_expires_at`, `plan_cycle`, `plan_seats`.
+  `plan_requests.period_start` và `period_end` ghi kỳ đã cấp.
+- Gia hạn là một yêu cầu cho chính gói đang dùng (`kind = renewal`). Nếu gói còn hạn hoặc đang
+  trong thời gian ân hạn, kỳ mới nối tiếp ngày hết hạn cũ, nên gia hạn sớm không mất ngày.
+  Ngày đăng ký gói giữ nguyên qua các lần gia hạn.
+- Nâng gói giữa kỳ (ví dụ Pro lên Teams) mở kỳ mới ngay lúc duyệt. Phần còn lại của kỳ cũ
+  không được quy đổi.
+- Quá `plan_expires_at` + 3 ngày ân hạn thì workspace về Starter và ghi nhật ký
+  `workspace.plan_expired`. Repo và thành viên vẫn được giữ.
+  - Việc hạ gói xảy ra ở request kế tiếp của workspace (`api/deps.py::get_principal`).
+  - Lệnh `python -m explorer.cli expire-plans` quét mọi workspace quá hạn; cần chạy định kỳ
+    bằng cron, vì chưa có tiến trình nền.
+- Workspace trả phí có từ trước migration này có `plan_expires_at` NULL, nên không tự hết hạn.
+- Giao diện:
+  - `/console/billing` hiện ngày đăng ký, ngày hết hạn, số ngày còn lại, hạn chót gia hạn,
+    nút gia hạn và kỳ đã cấp trong lịch sử.
+  - Tab Gói ở Settings hiện ngày đăng ký và ngày hết hạn.
+  - Trang Operator ghi rõ yêu cầu nào là gia hạn.
+
 ## Giới hạn
 
 - Không có gì tự xác nhận tiền đã về: Operator phải đối chiếu sao kê bằng tay.
-- Gói chưa có ngày hết hạn, nên chưa có gia hạn hay tự hạ gói khi hết kỳ.
+- Chưa gửi email nhắc gia hạn trước khi hết hạn.
 - Số seat của Teams chỉ dùng để tính tiền; hạn mức seat vẫn là trần chung `TEAMS_MAX_SEATS`.
 - Bảng giá do Operator phát hành ở `/ops/pricing` nay lưu ở server (`billing/pricing.py`,
   bảng `platform_settings` dòng `pricing`) và chính là giá backend dùng để tính tiền nâng gói.

@@ -154,7 +154,8 @@ class GitHubApp:
         if res.status_code in (403, 404):
             self.forget(installation_id)
             raise InstallationGoneError("GitHub App đã bị gỡ hoặc tạm ngưng trên tài khoản này")
-        token = body.get("access_token") if isinstance(body, dict) else None
+        # GitHub trả token ở trường `token` (không phải `access_token`), status 201.
+        token = body.get("token") if isinstance(body, dict) else None
         if res.status_code != 201 or not isinstance(token, str) or not token:
             raise GitHubAppError(f"GitHub trả lỗi {res.status_code} khi xin quyền đọc repo")
         # Không phân tích `expires_at`: GitHub luôn cấp 1 giờ, tính theo đồng hồ của mình

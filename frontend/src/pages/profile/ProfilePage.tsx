@@ -1,7 +1,17 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter, useSearchParams } from "../../app/router";
 import { SiteLayout } from "../../components/layout/SiteLayout";
+import {
+  AvatarContent,
+  AvatarFileError,
+  type CropRect,
+  getInitials,
+  loadAvatarImage,
+  renderAvatar,
+} from "../../components/ui/Avatar";
+import { AvatarCropDialog } from "../../components/ui/AvatarCropDialog";
 import { Badge } from "../../components/ui/Badge";
 import { Button, ButtonLink } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
@@ -38,8 +48,12 @@ import {
   type PlanId,
   useAuthStore,
 } from "../../features/auth/authStore";
+import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { type ThemePreference, useThemeStore } from "../../features/auth/themeStore";
+import { api } from "../../api/client";
+import { formatDate, periodInfo } from "../../features/billing/planPeriod";
 import { CONSOLE_PATHS } from "../../features/console/consolePaths";
+import { TENANT_PLAN_KEY } from "../../features/plan/plan";
 import {
   PLAN_LIMITS_NOTE,
   PLAN_SUMMARY,
@@ -79,13 +93,6 @@ const MOCK_MFA_CODE = "246810";
 
 
 const ROLE_LABEL = { admin: "Admin", developer: "Developer" } as const;
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "CE";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
-}
 
 function formatDateTime(iso: string): string {
   const parsed = Date.parse(iso);
@@ -165,6 +172,9 @@ function buildMcpSnippet(client: McpClientKind, tenantSlug: string, tokenSample:
 export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { navigate } = useRouter();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [cropImage, setCropImage] = useState<HTMLImageElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const session = useAuthStore((s) => s.session);
   const users = useAuthStore((s) => s.users);
@@ -172,6 +182,11 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const sessions = useAuthStore((s) => s.sessions);
   const selectedPlan = useAuthStore((s) => s.selectedPlan);
   const billingCycle = useAuthStore((s) => s.billingCycle);
+  // Phiên thật: gói, chu kỳ và kỳ hạn lấy từ máy chủ (billing/period.py), không lấy lựa chọn
+  // lưu ở trình duyệt.
+  const isRemote = session?.source === "api";
+  const tenantPlan = useQuery({ queryKey: TENANT_PLAN_KEY, queryFn: api.tenantPlan,
+    enabled: isRemote, staleTime: 30_000 }).data;
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const changePassword = useAuthStore((s) => s.changePassword);
   const verifyPassword = useAuthStore((s) => s.verifyPassword);
@@ -241,7 +256,14 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const currentUser = users.find((u) => u.id === session.userId);
   const mfaEnabled = currentUser?.mfaEnabled ?? false;
   const isAdmin = session.role === "admin";
-  const planInfo = PLAN_SUMMARY[selectedPlan];
+  const planInfo = PLAN_SUMMARY[tenantPlan?.plan ?? selectedPlan];
+  const period = periodInfo(tenantPlan);
+  const cycleLabel = isRemote
+    ? tenantPlan?.plan_cycle === "annual" ? "Theo năm"
+      : tenantPlan?.plan_cycle ? "Theo tháng" : null
+    : billingCycle === "annual" ? "Theo năm (-20%)" : "Theo tháng";
+  // Trang thanh toán chỉ dành cho owner (backend OwnerDep).
+  const canBill = isRemote ? session.workspaceRole === "owner" : isAdmin;
 
   // Chỉ dữ liệu của chính người dùng / workspace hiện tại.
   const myTokens = tokens.filter((t) => t.ownerId === session.userId);
@@ -283,6 +305,51 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     logout();
     toast.info("Đã đăng xuất khỏi phiên làm việc.");
     navigate("/");
+  }
+
+  /** Chọn file xong thì mở hộp thoại cắt; ảnh chỉ được gửi lên khi bấm Lưu. */
+  async function handleAvatarFile(file: File | undefined) {
+    if (!file || avatarBusy) return;
+    try {
+      setCropImage(await loadAvatarImage(file));
+    } catch (err) {
+      toast.error(err instanceof AvatarFileError ? err.message : authErrorMessage(err));
+    } finally {
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
+    }
+  }
+
+  async function handleAvatarCrop(crop: CropRect) {
+    if (!cropImage || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const image = await renderAvatar(cropImage, crop);
+      const me = await authApi.uploadAvatar(image);
+      useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
+      setCropImage(null);
+      toast.success("Đã đổi ảnh đại diện.");
+    } catch (err) {
+      toast.error(err instanceof AvatarFileError ? err.message : authErrorMessage(err));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleAvatarRemove() {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const me = await authApi.deleteAvatar();
+      const store = useAuthStore.getState();
+      store.applyRemoteSession(me, session?.remember ?? true);
+      // applyRemoteSession chỉ thêm avatarUrl khi có; xoá hẳn khỏi phiên khi đã gỡ ảnh.
+      store.clearAvatarUrl();
+      toast.success("Đã xoá ảnh đại diện.");
+    } catch (err) {
+      toast.error(authErrorMessage(err));
+    } finally {
+      setAvatarBusy(false);
+    }
   }
 
   function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
@@ -627,7 +694,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                         <strong>{session.email}</strong>.
                       </li>
                       <li>
-                        Nhập mã 6 chữ số ứng dụng đang hiện. Bản Beta mô phỏng ứng dụng này: mã là{" "}
+                        Nhập mã 6 chữ số ứng dụng đang hiện. Ứng dụng này được mô phỏng: mã là{" "}
                         <code className="site-mono">{MOCK_MFA_CODE}</code>.
                       </li>
                     </ol>
@@ -1101,9 +1168,12 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               <div className="site-cluster site-cluster--sm">
                 <CreditCardIcon size={18} />
                 <CardTitle>Gói dịch vụ: {planInfo.name}</CardTitle>
-                <Badge variant="accent" size="sm">
-                  {billingCycle === "annual" ? "Theo năm (-20%)" : "Theo tháng"}
-                </Badge>
+                {cycleLabel ? <Badge variant="accent" size="sm">{cycleLabel}</Badge> : null}
+                {period.state === "grace" ? (
+                  <Badge variant="danger" size="sm">Đã hết hạn</Badge>
+                ) : period.state === "expiring" ? (
+                  <Badge variant="warn" size="sm">Sắp hết hạn</Badge>
+                ) : null}
               </div>
               <CardDescription>
                 {planInfo.analysis} Hỗ trợ: {planInfo.support}. Gói áp dụng cho cả workspace.{" "}
@@ -1123,9 +1193,28 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       {planInfo.fileLimit} · đọc ≤ {TECH_LIMITS.maxCodeLines} dòng/lần
                     </div>
                   </div>
+                  {tenantPlan?.plan_expires_at ? (
+                    <>
+                      <div className="ce-field">
+                        <span className="ce-label">Ngày đăng ký gói</span>
+                        <div className="ce-profile-readonly-box">
+                          {formatDate(tenantPlan.plan_started_at)}
+                        </div>
+                      </div>
+                      <div className="ce-field">
+                        <span className="ce-label">Hết hạn</span>
+                        <div className="ce-profile-readonly-box">
+                          {formatDate(tenantPlan.plan_expires_at)}
+                          {period.daysLeft !== null && period.daysLeft > 0
+                            ? ` (còn ${period.daysLeft} ngày)`
+                            : ` · gia hạn trước ${formatDate(tenantPlan.renew_by)}`}
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
                 </div>
 
-                {isAdmin ? (
+                {canBill ? (
                   <div>
                     <ButtonLink
                       to={CONSOLE_PATHS.billing}
@@ -1133,11 +1222,13 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       size="md"
                       rightIcon={<ArrowRightIcon size={15} />}
                     >
-                      Nâng gói dịch vụ
+                      {tenantPlan?.renewable ? "Gia hạn hoặc nâng gói" : "Nâng gói dịch vụ"}
                     </ButtonLink>
                   </div>
                 ) : (
-                  <p className="ce-text-muted-sm">Muốn đổi gói? Liên hệ admin của workspace.</p>
+                  <p className="ce-text-muted-sm">
+                    Muốn gia hạn hay đổi gói? Liên hệ owner của workspace.
+                  </p>
                 )}
               </div>
             </CardContent>
@@ -1150,7 +1241,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 <PlannedTag />
               </div>
               <CardDescription>
-                Thuộc workspace và chỉ admin cấu hình. Chưa có trong bản Beta; mô tả dưới đây là
+                Thuộc workspace và chỉ admin cấu hình. Chưa có; mô tả dưới đây là
                 thiết kế.
               </CardDescription>
             </CardHeader>
@@ -1201,8 +1292,47 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
         <div className="site-container site-stack site-stack--lg">
           <div className="ce-profile-banner">
             <div className="ce-profile-identity">
-              <div className="ce-profile-avatar" aria-hidden="true">
-                {getInitials(session.name)}
+              <div className="ce-profile-avatar-wrap">
+                <div className="ce-profile-avatar" aria-hidden="true">
+                  <AvatarContent name={session.name} src={session.avatarUrl} />
+                </div>
+                {session.source === "api" ? (
+                  <div className="ce-profile-avatar-actions">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={(e) => void handleAvatarFile(e.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      className="ce-link-accent-sm"
+                      disabled={avatarBusy}
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      Đổi ảnh
+                    </button>
+                    {session.avatarUrl ? (
+                      <button
+                        type="button"
+                        className="ce-link-accent-sm"
+                        disabled={avatarBusy}
+                        onClick={() => void handleAvatarRemove()}
+                      >
+                        Xoá
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {cropImage ? (
+                  <AvatarCropDialog
+                    image={cropImage}
+                    busy={avatarBusy}
+                    onCancel={() => setCropImage(null)}
+                    onConfirm={(crop) => void handleAvatarCrop(crop)}
+                  />
+                ) : null}
               </div>
               <div className="ce-profile-meta">
                 <div className="site-cluster site-cluster--sm">
@@ -1211,9 +1341,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                   </Badge>
                   <Badge variant="neutral" size="sm" mono>
                     @{session.tenantSlug}
-                  </Badge>
-                  <Badge variant="neutral" size="sm" dot>
-                    Beta · lưu trên trình duyệt
                   </Badge>
                 </div>
                 <h1>{session.name}</h1>

@@ -77,12 +77,12 @@ công ty của nó, kể cả xem hay thêm repo công khai. Tài khoản `perso
 **Trạng thái E0 (2026-12-01): đã có code, chưa chạy test, chưa chạy migration.** Đã làm:
 `COMPANY_PLANS` chỉ còn Enterprise; `PlanLimits.roles` và `can_suspend_members` (Teams chỉ owner +
 developer, không khoá); chặn mời / đổi vai trò / khoá sai gói; ẩn IP trong nhật ký và ẩn lần đăng
-nhập gần nhất ở Teams; migration `0020_teams_family`; sửa bảng giá, màn Thành viên và trang nhận
+nhập gần nhất ở Teams; migration `0021_teams_family`; sửa bảng giá, màn Thành viên và trang nhận
 lời mời. Chưa làm: cho **mọi thành viên** xem nhật ký quản trị của Teams (hiện vẫn chỉ owner), và
 migration chưa ghi sự kiện audit cho từng người bị đổi vai trò.
 
 **Trạng thái E1 (2026-12-01): đã có code và test (513 test pass, 0 skip).** Đã làm:
-- Migration `0021_enterprise_company`: `contact_leads`, `tenant_contracts`, `tenant_domains`; cột
+- Migration `0022_enterprise_company`: `contact_leads`, `tenant_contracts`, `tenant_domains`; cột
   `users.account_kind`, `managed_tenant_id`, `must_change_password`, `temp_password_expires_at`.
 - Form Liên hệ gửi thật tới `POST /api/contact` (lưu `contact_leads`, không lưu IP, giới hạn tần suất).
 - API Operator (`api/routers/ops_companies.py`): `GET|PATCH /ops/leads`, `POST /ops/companies` (tạo công ty
@@ -123,7 +123,7 @@ dựa vào lời mời ở Enterprise đã chuyển sang cấp tài khoản (`te
 **Trạng thái E3 (2026-12-02): đã có code và test (525 test pass, 0 skip).** Đã làm:
 - Repo mới của workspace Enterprise mặc định `manual` (`routers/repos.py::default_access_mode`); repo cũ
   đưa về manual bằng `POST /admin/access/lockdown`.
-- Nhóm thành viên (migration `0022_access_groups`: `member_groups`, `member_group_members`,
+- Nhóm thành viên (migration `0023_access_groups`: `member_groups`, `member_group_members`,
   `repo_group_access`; `api/routers/admin_access.py`): tạo / đổi tên / xoá nhóm, thêm bớt thành viên,
   cấp quyền viewer hoặc maintainer của cả nhóm trên repo. Quyền hiệu lực là mức cao nhất trong quyền cấp
   riêng và quyền qua nhóm (`auth/rbac.py::repo_role_of`); thành viên rời công ty thì rời nhóm (FK cascade).
@@ -171,7 +171,7 @@ managed bằng luồng OAuth giả; giao diện E1–E4 chưa được mở tron
 | E4 | MFA bắt buộc, hạn phiên, hết hợp đồng, DNS TXT |
 | Sau | SSO (OIDC trước), SCIM, KMS BYOK, VPC |
 
-Mọi bảng mới mang `tenant_id`; test `tenant_isolation` cho từng API mới. Migration số `0020` trở đi.
+Mọi bảng mới mang `tenant_id`; test `tenant_isolation` cho từng API mới. Migration số `0021` trở đi (`0020` là migration avatar).
 `core/plans.py` và `pricingData.ts` phải đổi cùng nhau.
 
 ## 8. Rủi ro

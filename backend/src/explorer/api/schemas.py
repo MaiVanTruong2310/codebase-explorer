@@ -29,6 +29,15 @@ class PlanOut(BaseModel):
     repo_count: int
     max_members: int | None = None  # số seat; None: không giới hạn
     seats_used: int = 0  # thành viên (kể cả bị khoá) + lời mời đang chờ
+    # Kỳ hạn (billing/period.py). `plan_expires_at` None: gói không có kỳ hạn.
+    plan_started_at: datetime | None = None  # ngày đăng ký gói hiện tại
+    plan_expires_at: datetime | None = None
+    renew_by: datetime | None = None  # hạn chót gia hạn; quá mốc này về Starter
+    grace_days: int = 0
+    plan_cycle: BillingCycle | None = None
+    plan_seats: int | None = None  # số seat đã trả (Teams)
+    renewable: bool = False  # gói hiện tại tự gia hạn được bằng chuyển khoản
+    workspace_created_at: datetime | None = None
 
 
 class PlanIn(BaseModel):
@@ -78,6 +87,9 @@ class PlanRequestOut(_Out):
     operator_note: str | None
     created_at: datetime
     decided_at: datetime | None
+    kind: Literal["upgrade", "renewal"] = "upgrade"
+    period_start: datetime | None = None  # kỳ được cấp khi duyệt
+    period_end: datetime | None = None
     payment: PaymentOut | None = None  # chỉ có khi đang chờ
 
 

@@ -104,7 +104,7 @@ export function PricingPage() {
             <div className="ce-mkt-eyebrow">
               <span className="ce-dev-shiny-badge">
                 <SparklesIcon size={13} />
-                <span>Beta: thanh toán bằng chuyển khoản VietQR</span>
+                <span>Thanh toán bằng chuyển khoản VietQR</span>
               </span>
             </div>
             <h1 className="site-h1">
@@ -141,9 +141,6 @@ export function PricingPage() {
             </div>
 
             <div className="site-cluster">
-              <ButtonLink to="/app?demo=1" variant="soft" size="md">
-                Thử Demo Sandbox ngay
-              </ButtonLink>
               {session ? (
                 <ButtonLink to="/console/settings?tab=billing" variant="secondary" size="md">
                   Quản lý gói trong console

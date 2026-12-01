@@ -8,7 +8,6 @@ const FOOTER_COLUMNS = [
     links: [
       { to: "/", label: "Trang chủ" },
       { to: "/pricing", label: "Bảng giá" },
-      { to: "/app?demo=1", label: "Demo Sandbox" },
       { to: "/contact", label: "Liên hệ tư vấn" },
     ],
   },
@@ -61,7 +60,7 @@ export function SiteFooter() {
             </p>
             <div>
               <Badge variant="neutral" size="sm" mono>
-                Beta · Python, Java
+                Python, Java
               </Badge>
             </div>
           </div>

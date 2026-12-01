@@ -13,7 +13,7 @@ Code: `backend/src/explorer/auth/login_ips.py`, migration `0016_login_ips`.
 - Workspace công ty: chỉ gói **Enterprise**. Starter, Pro và Teams là cá nhân / hợp tác (Teams
   kiểu Google Family, xem `enterprise-plan.md`): không ghi và không cho chủ nhà xem IP của thành
   viên, kể cả trong nhật ký hoạt động (`audit_events.ip` bị ẩn ở Teams). Migration
-  `0020_teams_family` xoá IP đã ghi của các workspace Teams.
+  `0021_teams_family` xoá IP đã ghi của các workspace Teams.
 - Admin không thấy IP của owner (cùng quy tắc với quản lý thành viên); owner thấy tất cả.
 - Mỗi lần owner/admin mở danh sách được ghi sự kiện `member.login_ips_viewed` vào nhật ký.
 - Tài khoản vừa thuộc workspace công ty vừa có workspace riêng: chỉ thấy phần đuôi ở mọi

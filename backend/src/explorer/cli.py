@@ -4,6 +4,7 @@
     python -m explorer.cli scan THƯ_MỤC [--name TÊN]
     python -m explorer.cli repos                 # liệt kê repo đã quét
     python -m explorer.cli contracts-sweep       # thư nhắc hợp đồng Enterprise sắp hết hạn
+    python -m explorer.cli expire-plans          # hạ về Starter workspace quá hạn gia hạn
     python -m explorer.cli ops-key               # tạo khoá Operator (chế độ bảo trì)
     python -m explorer.cli mfa-key               # tạo khoá mã hoá secret xác thực 2 lớp
     python -m explorer.cli ops-account TÊN       # tài khoản Operator trên web (mật khẩu + TOTP)
@@ -21,12 +22,21 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from .auth.mfa import new_encryption_key
+from .billing.period import expire_all
 from .ops.keys import hash_key, new_key
 from .ops.operator_auth import new_account
 from .store.db import make_engine, make_session_factory
 from .store.seed import ensure_dev_account
 from .tenancy import create_repo, dev_context, find_repo_by_name, list_repos, open_repo
 from .worker.scan_orchestrator import scan_repo
+
+
+def cmd_expire_plans(session: Session, _args: argparse.Namespace) -> int:
+    """Đưa mọi workspace quá hạn chót gia hạn về Starter (billing/period.py). Chạy định kỳ."""
+    ids = expire_all(session)
+    session.commit()
+    print(f"đã hạ về Starter {len(ids)} workspace quá hạn")
+    return 0
 
 
 def cmd_seed(session: Session, _args: argparse.Namespace) -> int:
@@ -145,6 +155,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("contracts-sweep",
                    help="gửi thư nhắc hợp đồng Enterprise sắp hết hạn (chạy định kỳ)"
                    ).set_defaults(func=cmd_contracts_sweep)
+    sub.add_parser("expire-plans", help="hạ về Starter các workspace quá hạn gia hạn"
+                   ).set_defaults(func=cmd_expire_plans)
     sub.add_parser("ops-key", help="tạo khoá Operator mới (không cần DB)")
     sub.add_parser("mfa-key", help="tạo khoá mã hoá secret MFA (không cần DB)")
     p_ops = sub.add_parser("ops-account",

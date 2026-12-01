@@ -1,8 +1,8 @@
 # TypeScript và JavaScript (plan)
 
-Trạng thái: **giai đoạn 1 đã merge (PR #24); giai đoạn 2 xong phần code**, chưa commit, chưa
-chấm tập kiểm tra; xem mục "Kết quả giai đoạn 2". Tập kiểm tra đã đóng băng ngày 30/11/2026
-(`docs/benchmarks/ts-testset.md`). Ngày viết: 30/11/2026.
+Trạng thái: **giai đoạn 1 (PR #24) và 2 (PR #26) đã merge; giai đoạn 3 (T9–T13, duyệt
+01/12/2026) xong phần code và đã chấm tập kiểm tra lần 2** (kết quả trong
+`docs/benchmarks/ts-testset.md`), xem mục "Kết quả giai đoạn 3". Ngày viết: 30/11/2026.
 
 Mục tiêu: thêm một họ ngôn ngữ mới, gọi là `typescript`. Họ này nhận `.ts .tsx .mts .cts` và
 `.js .jsx .mjs .cjs`, cài `Language` trong `analysis/languages/base.py` giống `python.py` và
@@ -356,6 +356,91 @@ class, biến cục bộ ít chú thích kiểu, phần lớn `unknown_receiver`
 đoạn 2 vì vậy chưa đo được trên tập tinh chỉnh hiện có; repo NestJS hoặc code có class sẽ cho số
 khác. Repo cá nhân thứ hai của tập tinh chỉnh vẫn chưa có.
 
+## Kế hoạch giai đoạn 3 (viết 01/12/2026, người dùng duyệt theo đề xuất cùng ngày)
+
+Lấy từ kết quả chấm lần 1. Tóm tắt: cạnh tool vẽ ra đều đúng trong mẫu (118/118), nhưng
+`unresolved_internal` bị phóng đại: 34/100 lời gọi unresolved trong mẫu (phần A và C) thật ra
+là external, 10/100 là code trong repo không có node. Vì vậy giai đoạn 3 ưu tiên phân loại đúng
+hơn là thêm cạnh, rồi mới tới CommonJS, workspace và OVERRIDES như dự kiến ban đầu.
+
+### Quyết định cần duyệt
+
+| Mã | Câu hỏi | Đề xuất |
+|---|---|---|
+| T9 | Receiver là kết quả lời gọi ra ngoài (`expect(x).toBe()`, `request(app).post().send()`), hoặc biến gán từ kết quả đó (`const test = request(app)`) | External, `via = "external_chain"`, giống Java. Là **ước lượng**: kết quả của thư viện có thể là object của repo (callback, plugin), nên ghi vào `limitations` và đếm riêng. Kết quả của lời gọi vào repo vẫn là "không biết". |
+| T10 | Receiver có kiểu builtin | External, `via = "builtin"`, khi kiểu là chuỗi, số, boolean, mảng (literal hoặc chú thích `string`, `number[]`...) hoặc `new` của constructor toàn cục trong danh sách cố định (`Date`, `URL`, `Map`, `Set`, `RegExp`, `Promise`, `Error`, `Intl.*`...) và tên đó không bị repo khai báo lại. Không suy kiểu trả về của hàm trong repo (để sau). |
+| T11 | Node cho code chưa có node | (a) Hàm bọc trong danh sách cho phép: `memo`, `forwardRef`, `observer`, `useCallback` (kèm tiền tố `React.`): `const X = memo(() => ...)` thành FUNCTION `X` với thân là hàm bên trong (trả lời T8). (b) Thuộc tính là hàm của object literal gán cho `const` cấp module, lồng tối đa 3 cấp: FUNCTION `api.get`, `paths.home.getHref`; `api.get()` resolve qua scope/import. (c) CommonJS: `exports.f = function`, `module.exports = f`, `module.exports = { f, g }`, `module.exports.f = ...`; `require()` resolve tới các export này. (d) Gán hàm cho thuộc tính của object cấp module (`app.use = function use()`): FUNCTION `app.use`. Store zustand `create((set) => ({...}))` chưa làm. |
+| T12 | Workspace (T7) | Đọc `package.json` của mọi package trong repo (qua `is_config`). Import khớp `name` thì trỏ tới entry: `exports["."]`, `module`, `main`; nếu entry nằm trong thư mục build chưa quét (`dist/`, `lib/`) thì thử file nguồn tương ứng (`src/index.ts`, đổi `.js` thành `.ts`). Không đọc `node_modules`. Export từ entry của package được tính là điểm vào (API của thư viện). |
+| T13 | OVERRIDES | Method -> method cùng tên của lớp cha hoặc interface trong repo (không so chữ ký), để impact và trace đi qua lời gọi tới interface như Java. |
+
+### Việc làm, theo thứ tự
+
+1. **Sửa lỗi lời gọi generic** `x.m<T>()` (extractor mất tên), thêm fixture.
+2. **T9, T10**: ghi gốc của chuỗi lời gọi trong extractor (`expect(...)` là global) và "nguồn"
+   của biến cục bộ (gán từ lời gọi external, literal, `new` builtin), resolver trả external với
+   `via` mới. Thêm `via` vào `calls_by_via`, ghi limitations.
+3. **T11** (a)-(d): node mới, resolve `obj.f()` qua scope/import, CommonJS `require`. Tăng
+   `PIPELINE_VERSION`.
+4. **T12**: `package.json`, workspace, điểm vào là export của package.
+5. **T13**: cạnh OVERRIDES cho TS/JS; kiểm `impact`/`trace` với `follow_overrides`.
+6. **Đo và chấm lại**: số trước/sau trên tập tinh chỉnh (liệt kê lời gọi đổi kết quả), đo ghi DB
+   (`scan_repo`) trên date-fns vào `docs/benchmarks/core-public-repos.md`, rồi đóng băng tool và
+   chấm lại tập kiểm tra **lần thứ hai** với đúng mẫu cũ (seed `20261201`, `20261202`). Nhãn
+   `nonode` của lần 1 được đổi sang node mới theo quy tắc đã ghi, không gán lại theo dự đoán.
+7. **Landing và trang giá**: giai đoạn 2 đã có số đo trên tập kiểm tra, nên có thể ghi "hỗ trợ
+   TypeScript/JavaScript" kèm giới hạn (CommonJS, workspace chưa có). Việc này độc lập, làm khi
+   được bảo.
+
+### Tập tinh chỉnh cho giai đoạn 3
+
+`frontend/` không có CommonJS và workspace, nên không đủ để tinh chỉnh bước 3 và 4. Cần thêm
+một repo CommonJS và một monorepo (pnpm/yarn/npm workspaces), khác 4 repo của tập kiểm tra.
+Người dùng chọn, hoặc Claude đề cử chỉ dựa trên metadata như lần trước. Không sửa tool dựa trên
+4 repo của tập kiểm tra (express là CommonJS, date-fns là monorepo).
+
+### Xong khi
+
+Unit test cho từng mục; số trước/sau trên tập tinh chỉnh; chấm lại tập kiểm tra lần thứ hai và
+báo cả số xấu; `ruff`, `mypy` sạch; `PIPELINE_VERSION` tăng.
+
+## Kết quả giai đoạn 3 (01/12/2026)
+
+Làm đủ bước 1–6 của kế hoạch trên nhánh `feature/ts-phase3`; bước 7 (landing) chưa làm.
+
+- **Lời gọi generic**: grammar parse `await a.m<T>()` và `!a.m<T>()` thành lời gọi có hàm là cả
+  `await a.m`; extractor bỏ toán tử đó (`_unwrap_generic_callee`).
+- **T9, T10**: `TsCall.recv_root` giữ lời gọi gốc của chuỗi (kể cả qua biến gán từ lời gọi);
+  resolver trả `external_chain` khi gốc là external. `type_text` nhận `string`, mảng, literal;
+  `builtin` khi kiểu nằm trong `BUILTIN_TYPES` và không bị repo khai báo (`type X`, class,
+  import). `require(...)` không được coi là gốc.
+- **T11**: dạng mới `F_OBJECT` (không thành node) và `TsDef.prop`, `aliases`; export đặc biệt
+  `MODULE_EXPORTS` cho `module.exports = X`, `exports = module.exports = X`, `export = X`.
+  `require("./m")` là giá trị `module.exports`; file vừa có `module.exports = f` vừa có
+  `exports.x = ...` giữ cả hai (`callable_value`). `X.prototype.m = function` là METHOD `X.m`, có
+  `this` là `X`. Thêm theo Node: `require("..")` tới thư mục có `package.json` dùng entry của nó
+  (tìm ra trên fastify, 1.212 lời gọi).
+- **T12**: `package.json` là file cấu hình; `exports` (chuỗi, điều kiện, mẫu `./*`), `module`,
+  `main`, rồi `src/` thay cho thư mục build. Export của entry package không `private` có
+  decorator giả `package:export` (dead code không liệt kê).
+- **T13**: OVERRIDES method -> method cùng tên của lớp cha gần nhất trong repo. Không có cạnh
+  tới interface hay method `abstract` vì chúng không có node; lời gọi qua interface vẫn nối thẳng
+  tới class implements như giai đoạn 2.
+
+Số trên tập tinh chỉnh (lời gọi, trước -> sau; `python -m explorer.analysis`):
+
+| Repo | resolved | unresolved | external | CALLS | Ghi chú |
+|---|---|---|---|---|---|
+| fastify | 435 -> 2.741 | 28.823 -> 23.805 | 4.548 -> 7.260 | 314 -> 2.174 | CommonJS, `require("..")`, prototype |
+| changesets | 1.598 -> 2.135 | 2.705 -> 836 | 4.480 -> 5.812 | 1.355 -> 1.850 | 534 import workspace thành cạnh |
+| `frontend/` | 2.983 -> 3.202 | 4.528 -> 3.357 | 2.132 -> 3.084 | 1.543 -> 1.840 | object `api`, `toast`; `useCallback` |
+
+Kiểm bằng mắt trên tập tinh chỉnh (Claude đọc dòng gọi và dòng đích): 24 cạnh mới chọn ngẫu
+nhiên đều đúng đích; 36 lời gọi `external_chain` và 30 lời gọi `builtin` chọn ngẫu nhiên đều
+đúng là external, trừ `useBloomStore.getState().show()` (hàm của store zustand trong repo, đúng
+giới hạn đã ghi của T9). Đây không phải chấm độc lập. fastify còn 21.531 `unknown_receiver`,
+phần lớn là method trên tham số `t` của test và trên `fastify = Fastify()` (kết quả của lời gọi
+vào repo). Chấm lại tập kiểm tra: `docs/benchmarks/ts-testset.md`, mục "Kết quả chấm lần 2".
+
 ## Giới hạn đã biết (sẽ trả trong `limitations` nếu ảnh hưởng truy vấn)
 
 - Grammar báo lỗi parse khi có dấu `&` trần trong văn bản JSX hoặc chuỗi thuộc tính, dù React
@@ -363,23 +448,36 @@ khác. Repo cá nhân thứ hai của tập tinh chỉnh vẫn chưa có.
 
 - Không có bộ kiểm tra kiểu: không suy kiểu trả về qua chuỗi lời gọi, không hiểu generic,
   overload signature, declaration merging, kiểu điều kiện.
-- Method của object literal (`api.get()` với `export const api = { get() {} }`) không có node
-  ở giai đoạn 1, nên lời gọi tới chúng là `unresolved_internal`.
-- Component bọc bởi HOC (`export default connect(...)(Comp)`, `memo`, `forwardRef`) chưa có node
-  riêng (T8).
+- Object literal chỉ có node cho thuộc tính là hàm khi object được gán cho biến cấp module
+  (giai đoạn 3); object trong hàm, object trả về từ hàm (`create((set) => ({...}))` của
+  zustand) và thuộc tính có tên tính toán (`app[method] = ...`) chưa có node.
+- Component bọc bởi HOC dạng `connect(...)(Comp)` và `export default memo(Comp)` (đối số là
+  tên, không phải hàm) chưa có node riêng; `memo`, `forwardRef`, `observer`, `useCallback` bọc
+  trực tiếp một hàm thì có (giai đoạn 3).
+- `external_chain` là ước lượng: thư viện có thể trả về object của repo (`renderHook(() =>
+  useStore())`, plugin, callback), khi đó lời gọi bị tính là external dù đích ở trong repo. Kết
+  quả của lời gọi vào repo (`const app = express(); app.use()`) vẫn là không biết.
+- `this` trong `obj.f = function` và method của object literal được coi là chính `obj`; sai khi
+  hàm được gọi qua `call`/`apply` hoặc gán sang object khác.
+- OVERRIDES chỉ nối method của class tới method cùng tên của lớp cha (không so tham số); method
+  của interface và method `abstract` không có node nên không có cạnh tới chúng.
+- Workspace: không đọc `imports` (`#x`) của `package.json`; entry nằm trong thư mục build mà
+  không có file nguồn cùng tên dưới `src/` thì là `missing_module`.
 - `.d.ts`, file `.vue` và `.svelte`, alias của Vite/Webpack, `extends` tsconfig trỏ vào package
   chưa hỗ trợ.
 - Mã sinh ra (`generated/`, client OpenAPI) vẫn có thể được quét nếu không nằm trong thư mục bị
   bỏ qua.
 - ID của node test ảo phụ thuộc tiêu đề; đổi tiêu đề là xóa + thêm trong `scan_changes`.
-- `this` trong `function` lồng trong method được coi là không biết; `this` trong method của
-  object literal cũng vậy.
+- `this` trong `function` lồng trong method được coi là không biết.
 - Tên che nhau giữa hai khối `{}` trong cùng một hàm có thể bị tính sai (khối không tạo frame).
 - File `.d.ts` vẫn được discover đọc và tính vào giới hạn số file, chỉ bị bỏ ở bước phân tích.
 - Không suy kiểu trả về (`const u = await svc.find(); u.save()`), kiểu phần tử của mảng, kiểu
   của tham số callback (`items.map(i => i.run())`), và kiểu qua destructuring.
 - Method trừu tượng (`abstract save()`) không có node, nên lời gọi qua kiểu lớp cha trừu tượng
   thành `unknown_method`; chưa nối tới lớp con như gọi qua interface.
+- `unresolved_internal` vẫn gồm lời gọi thật ra là external khi receiver là tham số không chú
+  thích kiểu hoặc giá trị trả về của hàm trong repo (`firstCharacter.match()` với
+  `firstCharacter = str[0]`): 9/100 lời gọi unresolved trong mẫu chấm lần 2 (lần 1: 34/100).
 
 ## Nguồn tham khảo
 

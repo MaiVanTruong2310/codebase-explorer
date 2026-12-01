@@ -5,9 +5,11 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from sqlalchemy import func
 
 from ...auth import mfa, notify
 from ...auth.audit import record
+from ...auth.avatar import MAX_AVATAR_BYTES, InvalidAvatarError, validate_avatar
 from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.login_ips import IpView, is_company_member, own_view, present
@@ -80,11 +82,19 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  email_verified=user.email_verified_at is not None,
                  mfa_enabled=mfa.is_enabled(session, user.id),
                  github_connect_required=connect_required,
+                 avatar_url=_avatar_url(user),
                  account_kind="managed" if user.account_kind == "managed" else "personal",
                  must_change_password=user.must_change_password,
                  contract_state=contract.state if contract else None,
                  contract_ends_at=contract.ends_at if contract else None,
                  mfa_setup_required=tenant is not None and mfa_missing(session, tenant, user))
+
+
+def _avatar_url(user: User) -> str | None:
+    """Đường dẫn ảnh đại diện; `v` là thời điểm đổi ảnh để cache không giữ ảnh cũ."""
+    if user.avatar_type is None or user.avatar_updated_at is None:
+        return None
+    return f"/api/me/avatar?v={int(user.avatar_updated_at.timestamp())}"
 
 
 def _onboarding_step(value: str | None) -> OnboardingStep | None:
@@ -114,6 +124,55 @@ def update_profile(body: ProfileIn, session: SessionDep, account: AccountDep) ->
         user.name = body.name.strip()
     if "job_title" in body.model_fields_set:
         user.job_title = (body.job_title or "").strip() or None
+    session.commit()
+    return me_out(session, account)
+
+
+@router.get("/avatar")
+def get_avatar(account: AccountDep) -> Response:
+    """Ảnh đại diện của chính mình. 404 khi chưa đặt."""
+    user = account.user
+    if user.avatar_type is None or user.avatar_data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "chưa có ảnh đại diện")
+    return Response(content=user.avatar_data, media_type=user.avatar_type,
+                    headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.put("/avatar")
+async def set_avatar(request: Request, session: SessionDep, account: AccountDep) -> MeOut:
+    """Đặt ảnh đại diện: body là bytes thô của ảnh PNG, JPEG hoặc WebP, tối đa 256 KB. Loại
+    ảnh nhận diện từ nội dung, không theo Content-Type. 400 khi ảnh không hợp lệ; 413 khi
+    quá lớn."""
+    _require_session(account)
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > MAX_AVATAR_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "ảnh quá lớn")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > MAX_AVATAR_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "ảnh quá lớn")
+    try:
+        kind = validate_avatar(bytes(data))
+    except InvalidAvatarError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    user = account.user
+    user.avatar_data = bytes(data)
+    user.avatar_type = kind
+    user.avatar_updated_at = func.now()
+    session.commit()
+    session.refresh(user)
+    return me_out(session, account)
+
+
+@router.delete("/avatar")
+def delete_avatar(session: SessionDep, account: AccountDep) -> MeOut:
+    """Xoá ảnh đại diện, quay về chữ cái đầu tên."""
+    _require_session(account)
+    user = account.user
+    user.avatar_data = None
+    user.avatar_type = None
+    user.avatar_updated_at = None
     session.commit()
     return me_out(session, account)
 

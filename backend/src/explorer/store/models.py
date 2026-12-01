@@ -38,6 +38,12 @@ class Base(DeclarativeBase):
 
 class Tenant(Base):
     __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint("plan_cycle IS NULL OR plan_cycle IN ('monthly', 'annual')",
+                        name="ck_tenants_plan_cycle"),
+        Index("ix_tenants_plan_expires_at", "plan_expires_at",
+              postgresql_where=text("plan_expires_at IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
@@ -45,6 +51,12 @@ class Tenant(Base):
     # Gói dịch vụ, xem core.plans. Workspace mới bắt đầu ở Starter.
     plan: Mapped[str] = mapped_column(String(20), default="starter",
                                       server_default="starter")
+    # Kỳ hạn gói trả phí (billing/period.py). `plan_expires_at` NULL: không có kỳ hạn.
+    # `plan_started_at`: ngày đăng ký gói hiện tại, giữ nguyên qua các lần gia hạn.
+    plan_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan_cycle: Mapped[str | None] = mapped_column(String(10))
+    plan_seats: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 
@@ -115,6 +127,11 @@ class User(Base):
     # khoản thuộc workspace công ty luôn chỉ thấy phần đuôi IP (auth/login_ips.py).
     show_login_ips: Mapped[bool] = mapped_column(Boolean, default=False,
                                                  server_default=text("false"))
+    # Ảnh đại diện tự tải lên (api/routers/me.py): đã giới hạn dung lượng và kiểm tra định
+    # dạng. `avatar_data` được tải trì hoãn để không kéo theo ảnh mỗi lần đọc User.
+    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_type: Mapped[str | None] = mapped_column(String(32))
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     account_kind: Mapped[str] = mapped_column(String(16), default="personal",
                                               server_default="personal")
     # Công ty sở hữu tài khoản managed; xoá công ty thì xoá luôn tài khoản của nhân viên (họ
@@ -375,6 +392,124 @@ class PlanRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Kỳ được cấp khi duyệt (billing/period.py); NULL nếu chưa duyệt.
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def kind(self) -> str:
+        """renewal: gia hạn cùng gói; upgrade: lên gói cao hơn."""
+        return "renewal" if self.from_plan == self.to_plan else "upgrade"
+
+
+class ContactLead(Base):
+    """Yêu cầu tư vấn gửi từ trang Liên hệ (api/routers/contact.py). Chưa thuộc workspace nào.
+    Không lưu IP; chống spam bằng giới hạn tần suất trong bộ nhớ. Operator xử lý ở /ops/leads."""
+
+    __tablename__ = "contact_leads"
+    __table_args__ = (
+        CheckConstraint(_in("topic", LEAD_TOPICS), name="ck_contact_leads_topic"),
+        CheckConstraint(_in("status", LEAD_STATUSES), name="ck_contact_leads_status"),
+        Index("ix_contact_leads_status", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    topic: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(320))
+    company: Mapped[str | None] = mapped_column(String(200))
+    size: Mapped[str | None] = mapped_column(String(32))
+    message: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(10), default="new", server_default="new")
+    operator_note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
+                                                        onupdate=func.now())
+
+
+class TenantContract(Base):
+    """Hợp đồng Enterprise của một công ty: hạn mức ghi đè gói (billing/contracts.py). Cột để
+    trống (NULL) là dùng hạn mức mặc định của gói. Hợp đồng và hoá đơn nằm ngoài hệ thống;
+    đây chỉ là bản ghi để áp hạn mức. `ends_at` chưa tự hạ gói (làm ở giai đoạn E4)."""
+
+    __tablename__ = "tenant_contracts"
+    __table_args__ = (
+        CheckConstraint("seat_limit IS NULL OR seat_limit >= 1", name="ck_contract_seats"),
+        CheckConstraint("repo_limit IS NULL OR repo_limit >= 1", name="ck_contract_repos"),
+        CheckConstraint("max_files IS NULL OR max_files >= 1", name="ck_contract_files"),
+        CheckConstraint("temp_password_ttl_hours BETWEEN 1 AND 168", name="ck_contract_ttl"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"),
+                                                 primary_key=True)
+    seat_limit: Mapped[int | None] = mapped_column(Integer)
+    repo_limit: Mapped[int | None] = mapped_column(Integer)
+    max_files: Mapped[int | None] = mapped_column(Integer)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                server_default=func.now())
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Đã gửi thư nhắc hết hạn (30 ngày, 7 ngày, và khi đã hết hạn) hay chưa; xoá khi gia hạn
+    # (billing/contract_reminders.py).
+    reminder_30_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reminder_7_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reminder_expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Hạn của mật khẩu tạm khi cấp tài khoản cho nhân viên (giờ).
+    temp_password_ttl_hours: Mapped[int] = mapped_column(Integer, default=72,
+                                                         server_default=text("72"))
+    note: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
+                                                        onupdate=func.now())
+
+
+class TenantDomain(Base):
+    """Domain email của công ty: tài khoản managed phải dùng email thuộc domain đã xác minh.
+    Một domain chỉ thuộc một công ty. `verified_by`: operator (Operator xác minh với khách) hoặc
+    dns (tự động, làm sau)."""
+
+    __tablename__ = "tenant_domains"
+    __table_args__ = (
+        CheckConstraint("verified_by IN ('operator', 'dns')", name="ck_tenant_domains_by"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"),
+                                                 primary_key=True)
+    domain: Mapped[str] = mapped_column(String(255), primary_key=True)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by: Mapped[str | None] = mapped_column(String(10))
+    # Mã để chứng minh sở hữu domain bằng bản ghi TXT (auth/dns_verify.py); chỉ có khi chưa xác
+    # minh. Domain chưa xác minh không chiếm chỗ: nhiều công ty có thể cùng thử một domain, chỉ
+    # công ty chứng minh được trước mới giữ.
+    verify_token: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
+Index("ux_tenant_domains_domain", TenantDomain.domain, unique=True,
+      postgresql_where=text("verified_at IS NOT NULL"))
+
+
+class TenantPolicy(Base):
+    """Chính sách bảo mật của công ty Enterprise, do admin đặt (api/routers/admin_access.py).
+    Dòng không có nghĩa là mặc định: không bắt buộc MFA, phiên theo mặc định của hệ thống."""
+
+    __tablename__ = "tenant_policies"
+    __table_args__ = (
+        CheckConstraint("session_max_hours IS NULL OR session_max_hours BETWEEN 1 AND 720",
+                        name="ck_tenant_policies_session"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"),
+                                                 primary_key=True)
+    # Thành viên chưa bật xác thực 2 lớp bị chặn dùng workspace cho tới khi bật.
+    require_mfa: Mapped[bool] = mapped_column(Boolean, default=False,
+                                              server_default=text("false"))
+    # Thời gian tối đa của một phiên kể từ lúc đăng nhập (giờ); None: theo mặc định hệ thống.
+    session_max_hours: Mapped[int | None] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
 
 
 class ContactLead(Base):

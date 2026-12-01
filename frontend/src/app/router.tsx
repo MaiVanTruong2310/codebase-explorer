@@ -368,8 +368,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                 </span>
                 <h1 className="site-h2">500 — Đã xảy ra sự cố tạm thời</h1>
                 <p className="site-lead">
-                  Ứng dụng gặp lỗi không mong muốn. Bạn có thể thử tải lại giao diện, mở Demo
-                  Sandbox hoặc báo sự cố.
+                  Ứng dụng gặp lỗi không mong muốn. Bạn có thể thử tải lại giao diện hoặc báo sự cố.
                 </p>
                 <div className="site-cluster">
                   <button
@@ -379,9 +378,6 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
                   >
                     Thử lại
                   </button>
-                  <a href="/app?demo=1" className="ce-btn ce-btn--soft ce-btn--md">
-                    Mở Demo Sandbox
-                  </a>
                   <a href="/contact" className="ce-btn ce-btn--secondary ce-btn--md">
                     Báo sự cố
                   </a>

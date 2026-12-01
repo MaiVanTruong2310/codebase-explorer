@@ -6,10 +6,15 @@ Thứ tự (plan TS/JS, mục "Resolve module"), dừng ở bước đầu tiên
    thêm đuôi, rồi `/index.<đuôi>`.
 3. Alias `compilerOptions.paths` rồi `baseUrl` của `tsconfig.json` hoặc `jsconfig.json` ở thư
    mục cha gần nhất của file đang xét, theo `extends` tương đối tối đa 5 cấp.
-4. Còn lại: external (package trong `node_modules`, không đọc).
+4. Workspace (giai đoạn 3, T12): tên package khớp `name` của một `package.json` trong repo
+   thì trỏ tới entry của package đó (`exports`, rồi `module`, `main`, rồi `index`). Entry nằm
+   trong thư mục build chưa quét (`dist/`, `lib/`, `build/`, `es/`, `cjs/`) thì thử file nguồn
+   cùng tên dưới `src/` (`dist/commit/index.mjs` -> `src/commit/index.ts`). Không tìm ra file
+   nào thì là MISSING.
+5. Còn lại: external (package trong `node_modules`, không đọc).
 
-Không đọc `node_modules`, alias của Vite/Webpack, `extends` trỏ vào package (`@tsconfig/...`)
-và workspace của `package.json` (giai đoạn 3).
+Không đọc `node_modules`, alias của Vite/Webpack, `extends` trỏ vào package (`@tsconfig/...`),
+`imports` (`#x`) của `package.json`.
 
 Ý tưởng thứ tự thử đuôi, `index` và đọc `paths`/`baseUrl` theo thư mục cha gần nhất lấy từ
 codebase-memory-mcp (`path_alias.h`, `pass_pkgmap.c`, xem
@@ -33,7 +38,12 @@ CODE_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 # Specifier viết đuôi JS nhưng file thật là TS (`import "./a.js"` -> `a.ts`).
 _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 CONFIG_NAMES = ("tsconfig.json", "jsconfig.json")
+PACKAGE_JSON = "package.json"
 MAX_EXTENDS = 5
+# Thư mục build thường chứa entry của package; thử file nguồn tương ứng dưới `src/`.
+_BUILD_DIRS = ("dist/", "lib/", "build/", "es/", "esm/", "cjs/", "out/")
+# Điều kiện trong `exports` được thử theo thứ tự; `types` bỏ qua vì trỏ tới `.d.ts`.
+_CONDITIONS = ("source", "import", "module", "default", "require", "node", "browser")
 
 NODE_BUILTINS = frozenset({
     "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants",
@@ -53,8 +63,9 @@ class ModuleTarget:
 
 def is_config_file(name: str) -> bool:
     """File cấu hình được đọc cùng mã nguồn: `tsconfig*.json`, `jsconfig*.json` (gồm
-    `tsconfig.base.json`, `tsconfig.app.json` thường được `extends`)."""
-    return name.endswith(".json") and name.startswith(("tsconfig", "jsconfig"))
+    `tsconfig.base.json`, `tsconfig.app.json` thường được `extends`) và `package.json`."""
+    return name == PACKAGE_JSON or (
+        name.endswith(".json") and name.startswith(("tsconfig", "jsconfig")))
 
 
 def strip_jsonc(text: str) -> str:
@@ -112,15 +123,75 @@ def _join(base: str, rel: str) -> str | None:
     return _norm(posixpath.join(base, rel) if base else rel)
 
 
+@dataclass(frozen=True, slots=True)
+class Package:
+    """Một `package.json` có `name` trong repo (T12)."""
+
+    name: str
+    directory: str  # thư mục chứa package.json, tương đối với gốc repo; "" là gốc
+    data: dict[str, Any]
+
+    @property
+    def private(self) -> bool:
+        return self.data.get("private") is True
+
+
+def _condition_target(value: Any, depth: int = 0) -> str | None:
+    """Đích của một mục `exports`: chuỗi, hoặc object điều kiện (`{import, require, ...}`)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return next((t for v in value if (t := _condition_target(v, depth + 1))), None)
+    if isinstance(value, dict) and depth < 4:
+        for cond in _CONDITIONS:
+            if cond in value:
+                found = _condition_target(value[cond], depth + 1)
+                if found:
+                    return found
+    return None
+
+
+def _export_entry(exports: Any, subpath: str) -> str | None:
+    """Đích của `subpath` (`.`, `./commit`) theo trường `exports` của package.json."""
+    if isinstance(exports, (str, list)) or (isinstance(exports, dict) and exports and not any(
+            k.startswith(".") for k in exports)):
+        return _condition_target(exports) if subpath == "." else None
+    if not isinstance(exports, dict):
+        return None
+    if subpath in exports:
+        return _condition_target(exports[subpath])
+    for key, value in exports.items():  # mẫu `./*`, `./utils/*`
+        star = key.find("*")
+        if star < 0:
+            continue
+        prefix, suffix = key[:star], key[star + 1:]
+        if subpath.startswith(prefix) and subpath.endswith(suffix) and len(subpath) >= len(
+                prefix) + len(suffix):
+            target = _condition_target(value)
+            if target:
+                return target.replace("*", subpath[len(prefix):len(subpath) - len(suffix)])
+    return None
+
+
 class ModuleResolver:
     def __init__(self, files: set[str], configs: dict[str, dict[str, Any]]) -> None:
-        """`files`: mọi file mã nguồn TS/JS đã quét. `configs`: đường dẫn file tsconfig hoặc
-        jsconfig -> nội dung đã parse."""
+        """`files`: mọi file mã nguồn TS/JS đã quét. `configs`: đường dẫn file tsconfig,
+        jsconfig hoặc package.json -> nội dung đã parse."""
         self.files = files
         self.configs = configs
         self._options: dict[str, _Options | None] = {}
         self._nearest: dict[str, str | None] = {}
         self._cache: dict[tuple[str, str], ModuleTarget] = {}
+        self.packages: dict[str, Package] = {}
+        self._by_dir: dict[str, Package] = {}  # thư mục -> package.json trong đó (kể cả không tên)
+        for path, data in sorted(configs.items()):
+            if posixpath.basename(path) != PACKAGE_JSON:
+                continue
+            name = data.get("name")
+            pkg = Package(name if isinstance(name, str) else "", posixpath.dirname(path), data)
+            self._by_dir[pkg.directory] = pkg
+            if pkg.name and pkg.name not in self.packages:
+                self.packages[pkg.name] = pkg
 
     def resolve(self, from_file: str, specifier: str) -> ModuleTarget:
         key = (posixpath.dirname(from_file), specifier)
@@ -135,6 +206,10 @@ class ModuleResolver:
         if spec.startswith(("./", "../")) or spec in (".", ".."):
             base = _join(from_dir, spec)
             found = self._try(base) if base is not None else None
+            if found is None and base is not None:
+                # Thư mục có package.json (`require("..")`): entry của package đó, như Node.
+                pkg = self._by_dir.get(base.rstrip("/"))
+                found = self.package_file(pkg) if pkg is not None else None
             return ModuleTarget(IN_REPO, found) if found else ModuleTarget(MISSING)
         if spec.startswith("/"):
             return ModuleTarget(MISSING)
@@ -146,7 +221,78 @@ class ModuleResolver:
             found_alias = self._alias(options, spec)
             if found_alias is not None:
                 return found_alias
+        pkg = self.packages.get(package)
+        if pkg is not None:
+            subpath = "." + spec[len(package):] if spec != package else "."
+            found = self.package_file(pkg, subpath)
+            return ModuleTarget(IN_REPO, found) if found else ModuleTarget(MISSING)
         return ModuleTarget(EXTERNAL, package=package)
+
+    # --- workspace (T12) ---------------------------------------------------------------------
+
+    def package_file(self, pkg: Package, subpath: str = ".") -> str | None:
+        """File mã nguồn trong repo mà `<tên package><subpath>` trỏ tới."""
+        data = pkg.data
+        targets: list[str] = []
+        if "exports" in data:
+            entry = _export_entry(data["exports"], subpath)
+            if entry:
+                targets.append(entry)
+        elif subpath == ".":
+            targets.extend(v for k in ("source", "module", "main")
+                           if isinstance(v := data.get(k), str) and v)
+        else:
+            targets.append(subpath)
+        if subpath == ".":
+            targets.append("index")
+        for target in targets:
+            base = _join(pkg.directory, target)
+            found = self._try(base) if base is not None else None
+            if found is None and base is not None:
+                found = self._source_of(pkg.directory, target)
+            if found:
+                return found
+        if subpath == ".":
+            base = _join(pkg.directory, "src/index")
+            return self._try(base) if base is not None else None
+        return None
+
+    def _source_of(self, directory: str, target: str) -> str | None:
+        """File nguồn của một entry trong thư mục build: `./dist/a/index.mjs` -> `src/a/index`
+        (đổi đuôi theo `_try`). Bỏ phần đuôi kiểu `.cjs.js`, `.esm.js`, `.min.js`."""
+        rel = target.removeprefix("./")
+        build = next((d for d in _BUILD_DIRS if rel.startswith(d)), None)
+        if build is None:
+            return None
+        stem = rel[len(build):]
+        for suffix in (".d.ts", ".d.mts", ".d.cts"):
+            stem = stem.removesuffix(suffix)
+        stem = posixpath.splitext(stem)[0]
+        for extra in (".cjs", ".esm", ".min", ".mjs", ".es", ".umd"):
+            stem = stem.removesuffix(extra)
+        candidates = [f"src/{stem}"]
+        name = posixpath.basename(stem)
+        if "." in name or name == posixpath.basename(directory) or "-" in name:
+            # `dist/changesets-cli.cjs.js`: tên ghép từ tên package, không phải tên file nguồn.
+            candidates.append("src/index")
+        for candidate in candidates:
+            base = _join(directory, candidate)
+            found = self._try(base) if base is not None else None
+            if found:
+                return found
+        return None
+
+    def library_entries(self) -> list[str]:
+        """File entry (`.`) của mọi package không `private` có file nguồn trong repo: export
+        của chúng là API của thư viện (điểm vào, T12)."""
+        out: list[str] = []
+        for pkg in self.packages.values():
+            if pkg.private:
+                continue
+            found = self.package_file(pkg)
+            if found and found not in out:
+                out.append(found)
+        return out
 
     def _alias(self, options: _Options, spec: str) -> ModuleTarget | None:
         best: tuple[int, str, tuple[str, ...]] | None = None

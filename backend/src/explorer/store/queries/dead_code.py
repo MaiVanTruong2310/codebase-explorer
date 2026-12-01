@@ -23,8 +23,9 @@ from .rows import NodeInfo
 DEAD_CODE_LIMITATIONS = (
     ("Hàm dùng như giá trị chỉ được nhận ra khi là đối số của một lời gọi hoặc giá trị trả về "
      "(cạnh REFERENCES). Hàm cất vào dict, list hay gán cho thuộc tính vẫn bị liệt kê."),
-    ("Hàm được công cụ gọi theo tên quy ước (ví dụ `upgrade`/`downgrade` của Alembic, hook "
-     "của plugin) bị liệt kê."),
+    ("Hàm được công cụ gọi theo tên quy ước (ví dụ hook của plugin) bị liệt kê. Riêng "
+     "`upgrade`/`downgrade` trong thư mục `migrations/versions` hoặc `alembic/versions` được "
+     "coi là điểm vào Alembic nên đã được loại."),
     ("Method ghi đè method của lớp cha ngoài repo (hook của framework như `get`, `setUp`, "
      "`save`) bị liệt kê, vì đồ thị không lưu lớp cha ngoài repo."),
     ("Lời gọi động (`getattr`, tên dựng từ chuỗi), lời gọi từ template, cấu hình hay từ repo "
@@ -35,6 +36,10 @@ DEAD_CODE_LIMITATIONS = (
      "bằng reflection). Method có @Override bị loại, kể cả khi lớp cha ngoài repo không bao "
      "giờ gọi nó. Lời gọi có receiver không biết kiểu (tham số lambda, generic T) không thành "
      "cạnh, nên method chỉ được gọi theo cách đó bị liệt kê."),
+    ("TypeScript/JavaScript: hàm mà entry của package không `private` export ra được coi là "
+     "điểm vào. Lời gọi qua receiver không biết kiểu (tham số callback, `const app = "
+     "express(); app.use()`) và lời gọi mà receiver là kết quả của thư viện (ước lượng là "
+     "external) không thành cạnh, nên hàm chỉ được gọi theo cách đó bị liệt kê."),
     ("Repo nhiều ngôn ngữ: lời gọi xuyên ngôn ngữ (Python gọi Java qua py4j, JNI, frontend gọi "
      "API của backend) không có trong đồ thị, nên hàm chỉ được gọi từ ngôn ngữ khác bị liệt "
      "kê."),

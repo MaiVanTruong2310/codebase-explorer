@@ -35,8 +35,10 @@ from .model import (
     F_INTERFACE,
     F_METHOD,
     F_NAMESPACE,
+    F_OBJECT,
     F_TEST,
     JSX,
+    MODULE_EXPORTS,
     NAMESPACE,
     NEW,
     REF,
@@ -81,6 +83,9 @@ class _Frame:
     imports: set[str] = field(default_factory=set)  # chỉ frame cấp module
     # Tên giá trị có kiểu biết được -> (tên kiểu, VIA_*); None nếu khai báo hai lần khác kiểu.
     types: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+    # Tên giá trị gán từ kết quả một lời gọi -> lời gọi gốc của chuỗi (T9); None nếu khai báo
+    # nhiều lần.
+    origins: dict[str, _Pending | None] = field(default_factory=dict)
 
     def set_type(self, name: str, typed: tuple[str, str] | None) -> None:
         if typed is None:
@@ -89,6 +94,9 @@ class _Frame:
             return
         old = self.types.get(name, typed)
         self.types[name] = typed if old == typed else None
+
+    def set_origin(self, name: str, root: _Pending | None) -> None:
+        self.origins[name] = None if name in self.origins else root
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +122,11 @@ class _Pending:
     frames: tuple[_Frame, ...]
     recv_type: str = ""
     recv_via: str = ""
+    root: _Pending | None = None  # lời gọi gốc của chuỗi (TsCall.recv_root)
+
+
+# Độ sâu tối đa khi gắn binding cho lời gọi gốc qua biến (`a = f(); b = a.g(); b.h()`).
+_MAX_ORIGIN_DEPTH = 8
 
 
 def _text(node: ts.Node | None) -> str:
@@ -214,6 +227,14 @@ def type_text(node: ts.Node | None) -> str | None:
     if t == "parenthesized_type":
         inner = node.named_children[0] if node.named_children else None
         return type_text(inner)
+    if t == "predefined_type":  # T10: `string`, `number`... là kiểu dựng sẵn
+        name = _text(node)
+        return name if name in _PRIMITIVE_TYPES else None
+    if t in ("array_type", "tuple_type", "readonly_type"):
+        return "Array"
+    if t == "literal_type":  # `"a"`, `1`, `true`
+        inner = node.named_children[0] if node.named_children else None
+        return _LITERAL_TYPES.get(inner.type) if inner is not None else None
     if t == "union_type":
         members: list[ts.Node] = []
         stack = list(node.named_children)
@@ -224,8 +245,17 @@ def type_text(node: ts.Node | None) -> str | None:
             elif not (m.type == "literal_type" and _text(m) in ("null", "undefined")) and not (
                     m.type == "predefined_type" and _text(m) in ("null", "undefined", "void")):
                 members.append(m)
-        return type_text(members[0]) if len(members) == 1 else None
+        names = {type_text(m) for m in members}
+        # Một kiểu, hoặc nhiều literal cùng loại (`"a" | "b"` là string).
+        return names.pop() if len(names) == 1 else None
     return None
+
+
+_PRIMITIVE_TYPES = frozenset({"string", "number", "boolean", "bigint", "symbol"})
+_LITERAL_TYPES = {"string": "string", "template_string": "string", "number": "number",
+                  "true": "boolean", "false": "boolean"}
+# Giá trị literal làm receiver hoặc giá trị gán (T10): `"a".split()`, `const xs = []`.
+_LITERAL_VALUES = {**_LITERAL_TYPES, "array": "Array", "regex": "RegExp"}
 
 
 def _assigned_type(value: ts.Node | None) -> tuple[str, str] | None:
@@ -242,6 +272,36 @@ def _assigned_type(value: ts.Node | None) -> tuple[str, str] | None:
     if value.type in ("as_expression", "satisfies_expression") and len(value.named_children) > 1:
         name = type_text(value.named_children[-1])
         return (name, VIA_ANNOTATION) if name else None
+    literal = _LITERAL_VALUES.get(value.type)
+    return (literal, VIA_ASSIGNED) if literal else None
+
+
+def _chain_root(node: ts.Node | None) -> ts.Node | None:
+    """Lời gọi gốc mà một biểu thức được lấy ra từ kết quả của nó (T9): `a.b().c.d` -> lời gọi
+    `a.b()`; `(await f())[0]` -> `f()`. Lời gọi gốc phải có tên (`f`, `a.b`). None nếu biểu
+    thức không bắt nguồn từ lời gọi (`x.y`, `this.a`)."""
+    for _ in range(64):
+        if node is None:
+            return None
+        t = node.type
+        if t in ("await_expression", "parenthesized_expression", "non_null_expression",
+                 "as_expression", "satisfies_expression"):
+            node = node.named_children[0] if node.named_children else None
+        elif t in ("member_expression", "subscript_expression"):
+            node = node.child_by_field_name("object")
+        elif t == "call_expression":
+            fn = node.child_by_field_name("function")
+            if fn is None:
+                return None
+            fn = _unwrap_generic_callee(node, fn)
+            if fn.type in ("import", "super") or (fn.type == "identifier"
+                                                  and _text(fn) == "require"):
+                return None
+            if _member_path(fn) is not None:
+                return node
+            node = fn
+        else:
+            return None
     return None
 
 
@@ -297,10 +357,12 @@ class _Extractor:
                     self.out.fixture_uses.append((test, hook))
         return self.out
 
-    def _bind(self, p: _Pending) -> TsCall:
+    def _bind(self, p: _Pending, depth: int = 0) -> TsCall:
         if not p.path:
+            root = self._bind(p.root, depth + 1) if p.root is not None and (
+                depth < _MAX_ORIGIN_DEPTH) else None
             return TsCall(p.scope, p.line, p.kind, (), p.name, B_NONE, cls=p.cls,
-                          recv_type=p.recv_type, recv_via=p.recv_via)
+                          recv_type=p.recv_type, recv_via=p.recv_via, recv_root=root)
         head = p.path[0]
         if head == "this":
             return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_THIS, cls=p.cls)
@@ -312,9 +374,12 @@ class _Extractor:
                               cls=p.cls)
             if head in frame.locals:
                 typed = frame.types.get(head) if len(p.path) == 2 else None
+                origin = frame.origins.get(head) if typed is None and len(p.path) > 1 else None
+                root = self._bind(origin, depth + 1) if origin is not None and (
+                    depth < _MAX_ORIGIN_DEPTH) else None
                 return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_LOCAL, cls=p.cls,
                               recv_type=typed[0] if typed else "",
-                              recv_via=typed[1] if typed else "")
+                              recv_via=typed[1] if typed else "", recv_root=root)
             if head in frame.imports:
                 return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_IMPORT, cls=p.cls)
         return TsCall(p.scope, p.line, p.kind, p.path, p.name, B_FREE, cls=p.cls)
@@ -336,10 +401,23 @@ class _Extractor:
         return next((d for d in reversed(self.out.defs) if d.qualname == qual), None)
 
     def _record(self, node: ts.Node, kind: str, path: tuple[str, ...] | None, name: str,
-                ctx: _Ctx, recv: tuple[str, str] | None = None) -> None:
+                ctx: _Ctx, recv: tuple[str, str] | None = None,
+                root: _Pending | None = None) -> None:
         self.pending.append(_Pending(ctx.scope, _line(node), kind, path or (), name, ctx.cls,
                                      ctx.frames, recv[0] if recv else "",
-                                     recv[1] if recv else ""))
+                                     recv[1] if recv else "", root))
+
+    def _root(self, expr: ts.Node | None, ctx: _Ctx) -> _Pending | None:
+        """Lời gọi gốc của chuỗi (T9) dưới dạng chờ gắn binding; không ghi vào danh sách lời
+        gọi (lời gọi đó đã được ghi khi duyệt tới nó)."""
+        call = _chain_root(expr)
+        if call is None:
+            return None
+        fn = call.child_by_field_name("function")
+        path = _member_path(_unwrap_generic_callee(call, fn)) if fn is not None else None
+        if not path:
+            return None
+        return _Pending(ctx.scope, _line(call), CALL, path, path[-1], ctx.cls, ctx.frames)
 
     def _reference(self, node: ts.Node, ctx: _Ctx) -> None:
         """Tên hàm truyền như giá trị: `f`, `ns.f`, `this.m`. Biểu thức khác bỏ qua."""
@@ -359,6 +437,10 @@ class _Extractor:
     def _visit(self, node: ts.Node, ctx: _Ctx) -> None:
         t = node.type
         if t in _SKIP:
+            if t == "type_alias_declaration":
+                name = _text(node.child_by_field_name("name"))
+                if name:
+                    self.out.type_aliases.add(name)
             return
         if t == "import_statement":
             self._import(node)
@@ -387,6 +469,9 @@ class _Extractor:
             for d in node.named_children:
                 if d.type == "variable_declarator":
                     self._declarator(d, ctx)
+        elif t == "assignment_expression":
+            if not self._assignment(node, ctx):
+                self._children(node, ctx)
         elif t == "call_expression":
             self._call(node, ctx)
         elif t == "new_expression":
@@ -584,11 +669,31 @@ class _Extractor:
             if value.type == "class":
                 self._class(value, ctx, name, [])
                 return
-        _pattern_names(name_node, ctx.frames[-1].locals)
+            wrapped = _wrapped_function(value)
+            if wrapped is not None:
+                self._wrapper(name, node, value, wrapped, ctx)
+                return
+            at_module = ctx.frames[-1] is self.module
+            obj = _object_value(value)
+            if at_module and obj is not None and node.child_by_field_name("type") is None and (
+                    _has_members(obj)):
+                self._object(name, node, obj, ctx)
+                return
+            if at_module and value.type == "assignment_expression" and self._assignment(
+                    value, ctx, alias=(name, node)):
+                return
+        names: set[str] = set()
+        _pattern_names(name_node, names)
+        frame = ctx.frames[-1]
+        frame.locals |= names
+        typed: tuple[str, str] | None = None
         if name_node.type == "identifier":
             annotated = type_text(node.child_by_field_name("type"))
             typed = (annotated, VIA_ANNOTATION) if annotated else _assigned_type(value)
-            ctx.frames[-1].set_type(_text(name_node), typed)
+            frame.set_type(_text(name_node), typed)
+        root = self._root(value, ctx) if typed is None else None
+        for n in names:
+            frame.set_origin(n, root)
         if value is not None:
             self._visit(value, ctx)
 
@@ -625,6 +730,203 @@ class _Extractor:
             else:  # require trong hàm: chỉ vẽ cạnh IMPORTS, tên là giá trị cục bộ
                 ctx.frames[-1].locals.add(local)
         return True
+
+    # --- giai đoạn 3 (T11): hàm bọc, object literal, CommonJS ------------------------------
+
+    def _wrapper(self, name: str, decl: ts.Node, value: ts.Node,
+                 wrapped: tuple[ts.Node, list[ts.Node]], ctx: _Ctx) -> None:
+        """`const X = memo(() => ...)`: FUNCTION `X` có thân là hàm bên trong. Lời gọi tới hàm
+        bọc (`memo`, `forwardRef`...) vẫn được ghi như lời gọi thường."""
+        fn, calls = wrapped
+        for call in calls:
+            callee = call.child_by_field_name("function")
+            path = _member_path(callee) if callee is not None else None
+            self._record(call, CALL, path, path[-1] if path else "", ctx)
+            args = call.child_by_field_name("arguments")
+            for a in (args.named_children[1:] if args is not None else []):
+                self._visit(a, ctx)  # mảng phụ thuộc của useCallback, hàm so sánh của memo
+        qual = self._add_def(name, F_FUNCTION, decl, ctx)
+        self._function(fn, ctx, qual)
+
+    def _object(self, name: str, decl: ts.Node, obj: ts.Node, ctx: _Ctx, *,
+                qualname: str | None = None, register: bool = True, depth: int = 0) -> str:
+        """Object literal có thuộc tính là hàm: định nghĩa F_OBJECT `name` (không thành node) và
+        FUNCTION `name.f` cho mỗi thuộc tính là hàm; object lồng tối đa 3 cấp."""
+        qual = self._add_def(name, F_OBJECT, decl, ctx, register=register, qualname=qualname)
+        d = self._def(qual)
+        if d is None or d.form != F_OBJECT or d.line != _line(decl):
+            self._visit(obj, ctx)
+            return qual
+        for c in obj.named_children:
+            t = c.type
+            if t == "shorthand_property_identifier":
+                d.aliases.setdefault(_text(c), _text(c))
+            elif t == "method_definition":
+                key = _member_name(c.child_by_field_name("name"))
+                if key:
+                    self._member_fn(qual, key, c, c, ctx)
+                else:
+                    self._function(c, replace(ctx, cls=None), None)
+            elif t == "pair":
+                key = _member_name(c.child_by_field_name("key"))
+                v = _unparen(c.child_by_field_name("value"))
+                if v is None:
+                    continue
+                if key is None:
+                    self._visit(v, ctx)
+                elif v.type in _FUNCTIONS:
+                    self._member_fn(qual, key, c, v, ctx)
+                elif v.type == "object" and depth < 2 and _has_members(v):
+                    self._object(key, c, v, ctx, qualname=f"{qual}.{key}", register=False,
+                                 depth=depth + 1)
+                elif v.type == "identifier":
+                    d.aliases.setdefault(key, _text(v))
+                else:
+                    self._visit(v, ctx)
+            else:
+                self._visit(c, ctx)
+        return qual
+
+    def _member_fn(self, owner: str, key: str, decl: ts.Node, fn: ts.Node, ctx: _Ctx, *,
+                   form: str = F_FUNCTION, parent: str | None = None,
+                   cls: str | None = None) -> str:
+        """Hàm là thuộc tính của `owner` (object, hàm hoặc class): định nghĩa `owner.key`."""
+        qual = f"{owner}.{key}"
+        self._add_def(key, form, decl, replace(ctx, parent=parent), register=False,
+                      qualname=qual, is_static=form == F_METHOD and cls is None)
+        d = self._def(qual)
+        if d is not None and d.line == _line(decl):
+            d.prop = True
+        if cls is None and fn.type != "arrow_function":
+            # `obj.f = function () { this.g() }`: `this` thường là chính `obj` (ước lượng; sai
+            # khi hàm được gọi với `call`/`apply` hoặc gán sang object khác).
+            od = self._def(owner)
+            cls = owner if od is not None and od.form == F_OBJECT else None
+        self._function(fn, ctx, qual, cls=cls, is_method=cls is not None)
+        return qual
+
+    def _assignment(self, node: ts.Node, ctx: _Ctx,
+                    alias: tuple[str, ts.Node] | None = None) -> bool:
+        """Phép gán cấp module tạo định nghĩa hoặc export (T11 c, d). Trả False nếu không phải
+        dạng nào dưới đây, để duyệt như biểu thức thường:
+        - `module.exports = X`, `exports = module.exports = X`, `export = X`;
+        - `exports.f = ...`, `module.exports.f = ...`;
+        - `X.f = function` với X là hàm, class hoặc biến cấp module: FUNCTION `X.f`;
+        - `X.prototype.m = function` với X là hàm hoặc class: METHOD `X.m`.
+        `alias`: tên và declarator khi phép gán là giá trị của `var app = module.exports = {}`.
+        """
+        if ctx.frames[-1] is not self.module:
+            return False
+        targets: list[tuple[str, ...]] = []
+        value: ts.Node | None = node
+        while value is not None and value.type == "assignment_expression":
+            left = value.child_by_field_name("left")
+            path = _member_path(left) if left is not None else None
+            if path is None:
+                return False
+            targets.append(path)
+            value = _unparen(value.child_by_field_name("right"))
+        if value is None or not targets:
+            return False
+        if any(p in (("module", "exports"), ("exports",)) for p in targets):
+            self._module_export(value, node, ctx, alias)
+            return True
+        if alias is not None or len(targets) != 1:
+            return False
+        path = targets[0]
+        if path[0] == "exports" and len(path) == 2 or path[:2] == ("module", "exports") and (
+                len(path) == 3):
+            self._named_export(path[-1], value, node, ctx)
+            return True
+        if value.type not in _FUNCTIONS or path[0] in _NOT_OWNERS:
+            return False
+        if len(path) == 2:
+            owner = self._owner(path[0], node, ctx)
+            if owner is None:
+                return False
+            od = self._def(owner)
+            parent = owner if od is not None and od.form in (F_FUNCTION, F_CLASS) else None
+            self._member_fn(owner, path[1], node, value, ctx, parent=parent)
+            return True
+        if len(path) == 3 and path[1] == "prototype":
+            owner = self.module.defs.get(path[0])
+            od = self._def(owner) if owner is not None else None
+            if owner is None or od is None or od.form not in (F_FUNCTION, F_CLASS):
+                return False
+            self._member_fn(owner, path[2], node, value, ctx, form=F_METHOD, parent=owner,
+                            cls=owner)
+            return True
+        return False
+
+    def _owner(self, name: str, node: ts.Node, ctx: _Ctx) -> str | None:
+        """Định nghĩa cấp module nhận thuộc tính `name.f = function`. Biến cấp module chưa là
+        định nghĩa (`var res = Object.create(...)`) được đổi thành F_OBJECT."""
+        qual = self.module.defs.get(name)
+        if qual is not None:
+            d = self._def(qual)
+            return qual if d is not None and d.form in (F_FUNCTION, F_CLASS, F_OBJECT) else None
+        if name not in self.module.locals or name in self.module.types:
+            return None
+        return self._add_def(name, F_OBJECT, node, ctx)
+
+    def _module_export(self, value: ts.Node, node: ts.Node, ctx: _Ctx,
+                       alias: tuple[str, ts.Node] | None) -> None:
+        """`module.exports = <value>` (gồm `var app = module.exports = <value>`)."""
+        spec = _require_specifier(value)
+        if spec is not None:
+            self.out.imports.append(TsImport(spec, REQUIRE, _line(value)))
+            self.out.exports.append(TsExport(MODULE_EXPORTS, specifier=spec,
+                                             imported=NAMESPACE))
+            if alias is not None:
+                self.module.locals.add(alias[0])
+            return
+        local: str | None = None
+        if value.type == "identifier":
+            local = _text(value)
+            if alias is not None:
+                self.module.locals.add(alias[0])
+        elif value.type in _FUNCTIONS:
+            local = alias[0] if alias is not None else (
+                _text(value.child_by_field_name("name")) or MODULE_EXPORTS)
+            qual = self._add_def(local, F_FUNCTION, alias[1] if alias else value, ctx)
+            self._function(value, ctx, qual)
+        elif value.type == "class":
+            local = alias[0] if alias is not None else (
+                _text(value.child_by_field_name("name")) or MODULE_EXPORTS)
+            self._class(value, ctx, local, [])
+        elif value.type == "object":
+            local = alias[0] if alias is not None else MODULE_EXPORTS
+            self._object(local, alias[1] if alias else node, value, ctx)
+        else:
+            if alias is not None:
+                self.module.locals.add(alias[0])
+                local = alias[0]
+            self._visit(value, ctx)
+        self.out.exports.append(TsExport(MODULE_EXPORTS, local=local))
+
+    def _named_export(self, name: str, value: ts.Node, node: ts.Node, ctx: _Ctx) -> None:
+        """`exports.f = <value>`, `module.exports.f = <value>`."""
+        spec = _require_specifier(value)
+        if spec is not None:
+            self.out.imports.append(TsImport(spec, REQUIRE, _line(value)))
+            self.out.exports.append(TsExport(name, specifier=spec, imported=NAMESPACE))
+            return
+        local: str | None = None
+        qual = f"exports.{name}"
+        if value.type == "identifier":
+            local = _text(value)
+        elif value.type in _FUNCTIONS:
+            self._add_def(name, F_FUNCTION, node, ctx, register=False, qualname=qual)
+            self.module.defs.setdefault(qual, qual)
+            self._function(value, ctx, qual)
+            local = qual
+        elif value.type == "object" and _has_members(value):
+            self._object(name, node, value, ctx, qualname=qual, register=False)
+            self.module.defs.setdefault(qual, qual)
+            local = qual
+        else:
+            self._visit(value, ctx)
+        self.out.exports.append(TsExport(name, local=local))
 
     # --- import, export --------------------------------------------------------------------
 
@@ -721,7 +1023,14 @@ class _Extractor:
                         exported = _member_name(alias) if alias is not None else name
                         if name and exported:
                             exports.append(TsExport(exported, local=name))
-            else:  # `export = X` (giai đoạn 3) và dạng khác: chỉ lấy lời gọi bên trong
+            elif any(c.type == "=" for c in node.children) and node.named_children:
+                # `export = X` của TS: giống `module.exports = X` (T11).
+                target = _unparen(node.named_children[-1])
+                if target is not None and target.type == "identifier":
+                    exports.append(TsExport(MODULE_EXPORTS, local=_text(target)))
+                else:
+                    self._children(node, ctx)
+            else:  # dạng khác: chỉ lấy lời gọi bên trong
                 self._children(node, ctx)
         if ctx.module_level:
             self.out.exports.extend(exports)
@@ -776,6 +1085,7 @@ class _Extractor:
         if fn is None:
             self._children(node, ctx)
             return
+        fn = _unwrap_generic_callee(node, fn)
         if fn.type == "import":  # `import("m")`
             spec = _first_literal(args)
             if spec is not None:
@@ -802,9 +1112,9 @@ class _Extractor:
                     else None
                 obj = fn.child_by_field_name("object") if fn.type == "member_expression" \
                     else None
-                recv = _assigned_type(obj) if obj is not None and obj.type == "new_expression" \
-                    else None
-                self._record(node, CALL, None, _text(prop), ctx, recv)
+                recv = _assigned_type(obj) if obj is not None else None
+                root = self._root(obj, ctx) if recv is None else None
+                self._record(node, CALL, None, _text(prop), ctx, recv, root)
                 self._visit(fn, ctx)
         if args is not None:
             for a in args.named_children:
@@ -874,6 +1184,85 @@ class _Extractor:
 def _clean(title: str) -> str:
     """Tiêu đề trong qualname: bỏ `::` (dấu phân cách file và tên trong ID node)."""
     return " ".join(title.replace("::", ":").split())
+
+
+# Hàm bọc một component hoặc callback mà không đổi ý nghĩa của nó (T11 a, trả lời T8). Gọi
+# trực tiếp (`memo(...)`) hoặc qua `React.` (`React.forwardRef(...)`).
+_WRAPPERS = frozenset({"memo", "forwardRef", "observer", "useCallback"})
+_MAX_WRAP_DEPTH = 3
+# Tên không nhận thuộc tính kiểu `X.f = function` (T11 d).
+_NOT_OWNERS = frozenset({"module", "exports", "this", "window", "global", "globalThis", "self",
+                         "document", "process", "console"})
+
+
+def _unparen(node: ts.Node | None) -> ts.Node | None:
+    while node is not None and node.type == "parenthesized_expression" and node.named_children:
+        node = node.named_children[0]
+    return node
+
+
+def _wrapped_function(value: ts.Node) -> tuple[ts.Node, list[ts.Node]] | None:
+    """`memo(() => ...)`, `React.memo(forwardRef(function X() {}))`: (hàm bên trong, các lời
+    gọi hàm bọc từ ngoài vào trong). None nếu không phải dạng này."""
+    calls: list[ts.Node] = []
+    node: ts.Node | None = value
+    while node is not None and node.type == "call_expression" and len(calls) < _MAX_WRAP_DEPTH:
+        fn = node.child_by_field_name("function")
+        path = _member_path(_unwrap_generic_callee(node, fn)) if fn is not None else None
+        if path is None or path[-1] not in _WRAPPERS or (len(path) > 1 and path != (
+                "React", path[-1])):
+            return None
+        calls.append(node)
+        args = node.child_by_field_name("arguments")
+        node = _unparen(next((a for a in args.named_children if a.type != "comment"), None)
+                        if args is not None else None)
+        if node is not None and node.type in _FUNCTIONS:
+            return node, calls
+    return None
+
+
+def _object_value(value: ts.Node) -> ts.Node | None:
+    """Object literal được gán, kể cả `{...} as const` và `{...} satisfies T`."""
+    node = _unparen(value)
+    if node is not None and node.type in ("as_expression", "satisfies_expression"):
+        # `as const`: chữ `const` là token không có tên, nên chỉ còn một con có tên.
+        is_const = node.type == "as_expression" and any(c.type == "const" for c in node.children)
+        if node.type == "as_expression" and not is_const:
+            return None
+        node = _unparen(node.named_children[0]) if node.named_children else None
+    return node if node is not None and node.type == "object" else None
+
+
+def _has_members(obj: ts.Node, depth: int = 0) -> bool:
+    """Object có thuộc tính là hàm, là tên (`{ f }`, `{ get: getUser }`) hoặc object lồng có
+    các thuộc tính đó. Object chỉ chứa dữ liệu thì không thành F_OBJECT."""
+    for c in obj.named_children:
+        if c.type in ("method_definition", "shorthand_property_identifier"):
+            return True
+        if c.type == "pair":
+            v = _unparen(c.child_by_field_name("value"))
+            if v is None:
+                continue
+            if v.type in _FUNCTIONS or v.type == "identifier":
+                return True
+            if v.type == "object" and depth < 2 and _has_members(v, depth + 1):
+                return True
+    return False
+
+
+def _unwrap_generic_callee(call: ts.Node, fn: ts.Node) -> ts.Node:
+    """Grammar TS parse `await a.m<T>()` và `!a.m<T>()` thành lời gọi có `function` là cả
+    `await a.m` hoặc `!a.m` (tìm ra khi chấm tập kiểm tra lần 1). Toán tử thật ra áp lên kết quả
+    lời gọi, nên bỏ nó đi để lấy biểu thức được gọi."""
+    if call.child_by_field_name("type_arguments") is None:
+        return fn
+    while fn.type in ("await_expression", "unary_expression"):
+        inner = (fn.child_by_field_name("argument") if fn.type == "unary_expression"
+                 else (fn.named_children[0] if fn.named_children else None))
+        if inner is None:
+            break
+        fn = inner
+    return fn
 
 
 def _first_literal(args: ts.Node | None) -> str | None:

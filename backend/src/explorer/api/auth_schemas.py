@@ -68,6 +68,8 @@ class MeOut(BaseModel):
     # Giao diện đưa thẳng tới bước kết nối ngay sau đăng nhập
     # (docs/design/github-private-repos-plan.md).
     github_connect_required: bool = False
+    # Đường dẫn ảnh đại diện (kèm số phiên bản để trình duyệt tải lại khi đổi); None: chưa đặt.
+    avatar_url: str | None = None
     # Tài khoản do công ty Enterprise cấp (khoá vào một công ty) hay tài khoản cá nhân.
     account_kind: Literal["personal", "managed"] = "personal"
     # Đang dùng mật khẩu tạm: giao diện bắt đổi mật khẩu trước khi dùng workspace.

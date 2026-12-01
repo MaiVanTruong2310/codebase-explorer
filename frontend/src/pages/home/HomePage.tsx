@@ -102,12 +102,12 @@ export function HomePage() {
 
               <div className="site-cluster">
                 <ButtonLink
-                  to="/app?demo=1"
+                  to="/register"
                   variant="primary"
                   size="lg"
                   rightIcon={<ArrowRightIcon size={17} />}
                 >
-                  Thử Demo Sandbox
+                  Bắt đầu miễn phí
                 </ButtonLink>
                 <ButtonLink to="/docs" variant="secondary" size="lg">
                   Đọc tài liệu
@@ -445,17 +445,17 @@ export function HomePage() {
             <div className="site-stack site-stack--sm ce-cta-copy">
               <h2 className="site-h2">Xem codebase của bạn dưới dạng bản đồ</h2>
               <p className="site-lead">
-                Mở Demo Sandbox để thử đồ thị 3 cột ngay, không cần cài đặt.
+                Tạo tài khoản Starter miễn phí và quét repo đầu tiên của bạn.
               </p>
             </div>
             <div className="site-cluster">
               <ButtonLink
-                to="/app?demo=1"
+                to="/register"
                 variant="primary"
                 size="lg"
                 rightIcon={<ArrowRightIcon size={16} />}
               >
-                Thử Demo Sandbox
+                Bắt đầu miễn phí
               </ButtonLink>
               <ButtonLink to="/pricing" variant="secondary" size="lg">
                 Xem bảng giá

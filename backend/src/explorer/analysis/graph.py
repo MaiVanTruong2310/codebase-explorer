@@ -65,7 +65,10 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 7: thêm TypeScript/JavaScript (file, node, cạnh mới). Đồ thị Python và Java không đổi.
 # 8: TS/JS suy kiểu receiver, gọi qua interface, REFERENCES, điểm vào Next.js (decorator giả
 #    `next:*`). Đồ thị Python và Java không đổi.
-PIPELINE_VERSION = "8"
+# 9: TS/JS giai đoạn 3: node cho hàm bọc, object literal, CommonJS, `X.prototype.m`; workspace
+#    `package.json` và decorator giả `package:export`; OVERRIDES; sửa lời gọi generic sau
+#    `await`. Đồ thị Python và Java không đổi.
+PIPELINE_VERSION = "9"
 
 PYTHON = "python"
 JAVA = "java"

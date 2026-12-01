@@ -28,7 +28,6 @@ import {
 } from "../../features/auth/AuthBackdrop";
 import { AuthShowcase } from "../../features/auth/AuthShowcase";
 import { FormCardDecor } from "../../features/auth/FormCardDecor";
-import { DemoQuickLogin } from "../../features/auth/DemoQuickLogin";
 import {
   CONSOLE_PATHS,
   resolvePostAuthTarget,
@@ -258,9 +257,6 @@ export function LoginPage() {
             <FormCardDecor progress={backdropProgress} complete={completed} />
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
-                <Badge variant="accent" size="sm" dot>
-                  Beta
-                </Badge>
                 {step === "mfa" ? (
                   <Badge variant="warn" size="sm">
                     Bước 2/2: MFA
@@ -432,8 +428,6 @@ export function LoginPage() {
                         <span>{ssoNotice}</span>
                       </div>
                     ) : null}
-
-                    <DemoQuickLogin onSuccess={() => finishLogin()} />
                   </>
                 ) : (
                   <form className="ce-auth-form" onSubmit={handleMfaSubmit} noValidate>

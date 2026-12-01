@@ -18,6 +18,7 @@ from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..auth.rbac import is_admin, is_owner
 from ..auth.sessions import COOKIE_NAME, now, resolve_session
 from ..billing.contracts import limits_for
+from ..billing.period import expire_if_due
 from ..core.config import get_settings
 from ..core.plans import PlanLimits
 from ..mail import Mailer
@@ -103,8 +104,12 @@ def get_principal(account: AccountDep, session: SessionDep) -> Principal:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "password_change_required")
     # Enterprise: hợp đồng hết hạn, bắt buộc MFA, hạn phiên (auth/policy.py).
     enforce_workspace_access(session, account.tenant, account.user, account.session, now())
-    if account.session is not None and note_access(session, account.session, account.tenant,
-                                                   now()):
+    # Quá hạn gia hạn thì về Starter trước khi dùng gói (billing/period.py). Thường chỉ là một
+    # phép so sánh ngày trong bộ nhớ, không truy vấn thêm.
+    expired = expire_if_due(session, account.tenant, now())
+    noted = account.session is not None and note_access(session, account.session,
+                                                        account.tenant, now())
+    if expired or noted:
         session.commit()
     return Principal(account.user, account.tenant, account.session, account.membership)
 

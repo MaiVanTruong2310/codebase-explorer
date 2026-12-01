@@ -103,9 +103,6 @@ export function InteractiveGraphPreview() {
         <div className="ce-gp-title-wrap">
           <NetworkIcon size={16} />
           <span>payments-core &bull; AST Preview</span>
-          <Badge variant="neutral" size="sm">
-            Demo
-          </Badge>
         </div>
 
         <div className="ce-gp-modes" role="group" aria-label="Chế độ đồ thị xem trước">
