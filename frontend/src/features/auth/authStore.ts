@@ -154,97 +154,17 @@ const KEY_SESSIONS = "ce.auth.sessions";
 const KEY_REPO_ACCESS = "ce.auth.repoAccess";
 /** tenantId -> gói đang dùng. Trước đây gói là một giá trị chung cho mọi workspace. */
 const KEY_TENANT_PLANS = "ce.auth.tenantPlans";
-const SEEDED_TENANT_PLANS: Record<string, TenantPlan> = {
-  "tenant-acme": {
-    plan: "pro",
-    cycle: "monthly",
-    priceVersion: 1,
-    since: "2026-01-15T08:00:00.000Z",
-  },
-};
+/**
+ * Trước đây có hai tài khoản demo (kèm mật khẩu) nạp sẵn vào bundle và localStorage. Đã gỡ;
+ * các id này chỉ còn dùng để dọn dữ liệu cũ trong trình duyệt từng nạp chúng.
+ */
+const LEGACY_DEMO_USER_IDS: ReadonlySet<string> = new Set(["usr-admin-acme", "usr-dev-acme"]);
+const LEGACY_DEMO_TENANT_ID = "tenant-acme";
 
-const SEEDED_USERS: MockUser[] = [
-  {
-    id: "usr-admin-acme",
-    email: "admin@acme.vn",
-    password: "Demo@1234",
-    name: "Nguyễn Minh Quản",
-    role: "admin",
-    tenantId: "tenant-acme",
-    tenantName: "Acme Tech Vietnam",
-    tenantSlug: "acme-tech",
-    jobTitle: "Platform Engineering Lead",
-    mfaEnabled: false,
-    recoveryCodes: ["ACME-4821", "ACME-9034", "ACME-1178", "ACME-6542"],
-    createdAt: "2026-01-15T08:00:00.000Z",
-  },
-  {
-    id: "usr-dev-acme",
-    email: "dev@acme.vn",
-    password: "Demo@1234",
-    name: "Trần Hải Đăng",
-    role: "developer",
-    tenantId: "tenant-acme",
-    tenantName: "Acme Tech Vietnam",
-    tenantSlug: "acme-tech",
-    jobTitle: "Senior Python Engineer",
-    mfaEnabled: false,
-    recoveryCodes: ["DEVX-3109", "DEVX-7422", "DEVX-5580", "DEVX-8913"],
-    createdAt: "2026-02-01T08:00:00.000Z",
-  },
-];
-
-const SEEDED_TOKENS: MockMcpToken[] = [
-  {
-    id: "tok-claude-local",
-    name: "Claude Code Workstation",
-    prefix: "ce_mcp_live_8a3f92c1••••",
-    scope: "read:graph",
-    createdAt: "2026-03-10T09:30:00.000Z",
-    lastUsedAt: "2026-11-16T14:20:00.000Z",
-    ownerId: "usr-admin-acme",
-    tenantId: "tenant-acme",
-  },
-];
-
-const SEEDED_SESSIONS: MockDeviceSession[] = [
-  {
-    id: "sess-current",
-    device: "Chrome trên Windows 11",
-    location: "Hà Nội, VN",
-    ip: "103.21.148.12",
-    lastActive: "Đang hoạt động",
-    current: true,
-    userId: "usr-admin-acme",
-  },
-  {
-    id: "sess-cli",
-    device: "Claude Code MCP Client",
-    location: "TP. Hồ Chí Minh, VN",
-    ip: "14.232.164.88",
-    lastActive: "2 giờ trước",
-    current: false,
-    userId: "usr-admin-acme",
-  },
-  {
-    id: "sess-dev-current",
-    device: "Firefox trên Ubuntu 24.04",
-    location: "Đà Nẵng, VN",
-    ip: "113.161.72.40",
-    lastActive: "Đang hoạt động",
-    current: true,
-    userId: "usr-dev-acme",
-  },
-  {
-    id: "sess-dev-laptop",
-    device: "Chrome trên macOS",
-    location: "Đà Nẵng, VN",
-    ip: "113.161.72.41",
-    lastActive: "Hôm qua",
-    current: false,
-    userId: "usr-dev-acme",
-  },
-];
+const SEEDED_TENANT_PLANS: Record<string, TenantPlan> = {};
+const SEEDED_USERS: MockUser[] = [];
+const SEEDED_TOKENS: MockMcpToken[] = [];
+const SEEDED_SESSIONS: MockDeviceSession[] = [];
 
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
 
@@ -431,7 +351,6 @@ interface AuthState {
   tenantPlans: Record<string, TenantPlan>;
   login: (email: string, password: string, remember?: boolean) => AuthResult;
   completeMfaLogin: (email: string, otp: string, remember?: boolean) => AuthResult;
-  loginDemo: (role: UserRole) => AuthSession;
   register: (payload: RegisterPayload) => AuthResult;
   resetPassword: (email: string, newPassword: string) => { ok: true } | { ok: false; error: string };
   updateProfile: (
@@ -515,24 +434,28 @@ function generateTempPassword(): string {
   return `Ce-${generateRandomHex(8)}A7!`;
 }
 
-const initialUsers = readJson<MockUser[]>(KEY_USERS, SEEDED_USERS, isMockUserArray);
-if (typeof window !== "undefined" && !window.localStorage.getItem(KEY_USERS)) {
+const storedUsers = readJson<MockUser[]>(KEY_USERS, SEEDED_USERS, isMockUserArray);
+const initialUsers = storedUsers.filter((u) => !LEGACY_DEMO_USER_IDS.has(u.id));
+if (
+  typeof window !== "undefined" &&
+  (!window.localStorage.getItem(KEY_USERS) || initialUsers.length !== storedUsers.length)
+) {
   writeJson(KEY_USERS, initialUsers);
 }
 
-// Dữ liệu lưu từ bản cũ chưa có chủ: token cũ coi là của admin mẫu; danh sách phiên cũ
-// (dùng chung cho mọi người) được thay bằng phiên mẫu theo từng người.
+// Token và phiên của tài khoản demo cũ bị bỏ; token lưu từ bản cũ chưa có chủ cũng bỏ vì
+// trước đây chúng được coi là của admin demo.
 const initialTokens = readJson<MockMcpToken[]>(
   KEY_TOKENS,
   SEEDED_TOKENS,
   isMockMcpTokenArray,
-).map((t) => (t.ownerId ? t : { ...t, ownerId: "usr-admin-acme", tenantId: "tenant-acme" }));
+).filter((t) => t.ownerId && !LEGACY_DEMO_USER_IDS.has(t.ownerId));
 const storedSessions = readJson<MockDeviceSession[]>(
   KEY_SESSIONS,
   SEEDED_SESSIONS,
   isMockDeviceSessionArray,
 );
-const initialSessions = storedSessions.some((s) => !s.userId) ? SEEDED_SESSIONS : storedSessions;
+const initialSessions = storedSessions.filter((s) => s.userId && !LEGACY_DEMO_USER_IDS.has(s.userId));
 const initialRepoAccess = readJson<Record<string, string[]>>(
   KEY_REPO_ACCESS,
   {},
@@ -545,14 +468,21 @@ const initialPlanPref = readJson<PlanPreference>(
   { plan: "pro", cycle: "monthly" },
   isPlanPreference,
 );
-const initialSession = readJson<AuthSession | null>(KEY_SESSION, null, isAuthSessionOrNull);
-const initialTenantPlans = readJson<Record<string, TenantPlan>>(
+const storedSession = readJson<AuthSession | null>(KEY_SESSION, null, isAuthSessionOrNull);
+// Phiên đăng nhập bằng tài khoản demo cũ không còn hiệu lực.
+const initialSession =
+  storedSession && LEGACY_DEMO_USER_IDS.has(storedSession.userId) ? null : storedSession;
+if (typeof window !== "undefined" && storedSession && !initialSession) {
+  window.localStorage.removeItem(KEY_SESSION);
+}
+const storedTenantPlans = readJson<Record<string, TenantPlan>>(
   KEY_TENANT_PLANS,
   SEEDED_TENANT_PLANS,
   (v): v is Record<string, TenantPlan> =>
     isPlainObject(v) &&
     Object.values(v).every((t) => isPlainObject(t) && isPlanPreference(t)),
 );
+const { [LEGACY_DEMO_TENANT_ID]: _legacyDemoPlan, ...initialTenantPlans } = storedTenantPlans;
 
 /** Gói của workspace trong phiên; workspace chưa có bản ghi thì dùng lựa chọn đã lưu. */
 function planFieldsFor(
@@ -566,7 +496,7 @@ function planFieldsFor(
 /** Kho xác thực & không gian làm việc mô phỏng phía client (Zustand + localStorage). */
 export const useAuthStore = create<AuthState>((set, get) => ({
   session: initialSession,
-  users: initialUsers.length > 0 ? initialUsers : SEEDED_USERS,
+  users: initialUsers,
   tokens: initialTokens,
   selectedPlan: initialPlanPref.plan,
   billingCycle: initialPlanPref.cycle,
@@ -612,23 +542,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     writeJson(KEY_SESSION, session);
     set({ session, ...planFieldsFor(get().tenantPlans, session.tenantId) });
     return { ok: true, session, mfaRequired: false };
-  },
-
-  loginDemo: (role) => {
-    const targetEmail = role === "admin" ? "admin@acme.vn" : "dev@acme.vn";
-    const users = get().users;
-    let user = users.find((u) => u.email.toLowerCase() === targetEmail);
-    if (!user) {
-      const seed = SEEDED_USERS.find((u) => u.role === role) ?? SEEDED_USERS[0];
-      user = seed;
-      const nextUsers = [...users, seed];
-      writeJson(KEY_USERS, nextUsers);
-      set({ users: nextUsers });
-    }
-    const session = toSession(user, true);
-    writeJson(KEY_SESSION, session);
-    set({ session, ...planFieldsFor(get().tenantPlans, session.tenantId) });
-    return session;
   },
 
   register: (payload) => {
