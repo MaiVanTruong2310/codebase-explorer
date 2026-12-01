@@ -158,7 +158,7 @@ export const PRICING_TIERS: PricingTier[] = [
       { text: "Mọi tính năng của Pro, không giới hạn số repo" },
       { text: "Hỗ trợ ưu tiên, phản hồi ≤ 8 giờ làm việc" },
       { text: "Nhiều thành viên chung một workspace" },
-      { text: "Phân quyền Admin / Developer / Read-only, quyền xem theo repo" },
+      { text: "Chủ nhà và thành viên cùng hợp tác, quyền xem theo repo" },
       { text: "Cập nhật realtime khi có push (SSE)", planned: true },
       { text: "MCP token nhóm theo scope", planned: true },
     ],
@@ -303,10 +303,10 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
       {
         criterion: "MFA & SSO doanh nghiệp",
         planned: true,
-        starter: "Tùy chọn MFA",
-        pro: "MFA",
-        teams: "MFA bắt buộc",
-        enterprise: "MFA + SSO",
+        starter: "MFA tùy chọn",
+        pro: "MFA tùy chọn",
+        teams: "MFA tùy chọn",
+        enterprise: "MFA bắt buộc + SSO",
       },
       {
         criterion: "AWS KMS BYOK",

@@ -23,6 +23,8 @@ export const OPS_PATHS = {
   login: "/ops/login",
   home: "/ops",
   tenants: "/ops/tenants",
+  companies: "/ops/companies",
+  leads: "/ops/leads",
   pricing: "/ops/pricing",
   planRequests: "/ops/plan-requests",
   audit: "/ops/audit",
@@ -35,6 +37,8 @@ const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as con
 const NAV = [
   { to: OPS_PATHS.home, label: "Tổng quan", icon: <LayersIcon size={16} /> },
   { to: OPS_PATHS.tenants, label: "Công ty", icon: <BuildingIcon size={16} /> },
+  { to: OPS_PATHS.leads, label: "Yêu cầu tư vấn", icon: <ClockIcon size={16} /> },
+  { to: OPS_PATHS.companies, label: "Công ty Enterprise", icon: <BuildingIcon size={16} /> },
   { to: OPS_PATHS.pricing, label: "Bảng giá", icon: <CreditCardIcon size={16} /> },
   { to: OPS_PATHS.planRequests, label: "Duyệt nâng gói", icon: <CreditCardIcon size={16} /> },
   { to: OPS_PATHS.audit, label: "Nhật ký thao tác", icon: <ClockIcon size={16} /> },

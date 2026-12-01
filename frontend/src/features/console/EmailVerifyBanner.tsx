@@ -9,12 +9,13 @@ import { apiErrorMessage, authApi } from "../auth/remoteAuth";
  * được workspace của mình, nhưng chưa nhận được lời mời vào workspace khác (backend
  * auth/email_flow.py), nên nhắc nhẹ thay vì chặn.
  */
-export function EmailVerifyBanner() {
+export function EmailVerifyBanner({ hidden = false }: { hidden?: boolean }) {
   const session = useAuthStore((s) => s.session);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
-  if (session?.source !== "api" || session.emailVerified !== false) return null;
+  // Tài khoản do công ty cấp không dùng lời mời nên không cần nhắc xác minh email.
+  if (session?.source !== "api" || session.emailVerified !== false || hidden) return null;
 
   function resend() {
     setSending(true);

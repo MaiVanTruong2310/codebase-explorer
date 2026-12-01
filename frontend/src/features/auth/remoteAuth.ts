@@ -31,6 +31,80 @@ export interface RemoteMember {
   joined_at: string | null;
   /** Email đã được chứng minh thuộc về người này (backend auth/email_flow.py). */
   email_verified: boolean;
+  /** managed: tài khoản do công ty Enterprise cấp, khoá vào một công ty. */
+  account_kind?: "personal" | "managed";
+  /** Chưa đổi mật khẩu tạm (chờ kích hoạt); `temp_password_expires_at` là hạn của nó. */
+  pending_activation?: boolean;
+  temp_password_expires_at?: string | null;
+}
+
+export type RepoRole = "viewer" | "maintainer";
+
+/** Chính sách bảo mật của công ty (khớp `PolicyOut`, backend api/routers/admin_access.py). */
+export interface CompanyPolicy {
+  require_mfa: boolean;
+  /** null: theo mặc định hệ thống. */
+  session_max_hours: number | null;
+  members_without_mfa: number;
+  contract_state: "active" | "expiring" | "grace" | "expired";
+  contract_ends_at: string | null;
+  contract_locks_at: string | null;
+}
+
+/** Domain email của công ty; bản ghi TXT chỉ có khi chưa xác minh. */
+export interface CompanyDomain {
+  domain: string;
+  verified: boolean;
+  verified_by: string | null;
+  txt_name: string | null;
+  txt_value: string | null;
+  accounts: number;
+}
+
+/** Nhóm thành viên (Enterprise); khớp `GroupOut` của backend api/routers/admin_access.py. */
+export interface AccessGroup {
+  id: string;
+  name: string;
+  description: string;
+  created_at: string;
+  member_ids: string[];
+  repos: { repo_id: string; role: RepoRole }[];
+}
+
+export interface AccessMatrix {
+  repos: { id: string; name: string; access_mode: string }[];
+  members: {
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    is_active: boolean;
+    groups: string[];
+  }[];
+  cells: { user_id: string; repo_id: string; access: RepoRole; via: string[] }[];
+  note: string;
+}
+
+/** Tài khoản vừa cấp kèm mật khẩu tạm; mật khẩu chỉ trả đúng một lần. */
+export interface MemberCredential {
+  user: RemoteMember;
+  temp_password: string;
+  expires_at: string;
+}
+
+export interface MemberCreateInput {
+  email: string;
+  name?: string;
+  job_title?: string;
+  role: InviteRole;
+  ttl_hours?: number;
+}
+
+export interface MemberBulkRow {
+  email: string;
+  ok: boolean;
+  error: string | null;
+  credential: MemberCredential | null;
 }
 
 /** Loại sự kiện của nhật ký hoạt động (khớp backend auth/audit.py::AuditAction). */
@@ -48,6 +122,19 @@ export type AuditAction =
   | "member.removed"
   | "member.left"
   | "member.login_ips_viewed"
+  | "member.account_created"
+  | "member.temp_password_issued"
+  | "group.created"
+  | "group.updated"
+  | "group.deleted"
+  | "group.member_added"
+  | "group.member_removed"
+  | "group.repo_granted"
+  | "group.repo_revoked"
+  | "audit.exported"
+  | "platform.tenant_provisioned"
+  | "platform.contract_updated"
+  | "platform.owner_reissued"
   | "invite.created"
   | "invite.revoked"
   | "invite.accepted"
@@ -155,6 +242,8 @@ export interface InvitePreview {
   name: string;
   role: InviteRole;
   tenant_name: string;
+  /** Gói của workspace (starter, pro, teams, enterprise). */
+  plan: string;
   expires_at: string;
   has_account: boolean;
 }
@@ -299,6 +388,44 @@ export const authApi = {
     }),
   removeMember: (id: string) =>
     call<void>(`/admin/users/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** Workspace Enterprise: cấp tài khoản cho nhân viên (thay cho lời mời). */
+  createManagedMember: (input: MemberCreateInput) =>
+    call<MemberCredential>("/admin/members", { method: "POST", body: JSON.stringify(input) }),
+  createManagedMembers: (members: MemberCreateInput[]) =>
+    call<{ results: MemberBulkRow[] }>("/admin/members/bulk", {
+      method: "POST",
+      body: JSON.stringify({ members }),
+    }),
+  // --- Nhóm và ma trận quyền repo (Enterprise) ---
+  groups: () => call<AccessGroup[]>("/admin/groups"),
+  createGroup: (input: { name: string; description?: string }) =>
+    call<AccessGroup>("/admin/groups", { method: "POST", body: JSON.stringify(input) }),
+  deleteGroup: (id: string) =>
+    call<void>(`/admin/groups/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  addGroupMember: (groupId: string, userId: string) =>
+    call<void>(`/admin/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`, {
+      method: "PUT",
+    }),
+  removeGroupMember: (groupId: string, userId: string) =>
+    call<void>(`/admin/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+    }),
+  grantGroupRepo: (groupId: string, repoId: string, role: RepoRole) =>
+    call<AccessGroup>(`/admin/groups/${encodeURIComponent(groupId)}/repos/${encodeURIComponent(repoId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ role }),
+    }),
+  revokeGroupRepo: (groupId: string, repoId: string) =>
+    call<void>(`/admin/groups/${encodeURIComponent(groupId)}/repos/${encodeURIComponent(repoId)}`, {
+      method: "DELETE",
+    }),
+  accessMatrix: () => call<AccessMatrix>("/admin/access-matrix"),
+  lockdownRepos: () => call<{ changed: number }>("/admin/access/lockdown", { method: "POST" }),
+  reissueMemberPassword: (id: string) =>
+    call<MemberCredential>(`/admin/users/${encodeURIComponent(id)}/temp-password`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   invites: () => call<RemoteInvite[]>("/admin/invites"),
   createInvite: (input: { email: string; role: InviteRole; name?: string }) =>
     call<RemoteInvite & { link: string; email_sent: boolean }>("/admin/invites", {
@@ -338,6 +465,32 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
+  /** Đổi mật khẩu của chính mình (cũng là cách thoát trạng thái mật khẩu tạm). */
+  changePassword: (currentPassword: string, newPassword: string) =>
+    call<void>("/me/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+  /** Cờ do backend tính, ngoài hồ sơ lưu ở trình duyệt (xem ConsoleLayout). */
+  meFlags: () =>
+    call<{
+      must_change_password?: boolean;
+      account_kind?: "personal" | "managed";
+      contract_state?: "active" | "expiring" | "grace" | "expired" | null;
+      contract_ends_at?: string | null;
+      mfa_setup_required?: boolean;
+    }>("/me"),
+  // --- Chính sách bảo mật và domain công ty (Enterprise) ---
+  policy: () => call<CompanyPolicy>("/admin/policy"),
+  setPolicy: (input: { require_mfa: boolean; session_max_hours: number | null }) =>
+    call<CompanyPolicy>("/admin/policy", { method: "PUT", body: JSON.stringify(input) }),
+  domains: () => call<CompanyDomain[]>("/admin/domains"),
+  addDomain: (domain: string) =>
+    call<CompanyDomain>("/admin/domains", { method: "POST", body: JSON.stringify({ domain }) }),
+  verifyDomain: (domain: string) =>
+    call<CompanyDomain>(`/admin/domains/${encodeURIComponent(domain)}/verify`, { method: "POST" }),
+  removeDomain: (domain: string) =>
+    call<void>(`/admin/domains/${encodeURIComponent(domain)}`, { method: "DELETE" }),
   resetPassword: (token: string, password: string) =>
     call<void>("/auth/password/reset", {
       method: "POST",

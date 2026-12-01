@@ -12,8 +12,8 @@ import { CONSOLE_PATHS } from "./consolePaths";
 const OWN_IPS_PATH = `${CONSOLE_PATHS.settings}?tab=security`;
 
 /**
- * IP đăng nhập của thành viên, theo từng người (owner/admin, workspace công ty Teams /
- * Enterprise), dữ liệu từ GET /api/admin/login-ips. Chỉ gồm IP lúc người đó làm việc trong
+ * IP đăng nhập của thành viên, theo từng người (owner/admin, workspace công ty Enterprise;
+ * Teams là nhóm hợp tác nên không có), dữ liệu từ GET /api/admin/login-ips. Chỉ gồm IP lúc người đó làm việc trong
  * workspace này; IP ở workspace khác hay tài khoản cá nhân của họ không hiện ra. Admin không
  * thấy IP của owner. Mỗi lần mở trang được ghi vào Nhật ký hoạt động, nên trang chỉ tải một
  * lần, không tự tải lại.
@@ -57,7 +57,7 @@ export function ConsoleLoginIpsPage() {
         <p className="ce-text-muted-sm">Chỉ có khi đăng nhập bằng tài khoản thật.</p>
       ) : planBlocked ? (
         <p className="ce-text-sm">
-          Chỉ workspace công ty (gói Teams hoặc Enterprise) mới xem được IP của thành viên.
+          Chỉ workspace công ty (gói Enterprise) mới xem được IP của thành viên.
           IP các phiên của chính bạn nằm ở{" "}
           <Link to={OWN_IPS_PATH}>Bảo mật &amp; MFA → Phiên đăng nhập và IP</Link>.
         </p>
