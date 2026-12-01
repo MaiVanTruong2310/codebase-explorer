@@ -1,7 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter, useSearchParams } from "../../app/router";
 import { SiteLayout } from "../../components/layout/SiteLayout";
+import {
+  AvatarContent,
+  AvatarFileError,
+  type CropRect,
+  getInitials,
+  loadAvatarImage,
+  renderAvatar,
+} from "../../components/ui/Avatar";
+import { AvatarCropDialog } from "../../components/ui/AvatarCropDialog";
 import { Badge } from "../../components/ui/Badge";
 import { Button, ButtonLink } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
@@ -38,6 +47,7 @@ import {
   type PlanId,
   useAuthStore,
 } from "../../features/auth/authStore";
+import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { type ThemePreference, useThemeStore } from "../../features/auth/themeStore";
 import { CONSOLE_PATHS } from "../../features/console/consolePaths";
 import {
@@ -79,13 +89,6 @@ const MOCK_MFA_CODE = "246810";
 
 
 const ROLE_LABEL = { admin: "Admin", developer: "Developer" } as const;
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "CE";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
-}
 
 function formatDateTime(iso: string): string {
   const parsed = Date.parse(iso);
@@ -165,6 +168,9 @@ function buildMcpSnippet(client: McpClientKind, tenantSlug: string, tokenSample:
 export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { navigate } = useRouter();
   const [searchParams, setSearchParams] = useSearchParams();
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [cropImage, setCropImage] = useState<HTMLImageElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const session = useAuthStore((s) => s.session);
   const users = useAuthStore((s) => s.users);
@@ -283,6 +289,51 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     logout();
     toast.info("Đã đăng xuất khỏi phiên làm việc.");
     navigate("/");
+  }
+
+  /** Chọn file xong thì mở hộp thoại cắt; ảnh chỉ được gửi lên khi bấm Lưu. */
+  async function handleAvatarFile(file: File | undefined) {
+    if (!file || avatarBusy) return;
+    try {
+      setCropImage(await loadAvatarImage(file));
+    } catch (err) {
+      toast.error(err instanceof AvatarFileError ? err.message : authErrorMessage(err));
+    } finally {
+      if (avatarInputRef.current) avatarInputRef.current.value = "";
+    }
+  }
+
+  async function handleAvatarCrop(crop: CropRect) {
+    if (!cropImage || avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const image = await renderAvatar(cropImage, crop);
+      const me = await authApi.uploadAvatar(image);
+      useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
+      setCropImage(null);
+      toast.success("Đã đổi ảnh đại diện.");
+    } catch (err) {
+      toast.error(err instanceof AvatarFileError ? err.message : authErrorMessage(err));
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleAvatarRemove() {
+    if (avatarBusy) return;
+    setAvatarBusy(true);
+    try {
+      const me = await authApi.deleteAvatar();
+      const store = useAuthStore.getState();
+      store.applyRemoteSession(me, session?.remember ?? true);
+      // applyRemoteSession chỉ thêm avatarUrl khi có; xoá hẳn khỏi phiên khi đã gỡ ảnh.
+      store.clearAvatarUrl();
+      toast.success("Đã xoá ảnh đại diện.");
+    } catch (err) {
+      toast.error(authErrorMessage(err));
+    } finally {
+      setAvatarBusy(false);
+    }
   }
 
   function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
@@ -1201,8 +1252,47 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
         <div className="site-container site-stack site-stack--lg">
           <div className="ce-profile-banner">
             <div className="ce-profile-identity">
-              <div className="ce-profile-avatar" aria-hidden="true">
-                {getInitials(session.name)}
+              <div className="ce-profile-avatar-wrap">
+                <div className="ce-profile-avatar" aria-hidden="true">
+                  <AvatarContent name={session.name} src={session.avatarUrl} />
+                </div>
+                {session.source === "api" ? (
+                  <div className="ce-profile-avatar-actions">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={(e) => void handleAvatarFile(e.target.files?.[0])}
+                    />
+                    <button
+                      type="button"
+                      className="ce-link-accent-sm"
+                      disabled={avatarBusy}
+                      onClick={() => avatarInputRef.current?.click()}
+                    >
+                      Đổi ảnh
+                    </button>
+                    {session.avatarUrl ? (
+                      <button
+                        type="button"
+                        className="ce-link-accent-sm"
+                        disabled={avatarBusy}
+                        onClick={() => void handleAvatarRemove()}
+                      >
+                        Xoá
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {cropImage ? (
+                  <AvatarCropDialog
+                    image={cropImage}
+                    busy={avatarBusy}
+                    onCancel={() => setCropImage(null)}
+                    onConfirm={(crop) => void handleAvatarCrop(crop)}
+                  />
+                ) : null}
               </div>
               <div className="ce-profile-meta">
                 <div className="site-cluster site-cluster--sm">

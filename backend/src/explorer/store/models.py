@@ -104,6 +104,11 @@ class User(Base):
     # khoản thuộc workspace công ty luôn chỉ thấy phần đuôi IP (auth/login_ips.py).
     show_login_ips: Mapped[bool] = mapped_column(Boolean, default=False,
                                                  server_default=text("false"))
+    # Ảnh đại diện tự tải lên (api/routers/me.py): đã giới hạn dung lượng và kiểm tra định
+    # dạng. `avatar_data` được tải trì hoãn để không kéo theo ảnh mỗi lần đọc User.
+    avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    avatar_type: Mapped[str | None] = mapped_column(String(32))
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 Index("ux_users_email_lower", func.lower(User.email), unique=True)

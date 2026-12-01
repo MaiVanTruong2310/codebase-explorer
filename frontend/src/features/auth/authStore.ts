@@ -29,6 +29,8 @@ export interface AuthSession {
   workspaceRole?: WorkspaceRole;
   /** Phiên "api": email đã xác minh chưa. false thì console hiện nhắc xác minh. */
   emailVerified?: boolean;
+  /** Phiên "api": đường dẫn ảnh đại diện; thiếu khi chưa đặt (hiện chữ cái đầu tên). */
+  avatarUrl?: string;
 }
 
 export type OnboardingStep = "workspace" | "profile";
@@ -72,6 +74,8 @@ export interface RemoteMe {
   mfa_enabled?: boolean;
   /** Owner/admin phải kết nối GitHub cho workspace đang chọn (backend MeOut). */
   github_connect_required?: boolean;
+  /** Đường dẫn ảnh đại diện kèm số phiên bản; null: chưa đặt. */
+  avatar_url?: string | null;
 }
 
 export type ProfileGap = "workspace" | "name" | "terms";
@@ -447,6 +451,8 @@ interface AuthState {
   logout: () => void;
   /** Nhận phiên thật từ backend (sau đăng nhập, đăng ký, OAuth, hoặc khi mở lại trang). */
   applyRemoteSession: (me: RemoteMe, remember?: boolean) => AuthSession;
+  /** Bỏ ảnh đại diện khỏi phiên "api" sau khi người dùng xoá ảnh. */
+  clearAvatarUrl: () => void;
   /** Backend báo không còn phiên thật: xoá phiên "api" trên trình duyệt (phiên demo giữ nguyên). */
   clearRemoteSession: () => void;
   /** userId -> id repo được xem (chỉ áp dụng cho developer). */
@@ -833,6 +839,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ session: null });
   },
 
+  clearAvatarUrl: () => {
+    const current = get().session;
+    if (!current?.avatarUrl) return;
+    const { avatarUrl: _removed, ...rest } = current;
+    writeJson(KEY_SESSION, rest);
+    set({ session: rest });
+  },
+
   applyRemoteSession: (me, remember = true) => {
     const role: UserRole = isWorkspaceManager(me.role) ? "admin" : "developer";
     const existing = get().users.find((u) => u.id === me.id);
@@ -863,6 +877,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       ...(me.onboarding ? { onboarding: me.onboarding } : {}),
       ...(me.role ? { workspaceRole: me.role } : {}),
       ...(me.email_verified !== undefined ? { emailVerified: me.email_verified } : {}),
+      ...(me.avatar_url ? { avatarUrl: me.avatar_url } : {}),
     };
     const plan = (["starter", "pro", "teams", "enterprise"] as const).find((p) => p === me.plan);
     writeJson(KEY_USERS, users);
