@@ -12,8 +12,11 @@ Chưa có cổng thanh toán tự động nên không có gì xác nhận tiền
 
 Mọi hàm chỉ thêm thay đổi và sự kiện nhật ký vào phiên DB; router commit.
 
+Gia hạn là một yêu cầu cho chính gói đang dùng (`from_plan == to_plan`, `PlanRequest.kind`).
+Kỳ hạn được cấp khi duyệt: billing/period.py.
+
 Giới hạn: số seat của Teams chỉ dùng để tính tiền, hạn mức seat vẫn là trần chung
-`TEAMS_MAX_SEATS`. Gói chưa có ngày hết hạn, nên chưa có gia hạn hay tự hạ gói khi hết kỳ.
+`TEAMS_MAX_SEATS`.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ from ..core.plans import (
 )
 from ..store.models import PlanRequest, Tenant
 from . import payee as payee_mod
-from . import pricing, vietqr
+from . import period, pricing, vietqr
 
 # Bỏ ký tự dễ nhầm (0/O, 1/I/L) vì Operator đọc mã này trên sao kê.
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -110,9 +113,9 @@ def create(db: Session, tenant: Tenant, *, actor_id: uuid.UUID, plan: PlanId,
         raise PlanRequestError(
             f"Gói {PLAN_NAMES[plan]} không mua trực tiếp được; gửi yêu cầu qua trang Liên hệ.",
             "plan_not_purchasable")
-    if plan_rank(plan) <= plan_rank(tenant.plan):
-        raise PlanRequestError("Chỉ tạo yêu cầu khi nâng lên gói cao hơn gói hiện tại.",
-                               "not_an_upgrade")
+    if plan_rank(plan) < plan_rank(tenant.plan):
+        raise PlanRequestError("Không tạo yêu cầu cho gói thấp hơn gói hiện tại; hạ gói không "
+                               "cần thanh toán.", "not_an_upgrade")
     if plan == "teams" and not 1 <= seats <= TEAMS_MAX_SEATS:
         raise PlanRequestError(f"Số seat phải từ 1 tới {TEAMS_MAX_SEATS}.", "invalid_seats")
     if pending_of(db, tenant.id) is not None:
@@ -162,10 +165,11 @@ def approve(db: Session, request_id: uuid.UUID, *, note: str | None,
     tenant = db.scalar(select(Tenant).where(Tenant.id == req.tenant_id).with_for_update())
     assert tenant is not None  # FK ondelete CASCADE: tenant còn thì yêu cầu mới còn
     old = tenant.plan
-    tenant.plan = req.to_plan
+    now = datetime.now(UTC)
+    period.apply_approved(tenant, req, now)
     req.status = "approved"
     req.operator_note = note
-    req.decided_at = datetime.now(UTC)
+    req.decided_at = now
     record(db, "billing.plan_request_approved", tenant_id=tenant.id, details=_details(req),
            ip=ip)
     if old != req.to_plan:
@@ -202,4 +206,5 @@ def _require_pending(req: PlanRequest) -> None:
 def _details(req: PlanRequest) -> dict[str, object]:
     return {"request_id": str(req.id), "from": req.from_plan, "to": req.to_plan,
             "cycle": req.cycle, "seats": req.seats, "amount_vnd": req.amount_vnd,
-            "reference": req.reference}
+            "reference": req.reference, "kind": req.kind,
+            "period_end": req.period_end.isoformat() if req.period_end else None}

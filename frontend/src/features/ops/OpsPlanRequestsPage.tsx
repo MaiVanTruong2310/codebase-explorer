@@ -58,7 +58,9 @@ export function OpsPlanRequestsPage() {
     const amount = formatVnd(req.amount_vnd);
     const question = action === "approve"
       ? `Xác nhận đã nhận ${amount} với nội dung ${req.reference}? Workspace ${req.tenant_name} `
-        + `sẽ lên gói ${PLAN_SUMMARY[req.to_plan].name} ngay.`
+        + (req.kind === "renewal"
+          ? `được gia hạn ${PLAN_SUMMARY[req.to_plan].name} thêm ${CYCLE_LABEL[req.cycle]}.`
+          : `sẽ lên gói ${PLAN_SUMMARY[req.to_plan].name} ngay.`)
       : `Từ chối yêu cầu ${req.reference} của ${req.tenant_name}?`;
     if (!window.confirm(question)) return;
     const note = window.prompt("Ghi chú cho khách (không bắt buộc):", "") ?? null;
@@ -135,10 +137,14 @@ export function OpsPlanRequestsPage() {
                         <div className="ce-text-muted-sm">{r.requested_by_email ?? "—"}</div>
                       </td>
                       <td>
-                        {PLAN_SUMMARY[r.from_plan].name} → {PLAN_SUMMARY[r.to_plan].name}
+                        {r.kind === "renewal"
+                          ? `Gia hạn ${PLAN_SUMMARY[r.to_plan].name}`
+                          : `${PLAN_SUMMARY[r.from_plan].name} → ${PLAN_SUMMARY[r.to_plan].name}`}
                         <div className="ce-text-muted-sm">
                           {CYCLE_LABEL[r.cycle]}{r.to_plan === "teams" ? `, ${r.seats} seat` : ""}
                           {" · đang dùng "}{PLAN_SUMMARY[r.tenant_plan].name}
+                          {r.period_end ? ` · kỳ tới ${TIME_FMT.format(new Date(r.period_end))}`
+                            : ""}
                         </div>
                       </td>
                       <td><strong>{formatVnd(r.amount_vnd)}</strong></td>

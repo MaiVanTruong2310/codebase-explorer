@@ -26,6 +26,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "workspace.created": "Tạo workspace",
   "workspace.renamed": "Đổi tên workspace",
   "workspace.plan_changed": "Đổi gói",
+  "workspace.plan_expired": "Gói hết hạn, về Starter",
   "billing.plan_requested": "Yêu cầu nâng gói",
   "billing.plan_request_cancelled": "Huỷ yêu cầu nâng gói",
   "billing.plan_request_approved": "Nâng gói được duyệt",
@@ -96,6 +97,7 @@ const FILTERS: AuditAction[] = [
   "github.disconnected",
   "workspace.renamed",
   "workspace.plan_changed",
+  "workspace.plan_expired",
   "billing.plan_requested",
   "billing.plan_request_approved",
   "billing.plan_request_rejected",
@@ -186,12 +188,14 @@ function describe(e: AuditEvent): string {
     case "workspace.renamed":
       return `${str(d.from)} → ${str(d.to)}`;
     case "workspace.plan_changed":
+    case "workspace.plan_expired":
       return `${str(d.from)} → ${str(d.to)}`;
     case "billing.plan_requested":
     case "billing.plan_request_cancelled":
     case "billing.plan_request_approved":
     case "billing.plan_request_rejected":
-      return `${str(d.from)} → ${str(d.to)} · ${str(d.reference)}${
+      return `${d.kind === "renewal" ? `Gia hạn ${str(d.to)}` : `${str(d.from)} → ${str(d.to)}`}`
+        + ` · ${str(d.reference)}${
         d.note ? ` · ${str(d.note)}` : ""
       }`;
     default:

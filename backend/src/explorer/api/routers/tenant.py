@@ -15,10 +15,10 @@ from sqlalchemy.orm import Session
 
 from ...auth.audit import record
 from ...auth.seats import seats_used
-from ...billing import payee, plan_requests
+from ...billing import payee, period, plan_requests
 from ...billing.contracts import limits_for
-from ...core.plans import PlanLimits, plan_rank
-from ...store.models import PlanRequest
+from ...core.plans import DEFAULT_PLAN, PAID_PLAN_PRICES_VND, BillingCycle, plan_rank
+from ...store.models import PlanRequest, Tenant
 from ...tenancy import count_repos
 from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep, client_ip
 from ..schemas import BillingStatusOut, PaymentOut, PlanIn, PlanOut, PlanRequestIn, PlanRequestOut
@@ -26,12 +26,21 @@ from ..schemas import BillingStatusOut, PaymentOut, PlanIn, PlanOut, PlanRequest
 router = APIRouter(prefix="/tenant", tags=["tenant"])
 
 
-def _plan_out(session: Session, limits: PlanLimits, tenant_id: uuid.UUID,
-              repo_count: int) -> PlanOut:
+def _plan_out(session: Session, tenant: Tenant, repo_count: int) -> PlanOut:
+    limits = limits_for(session, tenant)
+    cycle: BillingCycle | None = ("annual" if tenant.plan_cycle == "annual"
+                                  else "monthly" if tenant.plan_cycle == "monthly" else None)
     return PlanOut(plan=limits.plan, name=limits.name, max_repos=limits.max_repos,
                    max_files=limits.max_files, max_depth=limits.max_depth,
                    features=sorted(limits.features), repo_count=repo_count,
-                   max_members=limits.max_members, seats_used=seats_used(session, tenant_id))
+                   max_members=limits.max_members, seats_used=seats_used(session, tenant.id),
+                   plan_started_at=tenant.plan_started_at,
+                   plan_expires_at=tenant.plan_expires_at,
+                   renew_by=period.renew_by(tenant.plan_expires_at),
+                   grace_days=period.GRACE_DAYS, plan_cycle=cycle,
+                   plan_seats=tenant.plan_seats,
+                   renewable=limits.plan in PAID_PLAN_PRICES_VND,
+                   workspace_created_at=tenant.created_at)
 
 
 def request_out(session: Session, req: PlanRequest, *, with_payment: bool) -> PlanRequestOut:
@@ -52,8 +61,7 @@ def request_out(session: Session, req: PlanRequest, *, with_payment: bool) -> Pl
 
 @router.get("/plan")
 def get_plan(tenant: TenantDep, session: SessionDep, ctx: ContextDep) -> PlanOut:
-    return _plan_out(session, limits_for(session, tenant), tenant.id,
-                     count_repos(session, ctx))
+    return _plan_out(session, tenant, count_repos(session, ctx))
 
 
 @router.put("/plan")
@@ -69,6 +77,11 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
                             "Nâng gói cần thanh toán: tạo yêu cầu nâng gói, chuyển khoản theo "
                             "mã VietQR và chờ duyệt.")
     admin.tenant.plan = body.plan
+    if body.plan == DEFAULT_PLAN:
+        period.clear(admin.tenant)  # về gói miễn phí thì không còn kỳ hạn
+    elif body.plan != old:
+        # Teams xuống Pro: giữ ngày hết hạn đã trả, Pro không tính theo seat.
+        admin.tenant.plan_seats = 1
     if body.plan != old:
         record(session, "workspace.plan_changed", tenant_id=admin.tenant.id,
                actor_id=admin.user.id, details={"from": old, "to": body.plan},
@@ -79,8 +92,7 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
             plan_requests.cancel(session, admin.tenant.id, pending.id, actor_id=admin.user.id,
                                  ip=client_ip(request))
     session.commit()
-    return _plan_out(session, limits_for(session, admin.tenant), admin.tenant.id,
-                     count_repos(session, admin.context))
+    return _plan_out(session, admin.tenant, count_repos(session, admin.context))
 
 
 @router.get("/billing")

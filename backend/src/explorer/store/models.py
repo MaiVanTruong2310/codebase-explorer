@@ -38,6 +38,12 @@ class Base(DeclarativeBase):
 
 class Tenant(Base):
     __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint("plan_cycle IS NULL OR plan_cycle IN ('monthly', 'annual')",
+                        name="ck_tenants_plan_cycle"),
+        Index("ix_tenants_plan_expires_at", "plan_expires_at",
+              postgresql_where=text("plan_expires_at IS NOT NULL")),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
@@ -45,6 +51,12 @@ class Tenant(Base):
     # Gói dịch vụ, xem core.plans. Workspace mới bắt đầu ở Starter.
     plan: Mapped[str] = mapped_column(String(20), default="starter",
                                       server_default="starter")
+    # Kỳ hạn gói trả phí (billing/period.py). `plan_expires_at` NULL: không có kỳ hạn.
+    # `plan_started_at`: ngày đăng ký gói hiện tại, giữ nguyên qua các lần gia hạn.
+    plan_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan_cycle: Mapped[str | None] = mapped_column(String(10))
+    plan_seats: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
 
@@ -380,6 +392,14 @@ class PlanRequest(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Kỳ được cấp khi duyệt (billing/period.py); NULL nếu chưa duyệt.
+    period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def kind(self) -> str:
+        """renewal: gia hạn cùng gói; upgrade: lên gói cao hơn."""
+        return "renewal" if self.from_plan == self.to_plan else "upgrade"
 
 
 class ContactLead(Base):

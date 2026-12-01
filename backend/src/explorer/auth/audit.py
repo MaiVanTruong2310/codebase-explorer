@@ -32,6 +32,8 @@ AuditAction = Literal[
     "workspace.created",
     "workspace.renamed",
     "workspace.plan_changed",
+    # Quá hạn chót gia hạn, tự về Starter (billing/period.py)
+    "workspace.plan_expired",
     # Nâng gói qua chuyển khoản (billing/plan_requests.py); approved/rejected do Operator
     "billing.plan_requested",
     "billing.plan_request_cancelled",

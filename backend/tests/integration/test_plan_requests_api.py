@@ -118,8 +118,10 @@ def test_invalid_requests(app_factory: Callable[[], TestClient], no_fallback: No
                           billing: None) -> None:
     owner = app_factory()
     register(owner, email="owner@acme.vn", plan="pro")
-    same = owner.post("/api/tenant/plan-requests", json={"plan": "pro"})
-    assert same.status_code == 400 and same.json()["code"] == "not_an_upgrade"
+    force_plan(owner, "teams")
+    lower = owner.post("/api/tenant/plan-requests", json={"plan": "pro"})
+    assert lower.status_code == 400 and lower.json()["code"] == "not_an_upgrade"
+    force_plan(owner, "pro")
     ent = owner.post("/api/tenant/plan-requests", json={"plan": "enterprise"})
     assert ent.status_code == 400 and ent.json()["code"] == "plan_not_purchasable"
     # Hạ gói vẫn tự làm được, và huỷ yêu cầu nâng gói đang chờ.
