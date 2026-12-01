@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_auth_api import PASSWORD, register
+from test_auth_api import invite_and_accept, register
 
 from explorer.auth.sessions import COOKIE_NAME
 from explorer.store.models import AuditEvent, LoginIp
@@ -40,11 +40,8 @@ def client_at(app_factory: Callable[[], TestClient]) -> Iterator[ClientAt]:
 
 
 def _invite(owner: TestClient, member: TestClient, email: str, role: str) -> None:
-    res = owner.post("/api/admin/invites", json={"email": email, "role": role})
-    assert res.status_code == 201, res.text
-    token = res.json()["link"].rsplit("/", 1)[1]
-    res = member.post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
-    assert res.status_code == 201, res.text
+    """Đưa `member` vào workspace của `owner`: cấp tài khoản (Enterprise) hoặc lời mời (Teams)."""
+    invite_and_accept(owner, member, email, role)
 
 
 def test_personal_account_hides_and_shows_own_ip(client_at: ClientAt, no_fallback: None,
@@ -75,7 +72,7 @@ def test_personal_account_hides_and_shows_own_ip(client_at: ClientAt, no_fallbac
 def test_company_member_sees_tail_admin_sees_full(client_at: ClientAt, no_fallback: None,
                                                   session: Session) -> None:
     owner = client_at(OWNER_IP)
-    register(owner, email="owner@acme.vn")  # gói Teams
+    register(owner, email="owner@acme.vn", plan="enterprise")  # workspace công ty
     member = client_at(MEMBER_IP)
     _invite(owner, member, "dev@acme.vn", "developer")
 
@@ -101,41 +98,54 @@ def test_company_member_sees_tail_admin_sees_full(client_at: ClientAt, no_fallba
     assert len(viewed) == 1 and viewed[0].ip == OWNER_IP
 
 
-def test_admin_only_sees_ips_used_in_own_workspace(client_at: ClientAt, no_fallback: None) -> None:
+def test_admin_sees_every_ip_used_for_company_work(client_at: ClientAt,
+                                                   no_fallback: None) -> None:
     owner = client_at(OWNER_IP)
-    register(owner, email="owner@acme.vn")
+    register(owner, email="owner@acme.vn", plan="enterprise")
     member = client_at(MEMBER_IP)
     _invite(owner, member, "dev@acme.vn", "developer")
 
     # Ở văn phòng, developer xem repo của Acme: IP văn phòng được ghi cho Acme.
     assert member.get("/api/repos").status_code == 200
 
-    # Cùng phiên, mở app ở nhà (phiên vẫn đang chọn Acme) rồi chuyển ngay sang workspace
-    # riêng: các request cấp tài khoản không dùng dữ liệu Acme nên IP ở nhà không bị ghi.
+    # Tài khoản công ty không có workspace riêng để "trốn" sang: tạo workspace bị chặn, nên mọi
+    # request dùng dữ liệu công ty từ nhà đều là IP làm việc cho Acme.
     home = client_at(MEMBER_HOME_IP)
     home.cookies.set(COOKIE_NAME, member.cookies[COOKIE_NAME])
-    assert home.get("/api/me").json()["tenant_name"] == "Acme Việt Nam"
-    created = home.post("/api/workspaces", json={"name": "Việc riêng"})
-    assert created.status_code in (200, 201), created.text
-    assert home.get("/api/me").json()["tenant_name"] == "Việc riêng"
-    assert home.get("/api/repos").status_code == 200  # repo của workspace riêng
-
+    assert home.post("/api/workspaces", json={"name": "Việc riêng"}).status_code == 400
     data = owner.get("/api/admin/login-ips").json()
     dev = next(m for m in data["members"] if m["user"]["email"] == "dev@acme.vn")
-    assert [i["ip"] for i in dev["items"]] == [MEMBER_IP]
+    assert [i["ip"] for i in dev["items"]] == [MEMBER_IP]  # request cấp tài khoản không ghi
 
-    # Chuyển lại Acme và xem repo từ nhà: lúc này IP ở nhà là IP làm việc cho Acme.
-    acme = next(w for w in home.get("/api/workspaces").json() if w["name"] == "Acme Việt Nam")
-    assert home.post(f"/api/workspaces/{acme['id']}/switch").status_code == 200
     assert home.get("/api/repos").status_code == 200
     data = owner.get("/api/admin/login-ips").json()
     dev = next(m for m in data["members"] if m["user"]["email"] == "dev@acme.vn")
     assert sorted(i["ip"] for i in dev["items"]) == sorted([MEMBER_IP, MEMBER_HOME_IP])
 
 
+def test_teams_workspace_records_and_shows_no_ips(client_at: ClientAt, no_fallback: None,
+                                                  session: Session) -> None:
+    """Teams là nhóm hợp tác kiểu Google Family: không ghi IP, chủ nhà không xem được IP của
+    thành viên, kể cả trong nhật ký hoạt động."""
+    owner = client_at(OWNER_IP)
+    register(owner, email="owner@acme.vn")  # gói Teams
+    member = client_at(MEMBER_IP)
+    _invite(owner, member, "dev@acme.vn", "developer")
+    assert member.get("/api/repos").status_code == 200
+
+    assert session.scalars(select(LoginIp)).all() == []
+    res = owner.get("/api/admin/login-ips")
+    assert res.status_code == 403 and res.json()["detail"] == "company_plan_required"
+    # Thành viên Teams tự quyết hiện hay ẩn IP của mình như tài khoản cá nhân.
+    mine = member.get("/api/me/login-ips").json()
+    assert mine["view"] == "hidden" and mine["can_toggle"] is True
+    events = owner.get("/api/admin/audit").json()["items"]
+    assert events and all(e["ip"] is None for e in events)
+
+
 def test_admin_cannot_see_owner_ips(client_at: ClientAt, no_fallback: None) -> None:
     owner = client_at(OWNER_IP)
-    register(owner, email="owner@acme.vn")
+    register(owner, email="owner@acme.vn", plan="enterprise")
     admin = client_at(MEMBER_IP)
     _invite(owner, admin, "admin@acme.vn", "admin")
 

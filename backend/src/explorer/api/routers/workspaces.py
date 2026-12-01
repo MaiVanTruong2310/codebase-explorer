@@ -107,6 +107,9 @@ def rename_workspace(body: WorkspacePatch, request: Request, session: SessionDep
 @router.post("/workspace/leave")
 def leave_workspace(request: Request, session: SessionDep, principal: PrincipalDep) -> MeOut:
     """Rời workspace đang chọn rồi chuyển sang workspace khác (nếu còn)."""
+    if principal.user.account_kind == "managed":
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "tài khoản do công ty cấp không tự rời công ty; nhờ admin công ty")
     try:
         ensure_owner_remains(session, principal.membership, remove=True)
     except WorkspaceError as exc:
@@ -123,6 +126,10 @@ def leave_workspace(request: Request, session: SessionDep, principal: PrincipalD
 
 @router.delete("/workspace", status_code=status.HTTP_204_NO_CONTENT)
 def delete_workspace(body: WorkspaceDelete, session: SessionDep, owner: OwnerDep) -> Response:
+    if owner.tenant.plan == "enterprise":
+        # Xoá công ty xoá luôn tài khoản của mọi nhân viên (họ không có workspace nào khác).
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "workspace Enterprise do Operator xoá; liên hệ Operator")
     if body.confirm_name.strip() != owner.tenant.name:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "tên xác nhận không khớp")
     session.delete(owner.tenant)

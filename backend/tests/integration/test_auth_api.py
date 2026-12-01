@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from explorer.auth.github import GitHubOAuth
 from explorer.auth.google import GoogleOAuth
 from explorer.auth.sessions import COOKIE_NAME
 from explorer.core.config import Settings, get_settings
-from explorer.store.models import Tenant, User
+from explorer.store.models import Tenant, TenantDomain, User
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]
 PASSWORD = "mat-khau-du-dai-1"
@@ -54,12 +55,19 @@ def force_plan(c: TestClient, plan: str) -> None:
 
     Chỉ để dựng dữ liệu cho test khác; luồng nâng gói thật (yêu cầu VietQR, Operator duyệt)
     được kiểm tra ở test_plan_requests_api.py."""
-    tenant_id = c.get("/api/me").json()["tenant_id"]
+    me = c.get("/api/me").json()
     factory = c.app.state.session_factory  # type: ignore[attr-defined]
     with factory() as db:
-        tenant = db.get(Tenant, uuid.UUID(tenant_id))
+        tenant = db.get(Tenant, uuid.UUID(me["tenant_id"]))
         assert tenant is not None
         tenant.plan = plan
+        if plan == "enterprise":
+            # Công ty Enterprise thật có domain do Operator xác minh (api/routers/ops_companies);
+            # dùng domain email của owner để test cấp tài khoản nhân viên cùng domain.
+            domain = me["email"].rsplit("@", 1)[1]
+            if db.get(TenantDomain, (tenant.id, domain)) is None:
+                db.add(TenantDomain(tenant_id=tenant.id, domain=domain,
+                                    verified_at=datetime.now(UTC), verified_by="operator"))
         db.commit()
 
 
@@ -72,8 +80,28 @@ def register_verified(c: TestClient, email: str, company: str = "Acme Việt Nam
     assert c.post("/api/auth/email/verify", json={"token": token}).status_code == 200
 
 
+def provision_and_activate(admin: TestClient, member: TestClient, email: str,
+                           role: str = "developer") -> dict[str, Any]:
+    """Workspace Enterprise: admin cấp tài khoản, nhân viên đăng nhập bằng mật khẩu tạm rồi đổi
+    mật khẩu (auth/provisioning.py)."""
+    res = admin.post("/api/admin/members", json={"email": email, "role": role})
+    assert res.status_code == 201, res.text
+    temp = res.json()["temp_password"]
+    assert member.post("/api/auth/login", json={"email": email,
+                                                "password": temp}).status_code == 200
+    changed = member.post("/api/me/password", json={"current_password": temp,
+                                                    "new_password": PASSWORD})
+    assert changed.status_code == 204, changed.text
+    body: dict[str, Any] = member.get("/api/me").json()
+    return body
+
+
 def invite_and_accept(admin: TestClient, member: TestClient, email: str,
                       role: str = "developer") -> dict[str, Any]:
+    """Đưa một người vào workspace của `admin`: lời mời (Teams...) hoặc cấp tài khoản
+    (Enterprise, nơi lời mời bị tắt)."""
+    if admin.get("/api/tenant/plan").json()["plan"] == "enterprise":
+        return provision_and_activate(admin, member, email, role)
     res = admin.post("/api/admin/invites", json={"email": email, "role": role})
     assert res.status_code == 201, res.text
     token = res.json()["link"].rsplit("/", 1)[1]
@@ -207,7 +235,7 @@ def test_invite_reissue_and_revoke(app_factory: Callable[[], TestClient],
 def test_last_owner_and_deactivate(app_factory: Callable[[], TestClient],
                                    no_fallback: None) -> None:
     admin = app_factory()
-    me = register(admin)
+    me = register(admin, plan="enterprise")  # khoá thành viên và vai trò admin chỉ có ở đây
     assert admin.patch(f"/api/admin/users/{me['id']}",
                        json={"role": "developer"}).status_code == 409
     assert admin.patch(f"/api/admin/users/{me['id']}",
@@ -219,16 +247,16 @@ def test_last_owner_and_deactivate(app_factory: Callable[[], TestClient],
     assert member.get("/api/repos").status_code == 200
     res = admin.patch(f"/api/admin/users/{dev['id']}", json={"is_active": False})
     assert res.status_code == 200 and res.json()["is_active"] is False
-    # Khoá trong workspace, không khoá tài khoản: vẫn đăng nhập, nhưng không còn workspace.
-    me_dev = member.get("/api/me").json()
-    assert me_dev["tenant_id"] is None and me_dev["onboarding"] == "workspace"
-    assert member.get("/api/repos").status_code == 409
+    # Tài khoản công ty (managed) chỉ có một nơi dùng: khoá là khoá cả tài khoản, đăng xuất ngay.
+    assert member.get("/api/me").status_code == 401
     assert member.post("/api/auth/login", json={"email": "dev@acme.vn",
-                                                "password": PASSWORD}).status_code == 200
+                                                "password": PASSWORD}).status_code == 401
 
     promoted = admin.patch(f"/api/admin/users/{dev['id']}",
                            json={"role": "admin", "is_active": True})
     assert promoted.json()["role"] == "admin" and promoted.json()["is_active"] is True
+    assert member.post("/api/auth/login", json={"email": "dev@acme.vn",
+                                                "password": PASSWORD}).status_code == 200
     # Admin không đụng được owner, cũng không tự trao vai trò owner.
     assert member.patch(f"/api/admin/users/{me['id']}",
                         json={"role": "developer"}).status_code == 403

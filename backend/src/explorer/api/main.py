@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
+from ..auth.dns_verify import doh_resolver
 from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..billing.plan_requests import PlanRequestError
@@ -28,7 +29,21 @@ from ..worker.upstream import UpstreamCache
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
 from .maintenance_gate import MaintenanceGate
-from .routers import admin_users, auth, github, me, mfa, nodes, ops, repos, tenant, workspaces
+from .routers import (
+    admin_access,
+    admin_users,
+    auth,
+    contact,
+    github,
+    me,
+    mfa,
+    nodes,
+    ops,
+    ops_companies,
+    repos,
+    tenant,
+    workspaces,
+)
 
 log = logging.getLogger(__name__)
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -74,6 +89,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.state.send_limiter = SendLimiter(settings.email_max_per_target_hour,
                                          settings.email_max_per_ip_hour, 3600)
     app.state.upstream = UpstreamCache()
+    app.state.dns = doh_resolver(settings.dns_doh_url)  # test thay bằng bản giả
     if settings.dev_auth_fallback:
         log.warning("DEV_AUTH_FALLBACK đang bật: request không có cookie chạy dưới tài khoản "
                     "test. Tắt khi triển khai.")
@@ -145,7 +161,8 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, mfa, me, workspaces, tenant, admin_users, repos, nodes, ops, github):
+    for module in (auth, mfa, me, workspaces, tenant, admin_users, admin_access, repos, nodes, ops,
+                   ops_companies, contact, github):
         api.include_router(module.router)
     app.include_router(api)
 

@@ -44,6 +44,9 @@ AuditAction = Literal[
     "member.removed",
     "member.left",
     "member.login_ips_viewed",  # owner/admin mở danh sách IP thành viên (auth/login_ips.py)
+    # Workspace Enterprise: admin cấp tài khoản và mật khẩu tạm (auth/provisioning.py)
+    "member.account_created",
+    "member.temp_password_issued",
     # Lời mời
     "invite.created",
     "invite.revoked",
@@ -54,6 +57,20 @@ AuditAction = Literal[
     "repo.access_mode_changed",
     "repo.access_granted",
     "repo.access_revoked",
+    # Nhóm thành viên và xuất nhật ký (Enterprise, api/routers/admin_access.py)
+    "group.created",
+    "group.updated",
+    "group.deleted",
+    "group.member_added",
+    "group.member_removed",
+    "group.repo_granted",
+    "group.repo_revoked",
+    "audit.exported",
+    # Chính sách bảo mật và domain công ty (Enterprise, api/routers/admin_access.py)
+    "workspace.policy_changed",
+    "domain.added",
+    "domain.verified",
+    "domain.removed",
     # GitHub App
     "github.connected",
     "github.disconnected",
@@ -75,6 +92,11 @@ AuditAction = Literal[
     "platform.operator_login_failed",
     "platform.operator_logout",
     "platform.pricing_published",
+    # Công ty Enterprise do Operator cấp (api/routers/ops_companies.py); gắn với workspace
+    "platform.tenant_provisioned",
+    "platform.contract_updated",
+    "platform.owner_reissued",
+    "platform.tenant_deleted",  # tenant_id None vì workspace đã bị xoá
 ]
 AUDIT_ACTIONS: tuple[AuditAction, ...] = get_args(AuditAction)
 

@@ -14,7 +14,9 @@ from explorer.core.plans import (
     TEAMS_MAX_SEATS,
     TECH_MAX_DEPTH,
     TECH_MAX_FILES,
+    check_can_suspend,
     check_depth,
+    check_member_role,
     check_new_member,
     check_new_repo,
     limits_of,
@@ -91,3 +93,16 @@ def test_seat_limits_match_pricing() -> None:
     with pytest.raises(PlanLimitError):
         check_new_member(PLANS["teams"], 500)
     check_new_member(PLANS["enterprise"], 10_000)
+
+
+def test_teams_is_owner_and_member_only() -> None:
+    """Teams kiểu Google Family: không admin, không read_only, không khoá thành viên."""
+    check_member_role(PLANS["teams"], "owner")
+    check_member_role(PLANS["teams"], "developer")
+    for role in ("admin", "read_only"):
+        with pytest.raises(PlanLimitError):
+            check_member_role(PLANS["teams"], role)
+        check_member_role(PLANS["enterprise"], role)
+    with pytest.raises(PlanLimitError):
+        check_can_suspend(PLANS["teams"])
+    check_can_suspend(PLANS["enterprise"])

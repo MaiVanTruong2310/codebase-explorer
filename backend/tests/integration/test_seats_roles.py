@@ -203,30 +203,19 @@ def _age_scan(session: Session, rid: str, minutes: int) -> None:
 def test_rescan_permissions(app_factory: Callable[[], TestClient], no_fallback: None,
                             tmp_path: Path, write_repo: RepoWriter, session: Session) -> None:
     admin = app_factory()
-    register(admin, email="owner@acme.vn")
+    register(admin, email="owner@acme.vn")  # Teams: developer quét lại được
     dev = app_factory()
     invite_and_accept(admin, dev, "dev@acme.vn", role="developer")
-    viewer = app_factory()
-    viewer_me = invite_and_accept(admin, viewer, "ro@acme.vn", role="read_only")
     rid = _repo(admin, tmp_path, write_repo)
 
     # Owner/admin quét lại bất cứ lúc nào.
     assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
-    # Read-only không quét được.
-    res = viewer.post(f"/api/repos/{rid}/scan")
-    assert res.status_code == 403
     # Developer: repo vừa quét thì phải chờ; qua khoảng chờ thì được.
     assert dev.post(f"/api/repos/{rid}/scan").status_code == 429
     _age_scan(session, rid, 11)
     ok = dev.post(f"/api/repos/{rid}/scan")
     assert ok.status_code == 200, ok.text
     assert dev.post(f"/api/repos/{rid}/scan").status_code == 429
-
-    # Read-only có quyền maintainer trên repo thì quét được (vẫn theo khoảng chờ).
-    grant = admin.put(f"/api/repos/{rid}/access/{viewer_me['id']}", json={"role": "maintainer"})
-    assert grant.status_code == 200
-    _age_scan(session, rid, 11)
-    assert viewer.post(f"/api/repos/{rid}/scan").status_code == 200
 
     # Repo đang quét (hoặc kẹt ở trạng thái quét): người không phải admin nhận 409.
     repo = session.get(Repo, uuid.UUID(rid))
@@ -239,5 +228,45 @@ def test_rescan_permissions(app_factory: Callable[[], TestClient], no_fallback: 
 
     events = [e for e in admin.get("/api/admin/audit",
                                    params={"action": "repo.rescanned"}).json()["items"]]
-    assert [e["actor"]["email"] for e in events] == ["owner@acme.vn", "ro@acme.vn",
-                                                    "dev@acme.vn", "owner@acme.vn"]
+    assert [e["actor"]["email"] for e in events] == ["owner@acme.vn", "dev@acme.vn",
+                                                    "owner@acme.vn"]
+
+
+def test_enterprise_rescan_needs_maintainer(app_factory: Callable[[], TestClient],
+                                            no_fallback: None, tmp_path: Path,
+                                            write_repo: RepoWriter, session: Session) -> None:
+    """Enterprise: repo mới mặc định manual; developer không quét lại được trừ khi có quyền
+    maintainer (cấp riêng hoặc qua nhóm); read_only cũng quét được nếu là maintainer."""
+    admin = app_factory()
+    register(admin, email="owner@acme.vn", plan="enterprise")
+    dev = app_factory()
+    invite_and_accept(admin, dev, "dev@acme.vn", role="developer")
+    viewer = app_factory()
+    viewer_me = invite_and_accept(admin, viewer, "ro@acme.vn", role="read_only")
+    rid = _repo(admin, tmp_path, write_repo)
+
+    assert admin.get(f"/api/repos/{rid}").json()["access_mode"] == "manual"
+    assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
+    # Chưa được cấp quyền thì không thấy repo (404), kể cả khi là developer.
+    assert dev.post(f"/api/repos/{rid}/scan").status_code == 404
+    assert dev.get("/api/repos").json() == []
+
+    # Cấp viewer: thấy repo nhưng developer một mình không đủ để quét lại.
+    dev_id = dev.get("/api/me").json()["id"]
+    assert admin.put(f"/api/repos/{rid}/access/{dev_id}",
+                     json={"role": "viewer"}).status_code == 200
+    assert len(dev.get("/api/repos").json()) == 1
+    denied = dev.post(f"/api/repos/{rid}/scan")
+    assert denied.status_code == 403 and "maintainer" in denied.json()["detail"]
+
+    # maintainer thì quét được (vẫn theo khoảng chờ cho người không phải admin).
+    assert admin.put(f"/api/repos/{rid}/access/{dev_id}",
+                     json={"role": "maintainer"}).status_code == 200
+    _age_scan(session, rid, 11)
+    assert dev.post(f"/api/repos/{rid}/scan").status_code == 200
+    # read_only được cấp maintainer cũng quét được.
+    assert viewer.post(f"/api/repos/{rid}/scan").status_code == 404
+    assert admin.put(f"/api/repos/{rid}/access/{viewer_me['id']}",
+                     json={"role": "maintainer"}).status_code == 200
+    _age_scan(session, rid, 11)
+    assert viewer.post(f"/api/repos/{rid}/scan").status_code == 200
