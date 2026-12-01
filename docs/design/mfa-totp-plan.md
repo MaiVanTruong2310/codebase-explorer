@@ -1,7 +1,8 @@
 # Kế hoạch: xác thực 2 lớp bằng ứng dụng Authenticator (TOTP)
 
 Ngày lập: 2026-11-30. Đã chốt: tự làm (hướng A), dùng `cryptography` + `segno`, MFA tùy chọn
-cho mọi gói và bắt buộc theo workspace cho Teams/Enterprise.
+cho mọi gói. Bắt buộc theo workspace **chỉ cho Enterprise** (cập nhật 2026-12-01: Teams là nhóm
+hợp tác giữa các tài khoản cá nhân nên không ép MFA, xem `enterprise-plan.md`).
 
 ## Trạng thái triển khai
 
@@ -72,8 +73,8 @@ viết cho hướng A; mục 8 ghi phần nào dùng lại được nếu sau n�
   - frontend vẽ bằng gói npm `qrcode`.
   Đề xuất `segno`: secret không phải qua thêm thư viện JS, và trả SVG dùng thẳng được.
 
-**Cần chốt 3 — chính sách.** Đề xuất: tùy chọn cho mọi gói; Teams/Enterprise có công tắc "bắt buộc
-MFA" cho workspace (làm ở giai đoạn 4). Câu trả lời này đóng câu hỏi trong `open-questions.md`.
+**Cần chốt 3 — chính sách.** Đề xuất: tùy chọn cho mọi gói; Enterprise có công tắc "bắt buộc
+MFA" cho workspace (làm ở giai đoạn 4; Teams không có, đã chốt 2026-12-01). Câu trả lời này đóng câu hỏi trong `open-questions.md`.
 
 ## 1. Thông số TOTP (để tương thích Microsoft/Google Authenticator)
 
@@ -198,7 +199,7 @@ Operator đặt lại.
 2. `feature/mfa-login`: challenge cho đăng nhập mật khẩu và OAuth, giới hạn số lần, audit, email.
 3. `feature/mfa-ui`: trình hướng dẫn trong Cài đặt, bước MFA thật ở trang đăng nhập, bỏ mã giả,
    sửa Legal/changelog.
-4. `feature/mfa-policy`: công tắc "bắt buộc MFA" cho Teams/Enterprise (khớp `core/plans.py` và
+4. `feature/mfa-policy`: công tắc "bắt buộc MFA" chỉ cho Enterprise (khớp `core/plans.py` và
    `pricingData.ts`; thành viên chưa bật bị chuyển đến trang thiết lập, các API khác trả 403
    `mfa_setup_required`), số liệu MFA thật cho trang thành viên và Ops, Operator đặt lại MFA.
    Có thể thêm yêu cầu nhập lại mã cho thao tác nhạy cảm (xoá workspace, chuyển owner) dựa trên
