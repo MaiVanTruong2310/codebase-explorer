@@ -357,12 +357,16 @@ class GitHubInstallationOut(_Out):
 class GitHubStatusOut(BaseModel):
     """Trạng thái kết nối GitHub của workspace đang chọn.
 
-    `connect_required`: workspace phải kết nối GitHub trước khi thêm repo (App đã cấu hình và
-    chưa có installation nào). Upload thư mục là cách thứ hai nhưng chưa làm."""
+    `connect_required`: workspace phải kết nối GitHub trước khi thêm repo và chưa có
+    installation nào đọc được repo (`Settings.github_connect_enforced`). Có thể đúng cả khi
+    `app_enabled` sai: máy chủ chưa cấu hình App thì vẫn chặn, giao diện báo lỗi cấu hình.
+    Upload thư mục là cách thứ hai nhưng chưa làm."""
 
     app_enabled: bool
     connected: bool
     connect_required: bool
+    # Được thêm repo bằng đường dẫn thư mục trên máy chạy backend (chỉ khi chạy cục bộ).
+    local_scan: bool = False
     can_manage: bool  # owner/admin: được kết nối và gỡ kết nối
     installations: list[GitHubInstallationOut]
 

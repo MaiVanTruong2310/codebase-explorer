@@ -19,9 +19,12 @@ import { useExplorer } from "../../state/explorer";
  * Danh sách repo trong console. Admin thấy mọi repo và thêm được repo mới; developer chỉ
  * thấy repo admin đã cấp quyền (repoAccess) và không thêm hay quét repo.
  *
- * Khi máy chủ có GitHub App: workspace chưa kết nối thì thay ô thêm repo bằng bước "Kết nối
- * nguồn code" (GitHub, hoặc tải thư mục lên khi có); đã kết nối thì hiện danh sách repo
- * GitHub để chọn, ô dán URL vẫn giữ cho repo công khai của người khác.
+ * Bắt buộc liên kết GitHub (docs/design/github-private-repos-plan.md), theo `GET /github/status`:
+ * - `connect_required`: thay ô thêm repo bằng bước "Kết nối nguồn code" (GitHub, hoặc tải thư
+ *   mục lên khi có). Đúng cả khi máy chủ chưa cấu hình App; khi đó bước kết nối báo lỗi cấu
+ *   hình, không quay về ô dán link.
+ * - đã kết nối: danh sách repo GitHub để chọn, kèm ô dán URL repo công khai của người khác.
+ * - chạy cục bộ chưa cấu hình App: ô dán URL như cũ. Ô đường dẫn thư mục chỉ khi `local_scan`.
  */
 export function ReposPage() {
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
@@ -34,7 +37,9 @@ export function ReposPage() {
   const github = useGitHubStatus();
   const notice = useGitHubReturnNotice();
   const gh = github.data;
-  const appMode = gh?.app_enabled === true;
+  const required = gh?.connect_required === true;
+  const connected = gh?.connected === true;
+  const localScan = gh?.local_scan === true;
 
   return (
     <>
@@ -45,9 +50,13 @@ export function ReposPage() {
           <p className="muted">
             {!isAdmin
               ? "Các repo admin đã cấp quyền cho bạn. Cần thêm repo? Liên hệ admin của workspace."
-              : appMode
-                ? "Chọn một repo để xem cây mã nguồn, đồ thị gọi hàm và impact. Repo được lấy từ GitHub đã kết nối."
-                : "Chọn một repo để xem cây mã nguồn, đồ thị gọi hàm và impact. Thêm repo bằng URL GitHub công khai hoặc đường dẫn thư mục trên máy chạy backend."}
+              : required
+                ? "Kết nối GitHub để chọn repo (kể cả private) và xem cây mã nguồn, đồ thị gọi hàm và impact."
+                : connected
+                  ? "Chọn một repo để xem cây mã nguồn, đồ thị gọi hàm và impact. Repo được lấy từ GitHub đã kết nối."
+                  : localScan
+                    ? "Chạy cục bộ: thêm repo bằng URL GitHub công khai hoặc đường dẫn thư mục trên máy chạy backend."
+                    : "Chạy cục bộ: thêm repo bằng URL GitHub công khai."}
           </p>
         </section>
 
@@ -58,12 +67,12 @@ export function ReposPage() {
         )}
 
         {github.error && isAdmin ? <ErrorBox error={github.error} /> : null}
-        {gh && appMode && gh.connect_required ? <ConnectSourceCard status={gh} /> : null}
-        {gh && appMode && gh.connected && gh.can_manage ? (
+        {gh && required ? <ConnectSourceCard status={gh} /> : null}
+        {gh && connected && gh.can_manage ? (
           <GitHubRepoPicker status={gh} onAdded={(repo) => openRepo(repo.id)} onOpen={openRepo} />
         ) : null}
-        {isAdmin && (github.error || (gh && !(appMode && gh.connect_required))) ? (
-          <AddRepoForm onAdded={(repo) => openRepo(repo.id)} githubMode={appMode} />
+        {isAdmin && gh && !required ? (
+          <AddRepoForm onAdded={(repo) => openRepo(repo.id)} githubMode={connected} allowLocal={localScan} />
         ) : null}
 
         {repos.error ? (
@@ -73,9 +82,11 @@ export function ReposPage() {
         ) : visible.length === 0 ? (
           <div className="callout">
             {isAdmin
-              ? appMode
-                ? "Chưa có repo nào. Chọn một repo GitHub ở trên."
-                : "Chưa có repo nào. Thêm một thư mục ở trên."
+              ? required
+                ? "Chưa có repo nào. Kết nối GitHub ở trên để chọn repo."
+                : connected
+                  ? "Chưa có repo nào. Chọn một repo GitHub ở trên."
+                  : "Chưa có repo nào. Thêm một repo ở trên."
               : "Bạn chưa được cấp quyền xem repo nào. Liên hệ admin của workspace."}
           </div>
         ) : (
@@ -142,9 +153,17 @@ function Metric({ value, label, warn }: { value: number; label: string; warn?: b
   );
 }
 
-/** `githubMode`: máy chủ có GitHub App, ô này chỉ để dán URL repo công khai của người khác
- * (repo của mình chọn ở danh sách GitHub). */
-function AddRepoForm({ onAdded, githubMode }: { onAdded: (repo: Repo) => void; githubMode: boolean }) {
+/** `githubMode`: đã kết nối GitHub, ô này để dán URL repo công khai của người khác (repo của
+ * mình chọn ở danh sách GitHub). `allowLocal`: nhận cả đường dẫn thư mục (chỉ khi chạy cục bộ). */
+function AddRepoForm({
+  onAdded,
+  githubMode,
+  allowLocal,
+}: {
+  onAdded: (repo: Repo) => void;
+  githubMode: boolean;
+  allowLocal: boolean;
+}) {
   const [path, setPath] = useState("");
   const [name, setName] = useState("");
   const client = useQueryClient();
@@ -167,19 +186,26 @@ function AddRepoForm({ onAdded, githubMode }: { onAdded: (repo: Repo) => void; g
     },
   });
 
+  const notGitHub = path.trim() !== "" && !isGitHub && !allowLocal;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (path.trim()) add.mutate();
+    if (path.trim() && !notGitHub) add.mutate();
   };
 
   return (
     <form className="card add-repo" onSubmit={submit}>
       <label className="field field-wide">
-        <span>{githubMode ? "Hoặc dán URL repo GitHub công khai" : "URL GitHub hoặc thư mục repo"}</span>
+        <span>
+          {githubMode
+            ? "Hoặc dán URL repo GitHub công khai"
+            : allowLocal
+              ? "URL GitHub hoặc thư mục repo"
+              : "URL repo GitHub công khai"}
+        </span>
         <input
           value={path}
           onChange={(e) => setPath(e.target.value)}
-          placeholder={githubMode ? "https://github.com/owner/repo" : "https://github.com/owner/repo hoặc D:\\code\\my-repo"}
+          placeholder={allowLocal ? "https://github.com/owner/repo hoặc D:\\code\\my-repo" : "https://github.com/owner/repo"}
           required
           disabled={add.isPending}
         />
@@ -189,14 +215,17 @@ function AddRepoForm({ onAdded, githubMode }: { onAdded: (repo: Repo) => void; g
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder={isGitHub ? "mặc định: tên repo" : "mặc định: tên thư mục"}
+          placeholder={isGitHub || !allowLocal ? "mặc định: tên repo" : "mặc định: tên thư mục"}
           disabled={add.isPending}
         />
       </label>
-      <button type="submit" className="primary" disabled={add.isPending || !path.trim()}>
+      <button type="submit" className="primary" disabled={add.isPending || !path.trim() || notGitHub}>
         {add.isPending ? "Đang quét…" : "Thêm và quét"}
       </button>
       {add.isPending && <p className="muted small add-note">Repo lớn có thể mất vài giây đến vài chục giây.</p>}
+      {notGitHub && (
+        <p className="error-text small add-note">Chỉ nhận URL dạng https://github.com/owner/repo.</p>
+      )}
       {add.error && <ErrorBox error={add.error} />}
     </form>
   );

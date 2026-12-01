@@ -40,9 +40,11 @@ def github_status(session: SessionDep, principal: PrincipalDep,
                   app: GitHubAppDep) -> GitHubStatusOut:
     rows = tenant_installations(session, principal.tenant.id)
     connected = any(r.suspended_at is None for r in rows)
+    settings = get_settings()
     return GitHubStatusOut(
         app_enabled=app is not None, connected=connected,
-        connect_required=app is not None and not connected,
+        connect_required=settings.github_connect_enforced and not connected,
+        local_scan=settings.local_scan_allowed,
         can_manage=is_admin(principal.context),
         installations=[GitHubInstallationOut.model_validate(r) for r in rows])
 

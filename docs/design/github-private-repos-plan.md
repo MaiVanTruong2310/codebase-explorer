@@ -10,10 +10,18 @@ Organization làm sau, cùng cơ chế nhưng cần admin org duyệt và quyề
 - Dùng **GitHub App installation**, không xin OAuth scope `repo`. App chỉ xin `Contents: read`
   và `Metadata: read`; người dùng tự chọn repo; không lưu token nào (token installation sống
   1 giờ, chỉ giữ trong bộ nhớ tiến trình).
-- **Gần như bắt buộc kết nối nguồn code**: khi máy chủ đã cấu hình App, workspace chưa kết nối
-  thì trang Repo thay ô thêm repo bằng bước "Kết nối nguồn code" với hai lựa chọn: GitHub, hoặc
-  tải thư mục lên (đang tắt, ghi "Sắp có"). Backend trả 409 `github_not_connected` khi thêm repo
-  GitHub (kể cả công khai) lúc chưa kết nối. Repo đã có vẫn xem được.
+- **Gần như bắt buộc kết nối nguồn code**: workspace chưa kết nối thì trang Repo thay ô thêm
+  repo bằng bước "Kết nối nguồn code" với hai lựa chọn: GitHub, hoặc tải thư mục lên (đang tắt,
+  ghi "Sắp có"). Backend trả 409 `github_not_connected` khi thêm repo GitHub (kể cả công khai)
+  lúc chưa kết nối. Repo đã có vẫn xem được. Chỉ chặn trang Repo; Hồ sơ, Bảo mật, Gói, Thành
+  viên vẫn vào được.
+- **Chặn cả khi máy chủ chưa cấu hình App** (01/12/2026): `Settings.github_connect_enforced` bật
+  khi đã cấu hình App, và luôn bật khi không chạy cục bộ. Production thiếu `GITHUB_APP_*` thì bước
+  kết nối báo lỗi cấu hình máy chủ, không quay về ô dán link. Chỉ máy dev (localhost) chưa cấu
+  hình App mới thêm repo kiểu cũ.
+- **Đã kết nối vẫn cho dán URL repo GitHub công khai** của người khác (ô dưới danh sách repo).
+- **Ô đường dẫn thư mục chỉ khi chạy cục bộ**: `Settings.local_scan_allowed` =
+  `local_scan_enabled` và localhost. Trên máy chủ, backend trả 403 và giao diện ẩn ô này.
 - Áp dụng cho mọi cách đăng nhập (Google, mật khẩu, GitHub): đăng nhập bằng GitHub không có
   nghĩa là đã cho App đọc repo. Bước kết nối tự gắn danh tính GitHub nếu tài khoản chưa có.
 - **Repo private mặc định `access_mode = manual`**: chỉ owner/admin thấy, admin cấp thêm cho

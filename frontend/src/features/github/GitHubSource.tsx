@@ -78,9 +78,18 @@ export function ConnectSourceCard({ status }: { status: GitHubStatus }) {
     );
   }
   const reconnect = status.installations.length > 0;
+  // Máy chủ chưa cấu hình GitHub App: vẫn chặn thêm repo (nghiệp vụ bắt buộc liên kết
+  // GitHub), nhưng nói rõ lỗi nằm ở cấu hình máy chủ chứ không phải ở người dùng.
+  const unavailable = !status.app_enabled;
   return (
     <section className="card gh-connect">
       <h2>Kết nối nguồn code</h2>
+      {unavailable && (
+        <div className="callout callout-error" role="alert">
+          Máy chủ chưa cấu hình GitHub App nên chưa kết nối GitHub được. Báo quản trị viên hệ thống
+          đặt GITHUB_APP_ID, GITHUB_APP_SLUG và GITHUB_APP_PRIVATE_KEY.
+        </div>
+      )}
       <p className="muted">
         {reconnect
           ? "GitHub App đã bị gỡ hoặc tạm ngưng trên tài khoản của bạn. Kết nối lại để quét repo."
@@ -94,10 +103,20 @@ export function ConnectSourceCard({ status }: { status: GitHubStatus }) {
             khẩu hay token dài hạn.
           </span>
           <div className="gh-option-actions">
-            <button type="button" className="primary" onClick={() => startGitHubConnect("install")}>
+            <button
+              type="button"
+              className="primary"
+              disabled={unavailable}
+              onClick={() => startGitHubConnect("install")}
+            >
               Kết nối GitHub
             </button>
-            <button type="button" className="ce-link-button" onClick={() => startGitHubConnect("authorize")}>
+            <button
+              type="button"
+              className="ce-link-button"
+              disabled={unavailable}
+              onClick={() => startGitHubConnect("authorize")}
+            >
               Đã cài App rồi?
             </button>
           </div>

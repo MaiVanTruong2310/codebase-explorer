@@ -156,6 +156,8 @@ export interface GitHubStatus {
   connect_required: boolean;
   /** Owner/admin: được kết nối và gỡ kết nối. */
   can_manage: boolean;
+  /** Được thêm repo bằng thư mục trên máy chạy backend (chỉ khi chạy cục bộ). */
+  local_scan?: boolean;
   installations: GitHubInstallation[];
 }
 

@@ -317,3 +317,30 @@ def test_github_login_ignores_app_errors(app_factory: Callable[[], TestClient],
     c = app_factory()
     assert _location(github_flow(c, "e1")).path == "/welcome"
     assert c.get("/api/me").json()["github_connect_required"] is True
+
+
+def test_production_without_app_still_requires_github(
+        app_factory: Callable[[], TestClient], monkeypatch: pytest.MonkeyPatch,
+        no_fallback: None, tmp_path: Path) -> None:
+    """Không chạy cục bộ mà chưa cấu hình GitHub App: vẫn bắt kết nối GitHub (không quay về
+    cách dán link), giao diện biết lỗi ở cấu hình máy chủ (`app_enabled = false`), và không ai
+    được quét thư mục trên máy chủ."""
+    monkeypatch.setattr(get_settings(), "app_base_url", "https://app.example.com")
+    c = app_factory()
+    me = register(c)
+    assert me["github_connect_required"] is True
+    status = c.get("/api/github/status").json()
+    assert status["app_enabled"] is False and status["connect_required"] is True
+    assert status["local_scan"] is False
+    res = c.post("/api/repos/github", json={"url": "https://github.com/psf/requests"})
+    assert res.status_code == 409 and res.json()["detail"] == "github_not_connected"
+    assert c.post("/api/repos", json={"path": str(tmp_path)}).status_code == 403
+
+
+def test_local_dev_without_app_keeps_old_add_form(app_factory: Callable[[], TestClient],
+                                                  no_fallback: None) -> None:
+    """Máy dev (localhost) chưa cấu hình App: không bắt kết nối, vẫn quét thư mục được."""
+    c = app_factory()
+    assert register(c)["github_connect_required"] is False
+    status = c.get("/api/github/status").json()
+    assert status["connect_required"] is False and status["local_scan"] is True
