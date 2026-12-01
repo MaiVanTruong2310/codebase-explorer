@@ -206,7 +206,8 @@ export interface AuthProviders {
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (init.body) headers["Content-Type"] = "application/json";
+  if (init.body instanceof Blob) headers["Content-Type"] = init.body.type;
+  else if (init.body) headers["Content-Type"] = "application/json";
   const res = await fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
   if (!res.ok) {
     let detail = res.statusText;
@@ -361,6 +362,10 @@ export const authApi = {
     }),
   joinInvite: (token: string) =>
     call<RemoteMe>(`/invites/${encodeURIComponent(token)}/join`, { method: "POST" }),
+
+  /** Đặt ảnh đại diện: gửi bytes thô của ảnh (PNG/JPEG/WebP, tối đa 256 KB). */
+  uploadAvatar: (image: Blob) => call<RemoteMe>("/me/avatar", { method: "PUT", body: image }),
+  deleteAvatar: () => call<RemoteMe>("/me/avatar", { method: "DELETE" }),
 
   /** Hoàn tất hồ sơ sau lần đăng nhập đầu bằng GitHub/Google (backend auth/onboarding.py). */
   completeOnboarding: (input: {

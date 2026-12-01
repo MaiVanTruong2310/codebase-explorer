@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useRouter } from "../../app/router";
 import { useAuthStore } from "../../features/auth/authStore";
 import { useThemeStore } from "../../features/auth/themeStore";
+import { AvatarContent } from "../ui/Avatar";
 import { ButtonLink } from "../ui/Button";
 import {
   BrandMark,
@@ -23,13 +24,6 @@ const NAV_ITEMS = [
   { to: "/security", label: "Bảo mật", end: false },
   { to: "/changelog", label: "Cập nhật", end: false },
 ];
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "CE";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 /** Thanh đầu trang dính (sticky) hỗ trợ điều hướng, đổi giao diện và mobile drawer truy cập. */
 export function SiteHeader() {
@@ -182,7 +176,7 @@ export function SiteHeader() {
                   onClick={() => setMenuOpen((prev) => !prev)}
                 >
                   <span className="site-user-avatar" aria-hidden="true">
-                    {getInitials(session.name)}
+                    <AvatarContent name={session.name} src={session.avatarUrl} />
                   </span>
                   <span className="site-user-name">{session.name}</span>
                   <ChevronDownIcon size={15} />

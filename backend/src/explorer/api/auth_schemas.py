@@ -68,6 +68,8 @@ class MeOut(BaseModel):
     # Giao diện đưa thẳng tới bước kết nối ngay sau đăng nhập
     # (docs/design/github-private-repos-plan.md).
     github_connect_required: bool = False
+    # Đường dẫn ảnh đại diện (kèm số phiên bản để trình duyệt tải lại khi đổi); None: chưa đặt.
+    avatar_url: str | None = None
 
 
 class MfaRequiredOut(BaseModel):

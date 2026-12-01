@@ -389,6 +389,7 @@ button.site-user-trigger:hover:not(:disabled) {
 }
 
 .site-user-avatar {
+  overflow: hidden;
   width: 24px;
   height: 24px;
   border-radius: 999px;
