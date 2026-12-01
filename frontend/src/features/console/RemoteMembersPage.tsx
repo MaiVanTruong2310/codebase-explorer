@@ -13,12 +13,16 @@ import {
 } from "../auth/authStore";
 import {
   type InviteRole,
+  type MemberCredential,
   type RemoteMember,
   apiErrorMessage,
   authApi,
 } from "../auth/remoteAuth";
 import { validateEmail } from "../auth/validation";
+import { Link } from "../../app/router";
 import { TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
+import { CONSOLE_PATHS } from "./consolePaths";
+import { CredentialList, ProvisionMembersCard } from "./ProvisionMembersCard";
 
 /**
  * Thành viên của workspace đang chọn, dữ liệu thật từ backend (/api/admin/users, /invites),
@@ -120,6 +124,16 @@ export function RemoteMembersPage() {
     onError: (err) => toast.error("Không gỡ được", apiErrorMessage(err)),
   });
 
+  const [reissued, setReissued] = useState<MemberCredential | null>(null);
+  const reissue = useMutation({
+    mutationFn: (id: string) => authApi.reissueMemberPassword(id),
+    onSuccess: (cred) => {
+      setReissued(cred);
+      refresh();
+    },
+    onError: (err) => toast.error("Không cấp lại được mật khẩu", apiErrorMessage(err)),
+  });
+
   const revoke = useMutation({
     mutationFn: (id: string) => authApi.revokeInvite(id),
     onSuccess: () => refresh(),
@@ -135,9 +149,20 @@ export function RemoteMembersPage() {
     invite.mutate();
   }
 
+  // Teams là nhóm hợp tác kiểu Google Family: chỉ có chủ nhà và thành viên, chủ nhà không khoá
+  // tài khoản hay xem hoạt động của thành viên. Backend vẫn là nơi chặn (core/plans.py).
+  const isTeams = plan.data?.plan === "teams";
+  // Enterprise: nhân viên vào bằng tài khoản admin cấp (mật khẩu tạm), không dùng lời mời.
+  const isEnterprise = plan.data?.plan === "enterprise";
+  const inviteRoles = isTeams ? INVITE_ROLES.filter((r) => r === "developer") : INVITE_ROLES;
+  const allRoles = isTeams ? ALL_ROLES.filter((r) => r === "owner" || r === "developer") : ALL_ROLES;
+  const roleLabel = (r: WorkspaceRole): string =>
+    isTeams ? (r === "owner" ? "Chủ nhà" : r === "developer" ? "Thành viên" : WORKSPACE_ROLE_LABEL[r])
+      : WORKSPACE_ROLE_LABEL[r];
+
   // Admin không đụng được owner; chỉ owner trao vai trò owner.
   const canManage = (m: RemoteMember) => iAmOwner || m.role !== "owner";
-  const roleOptions = ALL_ROLES.filter((r) => iAmOwner || r !== "owner");
+  const roleOptions = allRoles.filter((r) => iAmOwner || r !== "owner");
   const pending = (invites.data ?? []).filter((i) => i.status === "pending");
 
   return (
@@ -152,6 +177,16 @@ export function RemoteMembersPage() {
         </div>
       </div>
 
+      {isEnterprise ? (
+        <ProvisionMembersCard seatsFull={seatsFull} onChanged={refresh} />
+      ) : null}
+      {/* Chưa biết gói thì chưa vẽ form mời, tránh chớp form lời mời ở workspace Enterprise. */}
+      {plan.data === undefined ? <p className="ce-text-muted-sm">Đang tải...</p> : null}
+      {reissued ? (
+        <CredentialList items={[reissued]} onClose={() => setReissued(null)} />
+      ) : null}
+
+      {isEnterprise || plan.data === undefined ? null : (
       <Card variant="default" padding="md">
         <CardHeader>
           <CardTitle>Mời thành viên</CardTitle>
@@ -192,9 +227,9 @@ export function RemoteMembersPage() {
               label="Vai trò"
               value={role}
               onChange={(e) => setRole(e.target.value as InviteRole)}
-              options={INVITE_ROLES.map((r) => ({
+              options={inviteRoles.map((r) => ({
                 value: r,
-                label: `${WORKSPACE_ROLE_LABEL[r]} — ${ROLE_HELP[r]}`,
+                label: `${roleLabel(r)} — ${ROLE_HELP[r]}`,
               }))}
             />
             <div className="ce-members-invite-submit">
@@ -242,7 +277,7 @@ export function RemoteMembersPage() {
                       <div className="ce-members-who">
                         <strong>{i.email}</strong>
                         <span className="ce-text-muted-sm">
-                          {WORKSPACE_ROLE_LABEL[i.role]} · hết hạn {formatDate(i.expires_at)}
+                          {roleLabel(i.role)} · hết hạn {formatDate(i.expires_at)}
                         </span>
                       </div>
                     </div>
@@ -264,13 +299,15 @@ export function RemoteMembersPage() {
           ) : null}
         </CardContent>
       </Card>
+      )}
 
       <Card variant="default" padding="md">
         <CardHeader>
           <CardTitle>Danh sách thành viên</CardTitle>
           <CardDescription>
-            Khoá: người đó tạm không vào được workspace này. Gỡ: xoá khỏi workspace và mất quyền
-            repo ở đây; muốn quay lại phải được mời lại.
+            {isTeams
+              ? "Gỡ: xoá khỏi workspace và mất quyền repo ở đây; tài khoản của họ không bị ảnh hưởng, muốn quay lại phải được mời lại. Thành viên tự rời workspace được bất cứ lúc nào."
+              : "Khoá: người đó tạm không vào được workspace này. Gỡ: xoá khỏi workspace và mất quyền repo ở đây; muốn quay lại phải được mời lại."}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -297,11 +334,15 @@ export function RemoteMembersPage() {
                       </strong>
                       <span className="ce-text-muted-sm">
                         {m.email}
-                        {m.github_login ? ` · GitHub @${m.github_login}` : ""} · đăng nhập{" "}
-                        {formatDate(m.last_login_at)}
+                        {m.github_login ? ` · GitHub @${m.github_login}` : ""}
+                        {isTeams
+                          ? ""
+                          : m.last_login_at
+                            ? ` · đăng nhập ${formatDate(m.last_login_at)}`
+                            : " · chưa đăng nhập"}
                       </span>
                     </div>
-                    {m.email_verified ? (
+                    {m.account_kind === "managed" ? null : m.email_verified ? (
                       <Badge variant="success" size="sm" title="Email đã được xác minh">
                         Đã xác minh
                       </Badge>
@@ -319,6 +360,19 @@ export function RemoteMembersPage() {
                         Đã khoá
                       </Badge>
                     ) : null}
+                    {m.pending_activation ? (
+                      <Badge
+                        variant="neutral"
+                        size="sm"
+                        title={
+                          m.temp_password_expires_at
+                            ? `Mật khẩu tạm hết hạn ${formatDate(m.temp_password_expires_at)}`
+                            : "Chưa đổi mật khẩu tạm"
+                        }
+                      >
+                        Chờ kích hoạt
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="ce-members-actions">
                     <select
@@ -330,21 +384,44 @@ export function RemoteMembersPage() {
                         update.mutate({ id: m.id, patch: { role: e.target.value as WorkspaceRole } })
                       }
                     >
-                      {(canManage(m) ? roleOptions : ALL_ROLES).map((r) => (
+                      {(canManage(m) ? roleOptions : allRoles).map((r) => (
                         <option key={r} value={r}>
-                          {WORKSPACE_ROLE_LABEL[r]}
+                          {roleLabel(r)}
                         </option>
                       ))}
                     </select>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={locked}
-                      onClick={() => update.mutate({ id: m.id, patch: { is_active: !m.is_active } })}
-                    >
-                      {m.is_active ? "Khoá" : "Mở khoá"}
-                    </Button>
+                    {isTeams && m.is_active ? null : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={locked}
+                        onClick={() =>
+                          update.mutate({ id: m.id, patch: { is_active: !m.is_active } })
+                        }
+                      >
+                        {m.is_active ? "Khoá" : "Mở khoá"}
+                      </Button>
+                    )}
+                    {m.account_kind === "managed" && !isMe ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={locked || reissue.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Cấp mật khẩu tạm mới cho ${m.email}? Mật khẩu cũ và các phiên đang mở của họ sẽ mất hiệu lực.`,
+                            )
+                          ) {
+                            reissue.mutate(m.id);
+                          }
+                        }}
+                      >
+                        Cấp lại mật khẩu
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       variant="danger"
@@ -352,7 +429,11 @@ export function RemoteMembersPage() {
                       disabled={locked}
                       onClick={() => {
                         const who = isMe ? "chính bạn" : m.email;
-                        if (window.confirm(`Gỡ ${who} khỏi ${session?.tenantName}?`)) {
+                        const warning =
+                          m.account_kind === "managed"
+                            ? `Gỡ ${who} khỏi ${session?.tenantName}? Tài khoản công ty sẽ bị XOÁ và không hoàn tác được.`
+                            : `Gỡ ${who} khỏi ${session?.tenantName}?`;
+                        if (window.confirm(warning)) {
                           remove.mutate(m.id);
                         }
                       }}
@@ -365,8 +446,15 @@ export function RemoteMembersPage() {
             })}
           </ul>
           <p className="ce-text-muted-sm" style={{ marginTop: 12 }}>
-            <UserIcon size={13} /> Quyền xem từng repo (chế độ "manual") hiện mới có API, chưa có
-            giao diện cho workspace thật.
+            <UserIcon size={13} />{" "}
+            {isEnterprise ? (
+              <>
+                Quyền xem từng repo cấp theo nhóm hoặc theo người ở trang{" "}
+                <Link to={CONSOLE_PATHS.access}>Nhóm &amp; quyền repo</Link>.
+              </>
+            ) : (
+              'Quyền xem từng repo (chế độ "manual") hiện mới có API, chưa có giao diện cho workspace thật.'
+            )}
           </p>
         </CardContent>
       </Card>

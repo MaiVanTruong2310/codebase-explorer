@@ -82,6 +82,7 @@ export async function opsFetch<T>(path: string, init: RequestInit = {}): Promise
     if (res.status === 401) detail = "Phiên Operator đã hết hạn. Đăng nhập lại.";
     throw new OpsApiError(res.status, detail);
   }
+  if (res.status === 204) return undefined as T; // không có nội dung (ví dụ xoá công ty)
   return (await res.json()) as T;
 }
 

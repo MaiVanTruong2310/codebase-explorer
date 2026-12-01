@@ -568,9 +568,12 @@ button.ce-console-burger {
 }
 
 .ce-members-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* Flex + wrap: khi đủ nhiều badge và nút (Enterprise) thì cụm nút xuống dòng thay vì ép
+     cột tên thành từng chữ. */
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
   padding: 12px 0;
   border-bottom: 1px solid var(--border);
@@ -586,6 +589,8 @@ button.ce-console-burger {
 
 .ce-members-main {
   display: flex;
+  flex: 1 1 280px;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -593,6 +598,7 @@ button.ce-console-burger {
 
 .ce-members-who {
   display: flex;
+  flex: 1 1 160px;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
@@ -646,10 +652,6 @@ button.ce-link-button {
 
 @media (max-width: 899px) {
   .ce-members-invite {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .ce-members-row {
     grid-template-columns: minmax(0, 1fr);
   }
 

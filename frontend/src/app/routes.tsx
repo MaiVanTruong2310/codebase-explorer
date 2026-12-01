@@ -1,6 +1,7 @@
 import type { AppRoute } from "./router";
 import { Navigate, ProtectedRoute } from "./router";
 import { ConsoleAuditPage } from "../features/console/ConsoleAuditPage";
+import { ConsoleAccessPage } from "../features/console/ConsoleAccessPage";
 import { ConsoleLoginIpsPage } from "../features/console/ConsoleLoginIpsPage";
 import { ConsoleHomePage } from "../features/console/ConsoleHomePage";
 import { ConsoleLayout } from "../features/console/ConsoleLayout";
@@ -18,6 +19,8 @@ import { OpsDashboardPage } from "../features/ops/OpsDashboardPage";
 import { OPS_PATHS, OpsLayout, RequireOperator } from "../features/ops/OpsLayout";
 import { OpsLoginPage } from "../features/ops/OpsLoginPage";
 import { OpsMaintenancePage } from "../features/ops/OpsMaintenancePage";
+import { OpsCompaniesPage } from "../features/ops/OpsCompaniesPage";
+import { OpsLeadsPage } from "../features/ops/OpsLeadsPage";
 import { OpsPlanRequestsPage } from "../features/ops/OpsPlanRequestsPage";
 import { BillingPage } from "../features/billing/BillingPage";
 import { MAINTENANCE_PATH } from "../features/maintenance/maintenance";
@@ -200,6 +203,19 @@ export const APP_ROUTES: AppRoute[] = [
     ),
   },
   {
+    path: CONSOLE_PATHS.access,
+    title: "Nhóm & quyền repo — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <RequireAdmin>
+            <ConsoleAccessPage />
+          </RequireAdmin>
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
     path: CONSOLE_PATHS.loginIps,
     title: "IP đăng nhập — Codebase Explorer Console",
     element: (
@@ -281,6 +297,28 @@ export const APP_ROUTES: AppRoute[] = [
       <RequireOperator>
         <OpsLayout>
           <OpsTenantsPage />
+        </OpsLayout>
+      </RequireOperator>
+    ),
+  },
+  {
+    path: OPS_PATHS.leads,
+    title: "Yêu cầu tư vấn — Operator",
+    element: (
+      <RequireOperator>
+        <OpsLayout>
+          <OpsLeadsPage />
+        </OpsLayout>
+      </RequireOperator>
+    ),
+  },
+  {
+    path: OPS_PATHS.companies,
+    title: "Công ty Enterprise — Operator",
+    element: (
+      <RequireOperator>
+        <OpsLayout>
+          <OpsCompaniesPage />
         </OpsLayout>
       </RequireOperator>
     ),
