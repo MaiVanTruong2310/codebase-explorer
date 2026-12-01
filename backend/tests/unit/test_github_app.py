@@ -54,7 +54,8 @@ class FakeApi:
             if iid in self.gone:
                 return httpx.Response(404, json={"message": "Not Found"})
             self.token_calls += 1
-            return httpx.Response(201, json={"access_token": f"inst-{iid}-{self.token_calls}"})
+            # GitHub trả token ở trường `token` (status 201), không phải `access_token`.
+            return httpx.Response(201, json={"token": f"inst-{iid}-{self.token_calls}"})
         if path == "/installation/repositories":
             page = int(request.url.params["page"])
             start = (page - 1) * PER_PAGE
