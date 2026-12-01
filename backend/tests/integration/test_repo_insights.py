@@ -175,6 +175,27 @@ def test_dead_code_counts_function_passed_as_value(session: Session, tmp_path: P
     assert [n.id for n in dead_code(opened).candidates] == ["app.py::orphan"]
 
 
+def test_dead_code_excludes_alembic_migrations(session: Session, tmp_path: Path,
+                                               write_repo: RepoWriter) -> None:
+    """`upgrade`/`downgrade` trong migrations/versions là điểm vào Alembic, không phải code chết;
+    `upgrade` ở file thường thì vẫn bị liệt kê."""
+    ensure_dev_account(session)
+    ctx = dev_context(session)
+    migration = ('revision = "0001_x"\ndown_revision = None\n\n\n'
+                 'def upgrade():\n    pass\n\n\ndef downgrade():\n    pass\n')
+    root = write_repo(tmp_path / "mig", {
+        "migrations/versions/0001_x.py": migration,
+        "app/svc.py": "def upgrade():\n    return 1\n",  # cùng tên nhưng không phải migration
+    })
+    repo = create_repo(session, ctx, "mig", str(root))
+    opened = open_repo(session, ctx, repo.id)
+    scan_repo(session, opened)
+    ids = {n.id for n in dead_code(opened).candidates}
+    assert "migrations/versions/0001_x.py::upgrade" not in ids
+    assert "migrations/versions/0001_x.py::downgrade" not in ids
+    assert "app/svc.py::upgrade" in ids  # upgrade ngoài migration vẫn là ứng viên
+
+
 # ----- changes -----
 
 def test_changes_maps_lines_to_innermost_node(scope: RepoScope) -> None:
