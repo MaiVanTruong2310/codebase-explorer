@@ -1,0 +1,177 @@
+"""Admin công ty Enterprise cấp tài khoản cho nhân viên: mật khẩu tạm, nhập hàng loạt, cấp lại,
+khoá, gỡ; lời mời bị tắt; tài khoản cá nhân không vào được (auth/provisioning.py,
+api/routers/admin_users.py)."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from test_auth_api import register
+from test_enterprise_company import NEW_PASSWORD, OPS, _activate, _company, _login
+
+from explorer.auth.workspaces import WorkspaceError, add_member
+from explorer.core.config import get_settings
+from explorer.ops.keys import hash_key
+from explorer.store.models import AuditEvent, User
+
+Factory = Callable[[], TestClient]
+KEY = "khoa-operator-dung-cho-test-1234567890"
+
+
+@pytest.fixture()
+def ops(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "ops_key_sha256", hash_key(KEY))
+
+
+def _members(c: TestClient) -> dict[str, dict[str, Any]]:
+    rows: list[dict[str, Any]] = c.get("/api/admin/users").json()
+    return {u["email"]: u for u in rows}
+
+
+def test_admin_provisions_member_with_temp_password(app_factory: Factory, no_fallback: None,
+                                                    ops: None) -> None:
+    owner = _activate(app_factory, _company(app_factory()))
+    res = owner.post("/api/admin/members", json={
+        "email": "Dev@Acme.vn", "name": "Lập trình viên", "job_title": "Backend",
+        "role": "developer", "ttl_hours": 24})
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["user"]["email"] == "dev@acme.vn" and body["user"]["role"] == "developer"
+    assert body["user"]["account_kind"] == "managed" and body["user"]["pending_activation"]
+    assert datetime.fromisoformat(body["expires_at"]) < datetime.now(UTC) + timedelta(hours=25)
+    # Danh sách thành viên chỉ báo "chờ kích hoạt", không có mật khẩu.
+    listed = _members(owner)["dev@acme.vn"]
+    assert listed["pending_activation"] is True and body["temp_password"] not in str(listed)
+
+    dev = app_factory()
+    temp = body["temp_password"]
+    assert _login(dev, "dev@acme.vn", temp).json()["must_change_password"] is True
+    assert dev.get("/api/repos").status_code == 403
+    assert dev.post("/api/me/password", json={"current_password": temp,
+                                              "new_password": NEW_PASSWORD}).status_code == 204
+    assert dev.get("/api/repos").status_code == 200
+    assert _members(owner)["dev@acme.vn"]["pending_activation"] is False
+    assert dev.post("/api/workspaces", json={"name": "Riêng"}).status_code == 400
+    assert dev.get("/api/admin/users").status_code == 403  # developer không quản trị
+
+    actions = [e["action"] for e in owner.get("/api/admin/audit").json()["items"]]
+    assert "member.account_created" in actions
+
+
+def test_provision_rules(app_factory: Factory, no_fallback: None, ops: None) -> None:
+    owner = _activate(app_factory, _company(app_factory(), seat_limit=10))
+
+    def create(**over: Any) -> Any:
+        return owner.post("/api/admin/members", json={"email": "a@acme.vn", **over})
+
+    assert create(email="a@khac.vn").status_code == 400  # ngoài domain công ty
+    assert create(email="a@gmail.com").status_code == 400
+    assert create(role="owner").status_code == 422  # owner chỉ do Operator cấp
+    assert create().status_code == 201
+    assert create().status_code == 409  # trùng email
+    # Tài khoản cá nhân dùng email công ty: không chuyển thành managed.
+    register(app_factory(), email="ca-nhan@acme.vn", plan="starter")
+    assert create(email="ca-nhan@acme.vn").status_code == 409
+
+    # Lời mời bị tắt ở Enterprise; Teams thì không có cấp tài khoản.
+    res = owner.post("/api/admin/invites", json={"email": "x@acme.vn"})
+    assert res.status_code == 403 and res.json()["code"] == "plan_limit"
+    teams = app_factory()
+    register(teams, email="chu-nha@nhom.vn")  # Teams
+    res = teams.post("/api/admin/members", json={"email": "a@nhom.vn"})
+    assert res.status_code == 403 and res.json()["code"] == "plan_limit"
+
+
+def test_personal_account_cannot_join_enterprise(app_factory: Factory, no_fallback: None,
+                                                 ops: None, session: Session) -> None:
+    created = _company(app_factory())
+    person = User(email="ca-nhan@acme.vn")
+    session.add(person)
+    session.flush()
+    with pytest.raises(WorkspaceError):
+        add_member(session, uuid.UUID(created["company"]["id"]), person, "developer")
+
+
+def test_bulk_provision_rows_are_independent(app_factory: Factory, no_fallback: None,
+                                             ops: None) -> None:
+    owner = _activate(app_factory, _company(app_factory(), seat_limit=3))  # owner + 2 chỗ
+    rows = [{"email": "a@acme.vn"}, {"email": "a@acme.vn"}, {"email": "b@khac.vn"},
+            {"email": "c@acme.vn", "role": "read_only"}, {"email": "d@acme.vn"}]
+    res = owner.post("/api/admin/members/bulk", json={"members": rows})
+    assert res.status_code == 200, res.text
+    out = res.json()["results"]
+    assert [r["ok"] for r in out] == [True, False, False, True, False]
+    assert "đã có tài khoản" in out[1]["error"] and "domain" in out[2]["error"]
+    assert "chỗ" in out[4]["error"]  # hết seat ở dòng cuối, các dòng trước vẫn được tạo
+    assert out[0]["credential"]["temp_password"] and out[1]["credential"] is None
+    assert set(_members(owner)) == {"owner@acme.vn", "a@acme.vn", "c@acme.vn"}
+    assert owner.post("/api/admin/members/bulk", json={"members": []}).status_code == 422
+
+
+def test_reissue_lock_and_remove_member(app_factory: Factory, no_fallback: None, ops: None,
+                                        session: Session) -> None:
+    owner = _activate(app_factory, _company(app_factory()))
+    dev = app_factory()
+    res = owner.post("/api/admin/members", json={"email": "dev@acme.vn"})
+    dev_id, first = res.json()["user"]["id"], res.json()["temp_password"]
+    assert _login(dev, "dev@acme.vn", first).status_code == 200
+
+    # Cấp lại: mật khẩu cũ và phiên đang mở mất hiệu lực.
+    again = owner.post(f"/api/admin/users/{dev_id}/temp-password", json={})
+    assert again.status_code == 200, again.text
+    second = again.json()["temp_password"]
+    assert second != first and dev.get("/api/me").status_code == 401
+    assert _login(app_factory(), "dev@acme.vn", first).status_code == 401
+    assert _login(dev, "dev@acme.vn", second).status_code == 200
+
+    # Khoá cả tài khoản, mở lại thì đăng nhập được.
+    assert owner.patch(f"/api/admin/users/{dev_id}", json={"is_active": False}).status_code == 200
+    assert dev.get("/api/me").status_code == 401
+    assert _login(app_factory(), "dev@acme.vn", second).status_code == 401
+    assert owner.patch(f"/api/admin/users/{dev_id}", json={"is_active": True}).status_code == 200
+    assert _login(app_factory(), "dev@acme.vn", second).status_code == 200
+
+    # Admin không cấp lại mật khẩu của owner.
+    admin_res = owner.post("/api/admin/members", json={"email": "ad@acme.vn", "role": "admin"})
+    admin = app_factory()
+    temp = admin_res.json()["temp_password"]
+    assert _login(admin, "ad@acme.vn", temp).status_code == 200
+    assert admin.post("/api/me/password", json={"current_password": temp,
+                                                "new_password": NEW_PASSWORD}).status_code == 204
+    owner_id = _members(owner)["owner@acme.vn"]["id"]
+    assert admin.post(f"/api/admin/users/{owner_id}/temp-password",
+                      json={}).status_code == 403
+
+    # Gỡ khỏi công ty là xoá tài khoản; email dùng lại được.
+    assert owner.delete(f"/api/admin/users/{dev_id}").status_code == 204
+    session.expire_all()
+    assert session.scalar(select(User).where(User.email == "dev@acme.vn")) is None
+    assert owner.post("/api/admin/members", json={"email": "dev@acme.vn"}).status_code == 201
+
+
+def test_company_delete_is_operator_only(app_factory: Factory, no_fallback: None, ops: None,
+                                         session: Session) -> None:
+    operator = app_factory()
+    created = _company(operator)
+    owner = _activate(app_factory, created)
+    assert owner.post("/api/admin/members", json={"email": "dev@acme.vn"}).status_code == 201
+    res = owner.request("DELETE", "/api/workspace", json={"confirm_name": "Công ty Acme"})
+    assert res.status_code == 403
+
+    url = f"/api/ops/companies/{created['company']['id']}"
+    wrong = operator.request("DELETE", url, headers=OPS, json={"confirm_name": "sai"})
+    assert wrong.status_code == 400
+    ok = operator.request("DELETE", url, headers=OPS, json={"confirm_name": "Công ty Acme"})
+    assert ok.status_code == 204
+    session.expire_all()
+    assert session.scalars(select(User)).all() == []  # tài khoản nhân viên đi theo công ty
+    deleted = session.scalars(select(AuditEvent.action)
+                              .where(AuditEvent.action == "platform.tenant_deleted")).all()
+    assert len(deleted) == 1

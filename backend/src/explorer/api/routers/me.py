@@ -13,6 +13,7 @@ from ...auth.avatar import MAX_AVATAR_BYTES, InvalidAvatarError, validate_avatar
 from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.login_ips import IpView, is_company_member, own_view, present
+from ...auth.managed import clear_temp_password
 from ...auth.onboarding import (
     OnboardingError,
     complete_onboarding,
@@ -20,9 +21,11 @@ from ...auth.onboarding import (
     profile_gaps,
 )
 from ...auth.passwords import WeakPasswordError, hash_password, verify_password
+from ...auth.policy import mfa_missing
 from ...auth.rbac import MANAGER_ROLES
-from ...auth.sessions import list_sessions, revoke_all, revoke_session
+from ...auth.sessions import list_sessions, now, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
+from ...billing.contracts import tenant_contract_status
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...github.installations import has_active_installation
@@ -57,6 +60,7 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
     github = identity_of(session, user, "github")
     google = identity_of(session, user, "google")
     has_workspace = tenant is not None
+    contract = tenant_contract_status(session, tenant, now()) if tenant is not None else None
     step = onboarding_step(user, has_workspace=has_workspace)
     connect_required = (
         tenant is not None and membership is not None
@@ -78,7 +82,12 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  email_verified=user.email_verified_at is not None,
                  mfa_enabled=mfa.is_enabled(session, user.id),
                  github_connect_required=connect_required,
-                 avatar_url=_avatar_url(user))
+                 avatar_url=_avatar_url(user),
+                 account_kind="managed" if user.account_kind == "managed" else "personal",
+                 must_change_password=user.must_change_password,
+                 contract_state=contract.state if contract else None,
+                 contract_ends_at=contract.ends_at if contract else None,
+                 mfa_setup_required=tenant is not None and mfa_missing(session, tenant, user))
 
 
 def _avatar_url(user: User) -> str | None:
@@ -208,10 +217,14 @@ def change_password(body: PasswordChangeIn, request: Request, session: SessionDe
     user: User = account.user
     if not verify_password(user.password_hash, body.current_password):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "mật khẩu hiện tại không đúng")
+    if user.must_change_password and body.new_password == body.current_password:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "mật khẩu mới phải khác mật khẩu tạm")
     try:
         user.password_hash = hash_password(body.new_password)
     except WeakPasswordError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    clear_temp_password(user)  # tự đặt mật khẩu mới: hết trạng thái mật khẩu tạm
     revoke_all(session, user.id, keep=current)
     record(session, "account.password_changed", actor_id=user.id, target_id=user.id,
            ip=client_ip(request))

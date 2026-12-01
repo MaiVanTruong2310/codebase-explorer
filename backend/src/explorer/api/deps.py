@@ -13,11 +13,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..auth.login_ips import note_access
+from ..auth.policy import enforce_workspace_access
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..auth.rbac import is_admin, is_owner
 from ..auth.sessions import COOKIE_NAME, now, resolve_session
+from ..billing.contracts import limits_for
 from ..core.config import get_settings
-from ..core.plans import PlanLimits, limits_of
+from ..core.plans import PlanLimits
 from ..mail import Mailer
 from ..store.models import AuthSession, Membership, Tenant, User
 from ..tenancy import RepoScope, TenantContext, dev_context, open_repo
@@ -96,6 +98,11 @@ def get_principal(account: AccountDep, session: SessionDep) -> Principal:
     if account.tenant is None or account.membership is None:
         # Mã ổn định để giao diện đưa người dùng tới trang tạo workspace.
         raise HTTPException(status.HTTP_409_CONFLICT, "no_workspace")
+    if account.user.must_change_password:
+        # Đang dùng mật khẩu tạm do công ty cấp: phải đổi mật khẩu (POST /me/password) trước.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "password_change_required")
+    # Enterprise: hợp đồng hết hạn, bắt buộc MFA, hạn phiên (auth/policy.py).
+    enforce_workspace_access(session, account.tenant, account.user, account.session, now())
     if account.session is not None and note_access(session, account.session, account.tenant,
                                                    now()):
         session.commit()
@@ -119,9 +126,10 @@ def get_tenant(principal: PrincipalDep) -> Tenant:
 TenantDep = Annotated[Tenant, Depends(get_tenant)]
 
 
-def get_plan(tenant: TenantDep) -> PlanLimits:
-    """Hạn mức theo gói của workspace hiện tại (xem core.plans)."""
-    return limits_of(tenant.plan)
+def get_plan(tenant: TenantDep, session: SessionDep) -> PlanLimits:
+    """Hạn mức theo gói của workspace hiện tại (core.plans), kèm hợp đồng Enterprise nếu có
+    (billing/contracts.py)."""
+    return limits_for(session, tenant)
 
 
 PlanDep = Annotated[PlanLimits, Depends(get_plan)]

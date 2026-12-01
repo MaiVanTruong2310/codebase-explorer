@@ -28,6 +28,7 @@ from ..core.config import get_settings
 from ..mail import Mailer, MailMessage, templates
 from ..store.models import EmailToken, Invite, Tenant, User
 from .accounts import AccountError, find_user_by_email, normalize_email
+from .managed import clear_temp_password
 from .passwords import hash_password
 from .sessions import now, revoke_all
 from .tokens import hash_token, new_token
@@ -139,6 +140,7 @@ def reset_password(db: Session, raw: str, new_password: str) -> User | None:
     if user is None:
         return None
     user.password_hash = hash_password(new_password)
+    clear_temp_password(user)
     mark_verified(user)
     revoke_all(db, user.id)
     db.flush()

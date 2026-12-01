@@ -35,11 +35,11 @@ def _names(c: TestClient) -> list[tuple[str, str, bool]]:
 def test_existing_account_joins_second_workspace(app_factory: Callable[[], TestClient],
                                                  no_fallback: None) -> None:
     acme = app_factory()
-    register(acme, email="owner@acme.vn", company="Acme")
+    register(acme, email="owner@acme.vn", company="Acme")  # Teams: nhóm hợp tác
     lan = app_factory()
     register(lan, email="lan@beta.vn", company="Beta")
 
-    token = _invite(acme, "lan@beta.vn", role="read_only")
+    token = _invite(acme, "lan@beta.vn", role="developer")
     preview = app_factory().get(f"/api/invites/{token}").json()
     assert preview["has_account"] is True and preview["tenant_name"] == "Acme"
     # Email đã có tài khoản: không tạo tài khoản mới bằng mật khẩu, phải đăng nhập rồi tham gia.
@@ -55,8 +55,8 @@ def test_existing_account_joins_second_workspace(app_factory: Callable[[], TestC
 
     joined = lan.post(f"/api/invites/{token}/join")
     assert joined.status_code == 200, joined.text
-    assert joined.json()["tenant_name"] == "Acme" and joined.json()["role"] == "read_only"
-    assert _names(lan) == [("Acme", "read_only", True), ("Beta", "owner", False)]
+    assert joined.json()["tenant_name"] == "Acme" and joined.json()["role"] == "developer"
+    assert _names(lan) == [("Acme", "developer", True), ("Beta", "owner", False)]
     assert lan.post(f"/api/invites/{token}/join").status_code == 404  # link đã dùng
 
     # Chuyển qua lại; vai trò theo workspace đang chọn.
@@ -66,7 +66,7 @@ def test_existing_account_joins_second_workspace(app_factory: Callable[[], TestC
     assert lan.get("/api/admin/users").status_code == 200
     acme_id = next(r["id"] for r in lan.get("/api/workspaces").json() if r["name"] == "Acme")
     lan.post(f"/api/workspaces/{acme_id}/switch")
-    assert lan.get("/api/admin/users").status_code == 403  # read_only ở Acme
+    assert lan.get("/api/admin/users").status_code == 403  # developer ở Acme
     # Không chuyển được sang workspace của người khác.
     assert acme.post(f"/api/workspaces/{beta_id}/switch").status_code == 404
     # Mời lại người đã là thành viên thì báo trùng.
@@ -102,7 +102,7 @@ def test_create_rename_leave_delete(app_factory: Callable[[], TestClient],
 def test_member_leaves_and_admin_removes(app_factory: Callable[[], TestClient],
                                          no_fallback: None) -> None:
     owner = app_factory()
-    register(owner, email="owner@acme.vn", company="Acme")
+    register(owner, email="owner@acme.vn", company="Acme")  # Teams
     member = app_factory()
     res = member.post(f"/api/invites/{_invite(owner, 'dev@acme.vn')}/accept",
                       json={"password": PASSWORD})
@@ -113,8 +113,8 @@ def test_member_leaves_and_admin_removes(app_factory: Callable[[], TestClient],
 
     # Mời lại được sau khi rời; admin gỡ thành viên.
     _verify_email(member, "dev@acme.vn")
-    joined = member.post(f"/api/invites/{_invite(owner, 'dev@acme.vn', 'admin')}/join")
-    assert joined.status_code == 200 and joined.json()["role"] == "admin"
+    joined = member.post(f"/api/invites/{_invite(owner, 'dev@acme.vn', 'developer')}/join")
+    assert joined.status_code == 200 and joined.json()["role"] == "developer"
     dev_id = joined.json()["id"]
     assert owner.delete(f"/api/admin/users/{dev_id}").status_code == 204
     assert member.get("/api/me").json()["tenant_id"] is None

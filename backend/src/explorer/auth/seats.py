@@ -21,7 +21,8 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..core.plans import check_new_member, limits_of
+from ..billing.contracts import limits_for
+from ..core.plans import check_new_member
 from ..store.models import Invite, Membership, Tenant
 from .sessions import now
 
@@ -43,7 +44,8 @@ def ensure_seat_available(db: Session, tenant_id: uuid.UUID, *,
     """Ném `PlanLimitError` khi workspace hết seat. `accepting`: id lời mời đang được nhận
     (không tính chính nó). Phải gọi trong cùng giao dịch với việc tạo lời mời hay thêm thành
     viên."""
-    plan = db.scalar(select(Tenant.plan).where(Tenant.id == tenant_id).with_for_update())
-    if plan is None:
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    if tenant is None:
         return  # workspace không còn: thao tác chính sẽ tự báo lỗi
-    check_new_member(limits_of(plan), seats_used(db, tenant_id, exclude_invite=accepting))
+    check_new_member(limits_for(db, tenant),
+                     seats_used(db, tenant_id, exclude_invite=accepting))

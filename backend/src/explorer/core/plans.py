@@ -39,6 +39,8 @@ TECH_MAX_DEPTH = 10
 # Trần seat của Teams trên bảng giá ("2 – 500 seat"); khi có thanh toán thì thay bằng số seat
 # đã mua của workspace.
 TEAMS_MAX_SEATS = 500
+# Teams chỉ có chủ nhà (owner) và thành viên (developer).
+TEAMS_ROLES: frozenset[str] = frozenset({"owner", "developer"})
 
 PLAN_NAMES: dict[PlanId, str] = {
     "starter": "Starter (Free)",
@@ -64,6 +66,17 @@ class PlanLimits:
     max_depth: int  # độ sâu duyệt đồ thị
     features: frozenset[Feature]
     max_members: int | None = None  # số seat; None: không giới hạn
+    # Vai trò gán được trong workspace; None: mọi vai trò. Teams là nhóm hợp tác kiểu Google
+    # Family (chủ nhà + thành viên), không có admin hay read_only.
+    roles: frozenset[str] | None = None
+    # Owner/admin khoá được tài khoản thành viên trong workspace. Teams không có: chủ nhà chỉ
+    # gỡ người khỏi workspace, không kiểm soát tài khoản của họ (docs/design/enterprise-plan.md).
+    can_suspend_members: bool = True
+    # Vai trò developer một mình đủ để quét lại repo. Enterprise: chỉ owner/admin và người có
+    # quyền maintainer trên repo (auth/rbac.py::can_rescan).
+    members_can_rescan: bool = True
+    # Nhóm thành viên, ma trận quyền repo và xuất nhật ký (chỉ Enterprise).
+    access_groups: bool = False
 
     @property
     def name(self) -> str:
@@ -77,10 +90,12 @@ PLANS: dict[PlanId, PlanLimits] = {
                       max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES, max_members=1),
     "teams": PlanLimits("teams", max_repos=None, max_files=TECH_MAX_FILES,
                         max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
-                        max_members=TEAMS_MAX_SEATS),
+                        max_members=TEAMS_MAX_SEATS, roles=TEAMS_ROLES,
+                        can_suspend_members=False),
     # Bảng giá ghi "tùy chỉnh theo hợp đồng"; tới khi có hợp đồng thì dùng giới hạn kỹ thuật.
     "enterprise": PlanLimits("enterprise", max_repos=None, max_files=TECH_MAX_FILES,
-                             max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES),
+                             max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
+                             members_can_rescan=False, access_groups=True),
 }
 
 
@@ -142,6 +157,30 @@ def check_new_repo(limits: PlanLimits, current_repos: int) -> None:
         raise PlanLimitError(
             f"Gói {limits.name} cho tối đa {limits.max_repos} repo; workspace đã có "
             f"{current_repos}. Xóa bớt repo hoặc nâng cấp gói.", limits.plan)
+
+
+def check_member_role(limits: PlanLimits, role: str) -> None:
+    """Vai trò `role` có gán được trong workspace của gói này không (mời hoặc đổi vai trò)."""
+    if limits.roles is not None and role not in limits.roles:
+        raise PlanLimitError(
+            f"Gói {limits.name} chỉ có chủ nhà (owner) và thành viên (developer); vai trò "
+            f"{role} chỉ có ở gói Enterprise.", limits.plan)
+
+
+def require_access_groups(limits: PlanLimits) -> None:
+    """Nhóm, ma trận quyền repo và xuất nhật ký: chỉ gói Enterprise."""
+    if not limits.access_groups:
+        raise PlanLimitError(
+            f"Gói {limits.name} chưa có nhóm thành viên và ma trận quyền repo; các tính năng "
+            "này chỉ có ở gói Enterprise.", limits.plan)
+
+
+def check_can_suspend(limits: PlanLimits) -> None:
+    """Khoá tài khoản thành viên trong workspace: chỉ gói có quyền kiểm soát (Enterprise)."""
+    if not limits.can_suspend_members:
+        raise PlanLimitError(
+            f"Gói {limits.name} không khoá được thành viên; chủ nhà chỉ gỡ họ khỏi workspace. "
+            "Khoá tài khoản chỉ có ở gói Enterprise.", limits.plan)
 
 
 def check_new_member(limits: PlanLimits, seats_used: int) -> None:

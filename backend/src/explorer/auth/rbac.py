@@ -21,18 +21,22 @@ Repo:
 
 - Owner và admin thấy mọi repo của workspace.
 - `tenant`: mọi thành viên của workspace thấy.
-- `manual`: chỉ user có dòng `repo_access` của repo đó.
+- `manual`: chỉ user có dòng `repo_access` của repo đó, hoặc thuộc một nhóm được cấp quyền
+  trên repo (`repo_group_access`, Enterprise). Repo mới của workspace Enterprise mặc định là
+  `manual`: không ai ngoài owner/admin thấy cho tới khi được cấp.
 - `github`: cách C (quyền theo GitHub) chưa làm, nên hiện chỉ owner/admin thấy. Không ai được
   thấy nhiều hơn quyền trên GitHub; xem docs/design/auth-and-access.md mục 3.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ColumnElement, and_, exists, or_, true
+from sqlalchemy import ColumnElement, and_, exists, or_, select, true
+from sqlalchemy.orm import Session
 
-from ..store.models import Repo, RepoAccess
+from ..store.models import MemberGroupMember, Repo, RepoAccess, RepoGroupAccess
 
 if TYPE_CHECKING:  # tránh import vòng: tenancy dùng module này
     from ..tenancy.context import TenantContext
@@ -63,10 +67,34 @@ def can_manage_member(actor_role: str, target_role: str, new_role: str | None = 
     return target_role != OWNER and new_role != OWNER
 
 
-def can_rescan(ctx: TenantContext, repo_role: str | None) -> bool:
-    """Được quét lại một repo mình đã thấy không. `repo_role`: `repo_access.role` của user
-    trên repo đó (None nếu không có dòng)."""
-    return is_admin(ctx) or ctx.role == DEVELOPER or repo_role == MAINTAINER
+def can_rescan(ctx: TenantContext, repo_role: str | None, *,
+               developers_rescan: bool = True) -> bool:
+    """Được quét lại một repo mình đã thấy không. `repo_role`: quyền hiệu lực của user trên
+    repo đó (`repo_role_of`; None nếu không có). `developers_rescan=False` (workspace
+    Enterprise, `PlanLimits.members_can_rescan`): chỉ owner/admin và người có quyền maintainer
+    trên repo; vai trò developer một mình không đủ."""
+    if is_admin(ctx) or repo_role == MAINTAINER:
+        return True
+    return developers_rescan and ctx.role == DEVELOPER
+
+
+def repo_role_of(db: Session, tenant_id: uuid.UUID, repo_id: uuid.UUID,
+                 user_id: uuid.UUID) -> str | None:
+    """Quyền hiệu lực của user trên repo: cao nhất trong quyền cấp riêng (`repo_access`) và
+    quyền qua các nhóm của họ (`repo_group_access`); None nếu không có. maintainer > viewer."""
+    direct = db.scalars(select(RepoAccess.role).where(
+        RepoAccess.tenant_id == tenant_id, RepoAccess.repo_id == repo_id,
+        RepoAccess.user_id == user_id, RepoAccess.source == "manual"))
+    grouped = db.scalars(
+        select(RepoGroupAccess.role)
+        .join(MemberGroupMember, and_(MemberGroupMember.tenant_id == RepoGroupAccess.tenant_id,
+                                      MemberGroupMember.group_id == RepoGroupAccess.group_id))
+        .where(RepoGroupAccess.tenant_id == tenant_id, RepoGroupAccess.repo_id == repo_id,
+               MemberGroupMember.user_id == user_id))
+    roles = {*direct, *grouped}
+    if MAINTAINER in roles:
+        return MAINTAINER
+    return "viewer" if roles else None
 
 
 def repo_visible(ctx: TenantContext) -> ColumnElement[bool]:
@@ -77,4 +105,10 @@ def repo_visible(ctx: TenantContext) -> ColumnElement[bool]:
                              RepoAccess.repo_id == Repo.id,
                              RepoAccess.user_id == ctx.user_id,
                              RepoAccess.source == "manual")
-    return or_(Repo.access_mode == "tenant", and_(Repo.access_mode == "manual", granted))
+    via_group = exists().where(RepoGroupAccess.tenant_id == Repo.tenant_id,
+                               RepoGroupAccess.repo_id == Repo.id,
+                               MemberGroupMember.tenant_id == RepoGroupAccess.tenant_id,
+                               MemberGroupMember.group_id == RepoGroupAccess.group_id,
+                               MemberGroupMember.user_id == ctx.user_id)
+    return or_(Repo.access_mode == "tenant",
+               and_(Repo.access_mode == "manual", or_(granted, via_group)))

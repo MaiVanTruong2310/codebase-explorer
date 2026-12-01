@@ -42,17 +42,18 @@ def _actions(c: TestClient) -> list[str]:
 def test_member_changes_are_logged_and_notified(app_factory: Callable[[], TestClient],
                                                 no_fallback: None) -> None:
     owner = app_factory()
-    register(owner, email="owner@acme.vn", company="Acme")
+    register(owner, email="owner@acme.vn", company="Acme", plan="enterprise")
     member = app_factory()
     me = invite_and_accept(owner, member, "dev@acme.vn", role="developer")
     dev_id = me["id"]
-    # Mới nhất trước: nhận lời mời, gửi lời mời, tạo workspace. register() đặt gói Teams thẳng
-    # trong DB (force_plan) nên không có sự kiện đổi gói.
-    assert _actions(owner) == ["invite.accepted", "invite.created", "workspace.created"]
-    accepted = _events(owner)[0]
-    assert accepted["actor"]["email"] == "dev@acme.vn"
-    assert accepted["details"] == {"email": "dev@acme.vn", "role": "developer",
-                                   "new_account": True}
+    # Mới nhất trước: cấp tài khoản, tạo workspace. register() đặt gói Enterprise thẳng trong DB
+    # (force_plan) nên không có sự kiện đổi gói; Enterprise cấp tài khoản thay cho lời mời.
+    assert _actions(owner) == ["member.account_created", "workspace.created"]
+    created = _events(owner)[0]
+    assert created["actor"]["email"] == "owner@acme.vn"
+    assert created["target"]["email"] == "dev@acme.vn"
+    assert created["details"] == {"email": "dev@acme.vn", "role": "developer"}
+    assert "temp" not in str(created).lower()  # mật khẩu tạm không vào nhật ký
 
     # Đổi vai trò: một sự kiện, người bị đổi nhận thư.
     assert owner.patch(f"/api/admin/users/{dev_id}", json={"role": "admin"}).status_code == 200
@@ -70,17 +71,20 @@ def test_member_changes_are_logged_and_notified(app_factory: Callable[[], TestCl
     assert _events(owner)[0]["id"] == changed["id"]
     assert len(_outbox(owner)) == before
 
-    # Khoá thì báo; mở khoá thì chỉ ghi.
+    # Tài khoản công ty bị khoá là khoá cả tài khoản (users.is_active = False): theo quy ước
+    # auth/notify.py không gửi thư cho tài khoản đã bị khoá toàn bộ. Cả khoá lẫn mở khoá đều ghi.
     owner.patch(f"/api/admin/users/{dev_id}", json={"is_active": False})
-    assert _kinds(owner, "dev@acme.vn")[-1] == "member_deactivated"
+    assert _kinds(owner, "dev@acme.vn")[-1] == "member_role_changed"
     owner.patch(f"/api/admin/users/{dev_id}", json={"is_active": True})
     assert _actions(owner)[:2] == ["member.reactivated", "member.deactivated"]
-    assert _kinds(owner, "dev@acme.vn")[-1] == "member_deactivated"
+    assert _kinds(owner, "dev@acme.vn")[-1] == "member_role_changed"
 
     # Gỡ khỏi workspace.
     assert owner.delete(f"/api/admin/users/{dev_id}").status_code == 204
     removed = _events(owner)[0]
-    assert removed["action"] == "member.removed" and removed["details"] == {"role": "admin"}
+    # Tài khoản công ty bị xoá hẳn khi gỡ, nên nhật ký giữ lại email.
+    assert removed["action"] == "member.removed"
+    assert removed["details"] == {"role": "admin", "email": "dev@acme.vn"}
     assert _kinds(owner, "dev@acme.vn")[-1] == "member_removed"
     # Thư báo không chứa link có token.
     mail = [m for m in _outbox(owner) if m.kind == "member_removed"][-1]
@@ -90,7 +94,7 @@ def test_member_changes_are_logged_and_notified(app_factory: Callable[[], TestCl
 def test_failed_change_is_not_logged(app_factory: Callable[[], TestClient],
                                      no_fallback: None) -> None:
     owner = app_factory()
-    me = register(owner, email="owner@acme.vn", company="Acme")
+    me = register(owner, email="owner@acme.vn", company="Acme", plan="enterprise")
     before = _actions(owner)
     # Owner cuối cùng không tự hạ quyền được (409): không có sự kiện.
     res = owner.patch(f"/api/admin/users/{me['id']}", json={"role": "admin"})
@@ -113,7 +117,7 @@ def test_rollback_drops_event(session: Session) -> None:
 def test_filter_and_pagination(app_factory: Callable[[], TestClient],
                                no_fallback: None) -> None:
     owner = app_factory()
-    register(owner, email="owner@acme.vn", company="Acme")
+    register(owner, email="owner@acme.vn", company="Acme")  # Teams: có lời mời
     for i in range(5):
         assert owner.post("/api/admin/invites",
                           json={"email": f"u{i}@acme.vn"}).status_code == 201
@@ -178,7 +182,7 @@ def test_password_change_and_reset_notify(app_factory: Callable[[], TestClient],
 def test_members_show_email_verified(app_factory: Callable[[], TestClient],
                                      no_fallback: None) -> None:
     owner = app_factory()
-    register(owner, email="owner@acme.vn", company="Acme")
+    register(owner, email="owner@acme.vn", company="Acme", plan="enterprise")
     member = app_factory()
     invite_and_accept(owner, member, "dev@acme.vn")
     flags = {u["email"]: u["email_verified"] for u in owner.get("/api/admin/users").json()}
@@ -192,7 +196,7 @@ def test_repo_access_mode_is_logged(app_factory: Callable[[], TestClient], no_fa
     from explorer.store.models import Repo
 
     owner = app_factory()
-    register(owner, email="owner@acme.vn", company="Acme")
+    register(owner, email="owner@acme.vn", company="Acme", plan="enterprise")
     tenant_id = session.scalar(select(Tenant.id).where(Tenant.name == "Acme"))
     repo = Repo(tenant_id=tenant_id, name="demo", source_path="/srv/secret/demo")
     session.add(repo)

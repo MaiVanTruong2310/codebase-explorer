@@ -3,6 +3,7 @@
     python -m explorer.cli seed                  # tạo tenant và tài khoản test
     python -m explorer.cli scan THƯ_MỤC [--name TÊN]
     python -m explorer.cli repos                 # liệt kê repo đã quét
+    python -m explorer.cli contracts-sweep       # thư nhắc hợp đồng Enterprise sắp hết hạn
     python -m explorer.cli ops-key               # tạo khoá Operator (chế độ bảo trì)
     python -m explorer.cli mfa-key               # tạo khoá mã hoá secret xác thực 2 lớp
     python -m explorer.cli ops-account TÊN       # tài khoản Operator trên web (mật khẩu + TOTP)
@@ -59,6 +60,19 @@ def cmd_repos(session: Session, _args: argparse.Namespace) -> int:
     for repo in list_repos(session, dev_context(session)):
         when = repo.scanned_at.isoformat(timespec="seconds") if repo.scanned_at else "-"
         print(f"{repo.id}  {repo.status:<8}  {when}  {repo.name}")
+    return 0
+
+
+def cmd_contracts_sweep(session: Session, _args: argparse.Namespace) -> int:
+    """Gửi thư nhắc hợp đồng sắp hết hạn tới owner các công ty Enterprise (chạy định kỳ)."""
+    from .auth.sessions import now
+    from .billing.contract_reminders import sweep
+    from .core.config import get_settings
+    from .mail import make_mailer
+
+    result = sweep(session, make_mailer(get_settings()), now())
+    print(f"đã gửi {result.sent} thư cho {result.companies} công ty; "
+          f"{result.skipped_no_owner} công ty không còn owner")
     return 0
 
 
@@ -128,6 +142,9 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--name", help="tên repo (mặc định: tên thư mục)")
     p_scan.set_defaults(func=cmd_scan)
     sub.add_parser("repos", help="liệt kê repo").set_defaults(func=cmd_repos)
+    sub.add_parser("contracts-sweep",
+                   help="gửi thư nhắc hợp đồng Enterprise sắp hết hạn (chạy định kỳ)"
+                   ).set_defaults(func=cmd_contracts_sweep)
     sub.add_parser("ops-key", help="tạo khoá Operator mới (không cần DB)")
     sub.add_parser("mfa-key", help="tạo khoá mã hoá secret MFA (không cần DB)")
     p_ops = sub.add_parser("ops-account",

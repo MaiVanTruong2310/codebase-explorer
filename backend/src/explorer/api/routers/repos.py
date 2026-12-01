@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from ...analysis.discover import ScanLimits
 from ...analysis.graph import ROOT_ID
 from ...auth.audit import record
-from ...auth.rbac import can_rescan, is_admin
+from ...auth.rbac import can_rescan, is_admin, repo_role_of
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
@@ -93,6 +93,7 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
     name = body.name or path.name
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, str(path))
+    repo.access_mode = default_access_mode(admin.tenant.plan)
     return _scan_new(session, admin, repo, plan, client_ip(request))
 
 
@@ -142,9 +143,14 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref)
     repo.github_installation_id, repo.github_repo_id = installation_id, github_repo_id
-    if private:
-        repo.access_mode = "manual"
+    repo.access_mode = "manual" if private else default_access_mode(admin.tenant.plan)
     return _scan_new(session, admin, repo, plan, client_ip(request))
+
+
+def default_access_mode(plan: str) -> str:
+    """Chế độ quyền của repo mới. Enterprise mặc định `manual` (không ai ngoài owner/admin
+    thấy cho tới khi được cấp, trực tiếp hoặc qua nhóm); các gói khác `tenant`."""
+    return "manual" if plan == "enterprise" else "tenant"
 
 
 def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:
@@ -216,10 +222,12 @@ def rescan(request: Request, scope: ScopeDep, session: SessionDep, principal: Pr
     Sau khi quét, `changes_summary` của repo và `GET /scan-changes` cho biết node nào thêm,
     sửa, xoá so với lần trước."""
     ctx = principal.context
-    access = session.get(RepoAccess, (scope.tenant_id, scope.repo_id, ctx.user_id))
-    if not can_rescan(ctx, access.role if access else None):
-        raise HTTPException(status.HTTP_403_FORBIDDEN,
-                            "cần vai trò developer, hoặc quyền maintainer trên repo này")
+    repo_role = repo_role_of(session, scope.tenant_id, scope.repo_id, ctx.user_id)
+    if not can_rescan(ctx, repo_role, developers_rescan=plan.members_can_rescan):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "cần vai trò developer, hoặc quyền maintainer trên repo này"
+            if plan.members_can_rescan else "cần quyền maintainer trên repo này")
     if not is_admin(ctx):
         _check_member_rescan(scope.repo, upstream.get(scope.repo))
     scan_repo(session, scope, _scan_limits(plan))
