@@ -28,7 +28,6 @@ import {
 } from "../../features/auth/AuthBackdrop";
 import { AuthShowcase } from "../../features/auth/AuthShowcase";
 import { FormCardDecor } from "../../features/auth/FormCardDecor";
-import { DemoQuickLogin } from "../../features/auth/DemoQuickLogin";
 import {
   CONSOLE_PATHS,
   resolvePostAuthTarget,
@@ -432,8 +431,6 @@ export function LoginPage() {
                         <span>{ssoNotice}</span>
                       </div>
                     ) : null}
-
-                    <DemoQuickLogin onSuccess={() => finishLogin()} />
                   </>
                 ) : (
                   <form className="ce-auth-form" onSubmit={handleMfaSubmit} noValidate>
