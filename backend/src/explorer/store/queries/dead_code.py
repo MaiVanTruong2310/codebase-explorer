@@ -23,8 +23,9 @@ from .rows import NodeInfo
 DEAD_CODE_LIMITATIONS = (
     ("Hàm dùng như giá trị chỉ được nhận ra khi là đối số của một lời gọi hoặc giá trị trả về "
      "(cạnh REFERENCES). Hàm cất vào dict, list hay gán cho thuộc tính vẫn bị liệt kê."),
-    ("Hàm được công cụ gọi theo tên quy ước (ví dụ `upgrade`/`downgrade` của Alembic, hook "
-     "của plugin) bị liệt kê."),
+    ("Hàm được công cụ gọi theo tên quy ước (ví dụ hook của plugin) bị liệt kê. Riêng "
+     "`upgrade`/`downgrade` trong thư mục `migrations/versions` hoặc `alembic/versions` được "
+     "coi là điểm vào Alembic nên đã được loại."),
     ("Method ghi đè method của lớp cha ngoài repo (hook của framework như `get`, `setUp`, "
      "`save`) bị liệt kê, vì đồ thị không lưu lớp cha ngoài repo."),
     ("Lời gọi động (`getattr`, tên dựng từ chuỗi), lời gọi từ template, cấu hình hay từ repo "

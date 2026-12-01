@@ -37,7 +37,7 @@ class NodeInfo:
         decorators = list(n.decorators or [])
         return cls(n.id, n.kind, n.name, n.path, n.parent_id, n.qualname, n.line, n.end_line,
                    n.has_error, has_children, decorators,
-                   entry_decorator_for(n.path, decorators),
+                   entry_decorator_for(n.path, decorators, n.name),
                    bool(n.is_test))
 
 

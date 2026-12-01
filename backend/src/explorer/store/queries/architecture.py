@@ -117,11 +117,11 @@ def architecture(scope: RepoScope, min_confidence: str = MEDIUM,
 
     tests_total = 0
     entries: Counter[str] = Counter()
-    for is_test, decorators, path in s.execute(
-            select(Node.is_test, Node.decorators, Node.path)
+    for is_test, decorators, path, name in s.execute(
+            select(Node.is_test, Node.decorators, Node.path, Node.name)
             .where(*mine_n, Node.kind.in_((FUNCTION, METHOD)))):
         tests_total += bool(is_test)
-        entry = entry_decorator_for(path, list(decorators or []))
+        entry = entry_decorator_for(path, list(decorators or []), name)
         if entry is not None:
             entries[entry] += 1
 
