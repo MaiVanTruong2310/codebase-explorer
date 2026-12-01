@@ -1,15 +1,12 @@
-import type { BillingCycle, MockUser, PlanId, TenantPlan } from "../auth/authStore";
-import { priceVersionOf, unitPriceOf } from "../pricing/priceBook";
+import type { BillingCycle, PlanId } from "../auth/authStore";
 
 /**
- * Số liệu tổng hợp cho Operator. Chỉ đọc siêu dữ liệu của workspace (tên, ngày tạo, số thành
- * viên, gói); không trả email, tên người dùng, repo hay mã nguồn của công ty nào.
+ * Số liệu tổng hợp cho Operator. Chỉ là siêu dữ liệu của workspace (tên, ngày tạo, số thành
+ * viên, gói); không có email, tên người dùng, repo hay mã nguồn của công ty nào. Dữ liệu đến từ
+ * server (opsOverview.ts), tính ở backend ops/overview.py.
  *
- * Doanh thu ở đây là ước tính từ gói đang chọn và bảng giá (chế độ demo thanh toán), không phải
- * tiền đã thu: bản Beta chưa kết nối cổng thanh toán.
+ * Doanh thu là ước tính từ yêu cầu nâng gói đã được duyệt, không phải tiền đã thu.
  */
-
-export const TEAMS_MIN_SEATS = 2;
 
 export interface TenantSummary {
   tenantId: string;
@@ -20,52 +17,11 @@ export interface TenantSummary {
   activeMembers: number;
   admins: number;
   mfaMembers: number;
-  /** null: workspace chưa có bản ghi gói (dữ liệu cũ). */
-  plan: PlanId | null;
+  plan: PlanId;
+  /** null: chưa có yêu cầu nâng gói được duyệt (Starter, Enterprise hoặc Operator đổi tay). */
   cycle: BillingCycle | null;
-  priceVersion: number | null;
   /** Doanh thu tháng ước tính; null nếu gói báo giá riêng (Enterprise). */
   mrr: number | null;
-}
-
-export function buildTenantSummaries(
-  users: MockUser[],
-  tenantPlans: Record<string, TenantPlan>,
-): TenantSummary[] {
-  const byTenant = new Map<string, MockUser[]>();
-  for (const u of users) {
-    const list = byTenant.get(u.tenantId) ?? [];
-    list.push(u);
-    byTenant.set(u.tenantId, list);
-  }
-  const out: TenantSummary[] = [];
-  for (const [tenantId, members] of byTenant) {
-    const active = members.filter((m) => m.isActive !== false);
-    const first = members.reduce((a, b) => (b.createdAt < a.createdAt ? b : a), members[0]);
-    const tp = tenantPlans[tenantId];
-    let mrr: number | null = 0;
-    if (tp) {
-      const unit = unitPriceOf(priceVersionOf(tp.priceVersion), tp.plan, tp.cycle);
-      mrr = unit === null ? null : tp.plan === "teams"
-        ? unit * Math.max(TEAMS_MIN_SEATS, active.length)
-        : unit;
-    }
-    out.push({
-      tenantId,
-      name: first.tenantName,
-      slug: first.tenantSlug,
-      createdAt: first.createdAt,
-      members: members.length,
-      activeMembers: active.length,
-      admins: active.filter((m) => m.role === "admin").length,
-      mfaMembers: active.filter((m) => m.mfaEnabled).length,
-      plan: tp?.plan ?? null,
-      cycle: tp?.cycle ?? null,
-      priceVersion: tp?.priceVersion ?? null,
-      mrr,
-    });
-  }
-  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export interface PlatformTotals {
@@ -98,7 +54,7 @@ export function platformTotals(summaries: TenantSummary[], now = Date.now()): Pl
     users += t.members;
     activeUsers += t.activeMembers;
     mfa += t.mfaMembers;
-    planCounts[t.plan ?? "none"] += 1;
+    planCounts[t.plan] += 1;
     if (t.mrr === null) quoted += 1;
     else mrr += t.mrr;
     if (now - Date.parse(t.createdAt) <= 30 * 24 * 60 * 60 * 1000) recent += 1;

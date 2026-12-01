@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { SearchIcon } from "../../components/ui/Icons";
-import { useAuthStore } from "../auth/authStore";
 import { formatVnd } from "../pricing/pricingData";
-import { PLAN_LABEL, buildTenantSummaries } from "./platformMetrics";
+import { useOpsOverview } from "./opsOverview";
+import { PLAN_LABEL } from "./platformMetrics";
 
 const DATE_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" });
 
@@ -11,10 +11,9 @@ const DATE_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium" });
  * Không có email, tên thành viên, repo; không có nút đăng nhập thay hay sửa dữ liệu công ty.
  */
 export function OpsTenantsPage() {
-  const users = useAuthStore((s) => s.users);
-  const tenantPlans = useAuthStore((s) => s.tenantPlans);
+  const overview = useOpsOverview();
   const [query, setQuery] = useState("");
-  const summaries = useMemo(() => buildTenantSummaries(users, tenantPlans), [users, tenantPlans]);
+  const summaries = useMemo(() => overview.data ?? [], [overview.data]);
   const q = query.trim().toLowerCase();
   const rows = q
     ? summaries.filter((t) => t.name.toLowerCase().includes(q) || t.slug.includes(q))
@@ -25,7 +24,7 @@ export function OpsTenantsPage() {
       <header className="ce-console-hero">
         <h1 className="ce-console-h1">Công ty</h1>
         <p className="ce-console-lead">
-          {summaries.length} workspace. Chỉ hiện số liệu để theo dõi gói và tăng trưởng; dữ liệu
+          {overview.isPending ? "Đang tải…" : `${summaries.length} workspace.`} Chỉ hiện số liệu để theo dõi gói và tăng trưởng; dữ liệu
           bên trong workspace thuộc về công ty đó.
         </p>
       </header>
@@ -49,7 +48,6 @@ export function OpsTenantsPage() {
               <th scope="col">Ngày tạo</th>
               <th scope="col">Thành viên</th>
               <th scope="col">Gói</th>
-              <th scope="col">Giá</th>
               <th scope="col" className="is-num">MRR ước tính</th>
             </tr>
           </thead>
@@ -71,7 +69,6 @@ export function OpsTenantsPage() {
                     <span className="ce-ops-sub">{t.cycle === "annual" ? "theo năm" : "theo tháng"}</span>
                   ) : null}
                 </td>
-                <td className="site-mono">{t.priceVersion ? `v${t.priceVersion}` : "—"}</td>
                 <td className="is-num site-mono">
                   {t.mrr === null ? "Báo giá" : formatVnd(t.mrr)}
                 </td>
@@ -79,8 +76,12 @@ export function OpsTenantsPage() {
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="muted">
-                  Không có workspace khớp.
+                <td colSpan={5} className="muted">
+                  {overview.isError
+                    ? "Không tải được số liệu từ máy chủ."
+                    : overview.isPending
+                      ? "Đang tải…"
+                      : "Không có workspace khớp."}
                 </td>
               </tr>
             ) : null}

@@ -2,25 +2,32 @@ import { useMemo } from "react";
 import { Link } from "../../app/router";
 import { InfoIcon } from "../../components/ui/Icons";
 import type { PlanId } from "../auth/authStore";
-import { useAuthStore } from "../auth/authStore";
 import { formatVnd } from "../pricing/pricingData";
 import { useLatestPrices } from "../pricing/priceBook";
 import { OPS_PATHS } from "./OpsLayout";
-import { PLAN_LABEL, buildTenantSummaries, platformTotals } from "./platformMetrics";
+import { useOpsOverview } from "./opsOverview";
+import { PLAN_LABEL, platformTotals } from "./platformMetrics";
 
 const PLAN_ORDER: (PlanId | "none")[] = ["starter", "pro", "teams", "enterprise", "none"];
 
 /** Tổng quan nền tảng: chỉ số tổng hợp, không có dữ liệu riêng của công ty nào. */
 export function OpsDashboardPage() {
-  const users = useAuthStore((s) => s.users);
-  const tenantPlans = useAuthStore((s) => s.tenantPlans);
+  const overview = useOpsOverview();
   const latest = useLatestPrices();
-  const summaries = useMemo(() => buildTenantSummaries(users, tenantPlans), [users, tenantPlans]);
+  const summaries = useMemo(() => overview.data ?? [], [overview.data]);
   const totals = useMemo(() => platformTotals(summaries), [summaries]);
-  const grandfathered = summaries.filter(
-    (t) => t.priceVersion !== null && t.priceVersion < latest.version && t.plan !== "starter",
-  ).length;
   const maxPlan = Math.max(1, ...PLAN_ORDER.map((p) => totals.planCounts[p]));
+
+  if (overview.isError) {
+    return (
+      <div className="ce-console-page">
+        <p className="ce-ops-note" role="alert">
+          <InfoIcon size={16} />
+          <span>Không tải được số liệu từ máy chủ. Thử tải lại trang.</span>
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="ce-console-page">
@@ -35,16 +42,16 @@ export function OpsDashboardPage() {
       <p className="ce-ops-note">
         <InfoIcon size={16} />
         <span>
-          <strong>Thanh toán đang ở chế độ demo.</strong> Doanh thu dưới đây là ước tính từ gói
-          workspace đang chọn và bảng giá, chưa phải tiền đã thu. Bản Beta chưa kết nối cổng
-          thanh toán; dữ liệu là của trình duyệt này.
+          <strong>Doanh thu chỉ là ước tính.</strong> Số liệu dưới đây tính từ gói workspace
+          được duyệt gần nhất và bảng giá, chưa phải tiền đã thu. Chưa kết nối cổng thanh
+          toán; số liệu lấy từ máy chủ.
         </span>
       </p>
 
       <section className="ce-ops-kpis" aria-label="Chỉ số chính">
         <div className="ce-ops-kpi">
           <span className="ce-ops-kpi-label">Doanh thu tháng ước tính</span>
-          <strong className="ce-ops-kpi-value">{formatVnd(totals.mrr)}</strong>
+          <strong className="ce-ops-kpi-value">{overview.isPending ? "…" : formatVnd(totals.mrr)}</strong>
           <span className="ce-ops-kpi-sub">
             ARR ước tính {formatVnd(totals.mrr * 12)}
             {totals.quotedTenants > 0 ? ` · ${totals.quotedTenants} Enterprise báo giá riêng` : ""}
@@ -105,8 +112,6 @@ export function OpsDashboardPage() {
             <dd className="site-mono">{formatVnd(latest.prices.pro.monthly)}/tháng</dd>
             <dt>Teams</dt>
             <dd className="site-mono">{formatVnd(latest.prices.teams.monthly)}/seat/tháng</dd>
-            <dt>Giữ giá cũ</dt>
-            <dd>{grandfathered} workspace trả phí đang dùng phiên bản giá trước</dd>
           </dl>
         </section>
       </div>
