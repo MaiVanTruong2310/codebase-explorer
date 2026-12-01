@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, api } from "../../api/client";
-import type { ApiPlanId, BillingCycleId, PlanRequest, PlanRequestStatus } from "../../api/types";
+import type {
+  ApiPlanId, BillingCycleId, PlanRequest, PlanRequestStatus, TenantPlan,
+} from "../../api/types";
 import { useSearchParams } from "../../app/router";
 import { Badge, type BadgeVariant } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -10,13 +12,15 @@ import { InputField, SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
 import { PLAN_ORDER, TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
+import { formatDate, periodInfo } from "./planPeriod";
 
 /**
- * Nâng gói khi chưa có thanh toán tự động (backend billing/plan_requests.py):
- * owner chọn gói, nhận mã VietQR kèm nội dung chuyển khoản, chuyển tiền, rồi chờ Operator
- * đối chiếu sao kê và duyệt. Gói chỉ đổi khi Operator duyệt; trang này không đổi gói.
+ * Nâng gói và gia hạn khi chưa có thanh toán tự động (backend billing/plan_requests.py,
+ * billing/period.py): owner chọn gói (gói cao hơn để nâng, hoặc chính gói đang dùng để gia
+ * hạn), nhận mã VietQR kèm nội dung chuyển khoản, chuyển tiền, rồi chờ Operator đối chiếu sao
+ * kê và duyệt. Gói và kỳ hạn chỉ đổi khi Operator duyệt; trang này không đổi gói.
  *
- * Số tiền do backend tính (core/plans.py), giao diện chỉ hiển thị con số backend trả về.
+ * Số tiền và ngày hết hạn do backend tính, giao diện chỉ hiển thị con số backend trả về.
  */
 
 export const PLAN_REQUESTS_KEY = ["plan-requests"] as const;
@@ -34,11 +38,12 @@ const STATUS: Record<PlanRequestStatus, { label: string; variant: BadgeVariant }
 };
 
 const CYCLE_LABEL: Record<BillingCycleId, string> = { monthly: "1 tháng", annual: "12 tháng" };
+const CYCLE_NAME: Record<BillingCycleId, string> = { monthly: "Theo tháng", annual: "Theo năm" };
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 403) return "Chỉ owner của workspace được nâng gói.";
+    if (error.status === 403) return "Chỉ owner của workspace được nâng gói hoặc gia hạn.";
     return error.message;
   }
   return "Không kết nối được máy chủ.";
@@ -46,6 +51,75 @@ function errorText(error: unknown): string {
 
 function rank(plan: ApiPlanId): number {
   return PLAN_ORDER.indexOf(plan);
+}
+
+function requestTitle(req: PlanRequest): string {
+  const name = PLAN_SUMMARY[req.to_plan].name;
+  return req.kind === "renewal" ? `Gia hạn ${name}` : `Nâng lên ${name}`;
+}
+
+/** Gói đang dùng: ngày đăng ký, kỳ hạn, hạn chót gia hạn. */
+function SubscriptionCard({ plan, onRenew }: { plan: TenantPlan; onRenew?: () => void }) {
+  const info = periodInfo(plan);
+  const badge = info.state === "grace"
+    ? <Badge variant="danger" size="sm">Đã hết hạn</Badge>
+    : info.state === "expiring"
+      ? <Badge variant="warn" size="sm">Sắp hết hạn</Badge>
+      : info.state === "active"
+        ? <Badge variant="success" size="sm">Đang hoạt động</Badge>
+        : null;
+  return (
+    <Card variant={info.state === "grace" || info.state === "expiring" ? "accent" : "default"}
+      padding="md">
+      <CardHeader>
+        <CardTitle>Gói hiện tại: {PLAN_SUMMARY[plan.plan].name} {badge}</CardTitle>
+        {info.state === "grace" ? (
+          <CardDescription role="alert">
+            Gói đã hết hạn ngày {formatDate(plan.plan_expires_at)}. Gia hạn trước{" "}
+            {formatDate(plan.renew_by)} (còn {Math.max(info.graceDaysLeft ?? 0, 0)} ngày), nếu
+            không workspace sẽ về Starter. Repo và thành viên vẫn được giữ.
+          </CardDescription>
+        ) : info.state === "expiring" ? (
+          <CardDescription>
+            Còn {info.daysLeft} ngày. Gia hạn sớm không mất ngày nào: kỳ mới nối tiếp ngày hết
+            hạn hiện tại.
+          </CardDescription>
+        ) : null}
+      </CardHeader>
+      <CardContent>
+        <dl className="ce-profile-kms-grid" style={{ margin: 0 }}>
+          <div className="ce-field"><dt className="ce-label">Ngày đăng ký gói</dt>
+            <dd className="ce-profile-readonly-box">
+              {plan.plan_started_at ? formatDate(plan.plan_started_at) : "—"}</dd></div>
+          <div className="ce-field"><dt className="ce-label">Hết hạn</dt>
+            <dd className="ce-profile-readonly-box">
+              {plan.plan_expires_at
+                ? `${formatDate(plan.plan_expires_at)}${info.daysLeft !== null && info.daysLeft > 0
+                  ? ` (còn ${info.daysLeft} ngày)` : ""}`
+                : plan.plan === "starter" ? "Miễn phí, không có kỳ hạn" : "Không có kỳ hạn"}
+            </dd></div>
+          {plan.plan_cycle ? (
+            <div className="ce-field"><dt className="ce-label">Chu kỳ</dt>
+              <dd className="ce-profile-readonly-box">
+                {CYCLE_NAME[plan.plan_cycle]}
+                {plan.plan === "teams" && plan.plan_seats ? ` · ${plan.plan_seats} seat` : ""}
+              </dd></div>
+          ) : null}
+          <div className="ce-field"><dt className="ce-label">Workspace tạo ngày</dt>
+            <dd className="ce-profile-readonly-box">{formatDate(plan.workspace_created_at)}</dd>
+          </div>
+        </dl>
+        {onRenew ? (
+          <div style={{ marginTop: 16 }}>
+            <Button type="button" variant={info.state === "active" ? "secondary" : "primary"}
+              onClick={onRenew}>
+              Gia hạn {PLAN_SUMMARY[plan.plan].name}
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 function PaymentCard({ req, onCancel, cancelling }: {
@@ -64,12 +138,14 @@ function PaymentCard({ req, onCancel, cancelling }: {
     <Card variant="accent" padding="md">
       <CardHeader>
         <CardTitle>
-          Chuyển khoản để nâng lên {PLAN_SUMMARY[req.to_plan].name}{" "}
+          Chuyển khoản để {requestTitle(req).toLowerCase()}{" "}
           <Badge variant="warn" size="sm">Chờ duyệt</Badge>
         </CardTitle>
         <CardDescription>
-          Quét mã bằng ứng dụng ngân hàng. Giữ nguyên số tiền và nội dung chuyển khoản. Gói đổi
-          sau khi đội vận hành xác nhận đã nhận tiền, thường trong giờ làm việc.
+          Quét mã bằng ứng dụng ngân hàng. Giữ nguyên số tiền và nội dung chuyển khoản.{" "}
+          {req.kind === "renewal"
+            ? "Kỳ mới được cộng sau khi đội vận hành xác nhận đã nhận tiền."
+            : "Gói đổi sau khi đội vận hành xác nhận đã nhận tiền."} Thường trong giờ làm việc.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -116,7 +192,7 @@ function PaymentCard({ req, onCancel, cancelling }: {
   );
 }
 
-/** Trang /console/billing. */
+/** Trang /console/billing. `?plan=` chọn sẵn gói (gói đang dùng là gia hạn). */
 export function BillingPage() {
   const client = useQueryClient();
   const [params] = useSearchParams();
@@ -126,20 +202,39 @@ export function BillingPage() {
   const unavailable = billing.data?.available === false;
 
   const wanted = params.get("plan");
-  const [target, setTarget] = useState<ApiPlanId>(wanted === "teams" ? "teams" : "pro");
+  const [picked, setPicked] = useState<ApiPlanId | null>(
+    wanted === "teams" || wanted === "pro" ? wanted : null);
   const [cycle, setCycle] = useState<BillingCycleId>(
     params.get("cycle") === "annual" ? "annual" : "monthly");
   const [seats, setSeats] = useState<number>(
     Math.max(TEAMS_MIN_SEATS, Number(params.get("seats")) || TEAMS_MIN_SEATS));
+
+  const current = plan?.plan;
+  // Gói thấp hơn gói hiện tại không mua được (hạ gói không cần trả tiền); gói hiện tại là
+  // gia hạn.
+  const options = PURCHASABLE.map((id) => ({
+    value: id,
+    label: id === current ? `Gia hạn ${PLAN_SUMMARY[id].name}` : PLAN_SUMMARY[id].name,
+    disabled: current !== undefined && rank(id) < rank(current),
+  }));
+  const firstEnabled = options.find((o) => !o.disabled)?.value;
+  const target: ApiPlanId | undefined =
+    picked && !options.find((o) => o.value === picked)?.disabled ? picked
+      : plan?.renewable && plan.plan_expires_at ? plan.plan : firstEnabled;
+  const renewing = target !== undefined && target === current;
 
   const refresh = () => {
     void client.invalidateQueries({ queryKey: PLAN_REQUESTS_KEY });
     void client.invalidateQueries({ queryKey: TENANT_PLAN_KEY });
   };
   const create = useMutation({
-    mutationFn: () => api.createPlanRequest(target, cycle, target === "teams" ? seats : 1),
-    onSuccess: () => {
-      toast.success("Đã tạo yêu cầu nâng gói", "Quét mã VietQR để chuyển khoản.");
+    mutationFn: () => {
+      if (!target) throw new Error("chưa chọn gói");
+      return api.createPlanRequest(target, cycle, target === "teams" ? seats : 1);
+    },
+    onSuccess: (req) => {
+      toast.success(req.kind === "renewal" ? "Đã tạo yêu cầu gia hạn" : "Đã tạo yêu cầu nâng gói",
+        "Quét mã VietQR để chuyển khoản.");
       refresh();
     },
     onError: (err) => {
@@ -158,25 +253,30 @@ export function BillingPage() {
 
   const pending = requests.data?.find((r) => r.status === "pending");
   const history = requests.data?.filter((r) => r.status !== "pending") ?? [];
-  const current = plan?.plan;
-  const options = PURCHASABLE.map((id) => ({
-    value: id,
-    label: PLAN_SUMMARY[id].name,
-    disabled: current !== undefined && rank(id) <= rank(current),
-  }));
-  const canUpgrade = options.some((o) => !o.disabled);
-  const targetDisabled = options.find((o) => o.value === target)?.disabled ?? false;
+
+  const startRenew = () => {
+    if (!plan) return;
+    setPicked(plan.plan);
+    if (plan.plan_cycle) setCycle(plan.plan_cycle);
+    if (plan.plan === "teams" && plan.plan_seats) setSeats(plan.plan_seats);
+    document.getElementById("billing-form")?.scrollIntoView({ behavior: "smooth" });
+  };
 
   return (
     <div className="ce-console-page">
       <header className="ce-console-hero">
-        <h1 className="ce-console-h1">Nâng gói dịch vụ</h1>
+        <h1 className="ce-console-h1">Gói dịch vụ và thanh toán</h1>
         <p className="ce-console-lead">
-          Gói hiện tại: <strong>{current ? PLAN_SUMMARY[current].name : "…"}</strong>. Chưa có
-          thanh toán tự động: tạo yêu cầu, chuyển khoản theo mã VietQR, rồi chờ đội vận hành xác
-          nhận. Hạ gói hoặc gói Enterprise: liên hệ qua trang <a href="/contact">Liên hệ</a>.
+          Chưa có thanh toán tự động: tạo yêu cầu nâng gói hoặc gia hạn, chuyển khoản theo mã
+          VietQR, rồi chờ đội vận hành xác nhận. Hạ gói hoặc gói Enterprise: liên hệ qua trang{" "}
+          <a href="/contact">Liên hệ</a>.
         </p>
       </header>
+
+      {plan ? (
+        <SubscriptionCard plan={plan}
+          onRenew={plan.renewable && !pending ? startRenew : undefined} />
+      ) : null}
 
       {requests.error ? (
         <p role="alert" className="ce-text-sm">{errorText(requests.error)}</p>
@@ -188,9 +288,18 @@ export function BillingPage() {
       ) : requests.isSuccess ? (
         <Card variant="default" padding="md">
           <CardHeader>
-            <CardTitle>Tạo yêu cầu nâng gói</CardTitle>
+            <CardTitle id="billing-form">
+              {renewing ? `Gia hạn ${PLAN_SUMMARY[target].name}` : "Nâng gói"}
+            </CardTitle>
             <CardDescription>
-              Số tiền tính theo bảng giá hiện hành và chốt khi tạo yêu cầu.
+              Số tiền tính theo bảng giá hiện hành và chốt khi tạo yêu cầu.{" "}
+              {renewing
+                ? "Kỳ mới nối tiếp ngày hết hạn hiện tại (nếu gói còn hạn hoặc đang trong thời "
+                  + "gian ân hạn)."
+                : plan?.plan_expires_at
+                  ? "Nâng gói giữa kỳ: kỳ mới bắt đầu khi được duyệt, phần còn lại của kỳ hiện "
+                    + "tại không được quy đổi."
+                  : "Kỳ hạn bắt đầu khi được duyệt."}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -200,14 +309,14 @@ export function BillingPage() {
                 báo cho đội vận hành qua trang <a href="/contact">Liên hệ</a>.
               </p>
             ) : null}
-            {canUpgrade ? (
+            {target ? (
               <form className="site-stack site-stack--sm" onSubmit={(e) => {
                 e.preventDefault();
                 create.mutate();
               }}>
                 <div className="ce-profile-form-grid">
                   <SelectField id="billing-plan" label="Gói" value={target} options={options}
-                    onChange={(e) => setTarget(e.target.value as ApiPlanId)} />
+                    onChange={(e) => setPicked(e.target.value as ApiPlanId)} />
                   <SelectField id="billing-cycle" label="Chu kỳ" value={cycle}
                     options={[{ value: "monthly", label: "Theo tháng" },
                       { value: "annual", label: "Theo năm (trả trước 12 tháng)" }]}
@@ -222,14 +331,14 @@ export function BillingPage() {
                 </div>
                 <div>
                   <Button type="submit" variant="primary"
-                    disabled={create.isPending || targetDisabled || unavailable}>
+                    disabled={create.isPending || unavailable}>
                     {create.isPending ? "Đang tạo…" : "Tạo mã VietQR"}
                   </Button>
                 </div>
               </form>
             ) : (
               <p className="ce-text-muted-sm">
-                Workspace đã ở gói cao nhất tự mua được. Cần Enterprise? Liên hệ qua trang Liên hệ.
+                Gói hiện tại không tự gia hạn được. Cần Enterprise? Liên hệ qua trang Liên hệ.
               </p>
             )}
           </CardContent>
@@ -239,20 +348,22 @@ export function BillingPage() {
       {history.length > 0 ? (
         <Card variant="default" padding="md">
           <CardHeader>
-            <CardTitle>Yêu cầu trước đây</CardTitle>
+            <CardTitle>Lịch sử thanh toán</CardTitle>
           </CardHeader>
           <CardContent>
             <table className="ce-ops-table">
               <thead>
-                <tr><th>Ngày tạo</th><th>Gói</th><th>Số tiền</th><th>Nội dung CK</th>
-                  <th>Trạng thái</th><th>Ghi chú</th></tr>
+                <tr><th>Ngày tạo</th><th>Yêu cầu</th><th>Số tiền</th><th>Kỳ được cấp</th>
+                  <th>Nội dung CK</th><th>Trạng thái</th><th>Ghi chú</th></tr>
               </thead>
               <tbody>
                 {history.map((r) => (
                   <tr key={r.id}>
                     <td>{TIME_FMT.format(new Date(r.created_at))}</td>
-                    <td>{PLAN_SUMMARY[r.to_plan].name} ({CYCLE_LABEL[r.cycle]})</td>
+                    <td>{requestTitle(r)} ({CYCLE_LABEL[r.cycle]})</td>
                     <td>{formatVnd(r.amount_vnd)}</td>
+                    <td>{r.period_start && r.period_end
+                      ? `${formatDate(r.period_start)} – ${formatDate(r.period_end)}` : "—"}</td>
                     <td><code>{r.reference}</code></td>
                     <td><Badge variant={STATUS[r.status].variant} size="sm">
                       {STATUS[r.status].label}</Badge></td>

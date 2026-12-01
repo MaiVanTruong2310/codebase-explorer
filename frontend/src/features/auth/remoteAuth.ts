@@ -112,6 +112,7 @@ export type AuditAction =
   | "workspace.created"
   | "workspace.renamed"
   | "workspace.plan_changed"
+  | "workspace.plan_expired"
   | "billing.plan_requested"
   | "billing.plan_request_cancelled"
   | "billing.plan_request_approved"

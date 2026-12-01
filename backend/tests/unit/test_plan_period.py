@@ -1,0 +1,66 @@
+"""Tính kỳ hạn gói (billing/period.py), không cần DB."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+from explorer.billing import period
+from explorer.store.models import PlanRequest, Tenant
+
+NOW = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+
+def test_add_months_clamps_to_month_end() -> None:
+    jan31 = datetime(2026, 1, 31, 8, tzinfo=UTC)
+    assert period.add_months(jan31, 1) == datetime(2026, 2, 28, 8, tzinfo=UTC)
+    assert period.add_months(datetime(2027, 12, 31, tzinfo=UTC), 2) \
+        == datetime(2028, 2, 29, tzinfo=UTC)
+    assert period.add_months(datetime(2026, 11, 15, tzinfo=UTC), 12) \
+        == datetime(2027, 11, 15, tzinfo=UTC)
+    assert period.add_months(datetime(2026, 12, 10, tzinfo=UTC), 1) \
+        == datetime(2027, 1, 10, tzinfo=UTC)
+
+
+def _req(from_plan: str, to_plan: str, cycle: str = "monthly", seats: int = 1) -> PlanRequest:
+    return PlanRequest(from_plan=from_plan, to_plan=to_plan, cycle=cycle, seats=seats)
+
+
+def test_new_paid_plan_starts_now() -> None:
+    tenant = Tenant(plan="starter")
+    req = _req("starter", "pro", "annual")
+    period.apply_approved(tenant, req, NOW)
+    assert tenant.plan == "pro" and tenant.plan_started_at == NOW
+    assert tenant.plan_expires_at == datetime(2027, 12, 1, 9, 30, tzinfo=UTC)
+    assert req.period_start == NOW and req.kind == "upgrade"
+
+
+def test_renewal_continues_from_expiry_and_keeps_start() -> None:
+    signed = NOW - timedelta(days=200)
+    expires = NOW + timedelta(days=5)
+    tenant = Tenant(plan="pro", plan_started_at=signed, plan_expires_at=expires)
+    req = _req("pro", "pro")
+    period.apply_approved(tenant, req, NOW)
+    assert req.kind == "renewal" and req.period_start == expires
+    assert tenant.plan_expires_at == period.add_months(expires, 1)
+    assert tenant.plan_started_at == signed
+
+
+def test_renewal_after_grace_starts_now() -> None:
+    old = NOW - timedelta(days=period.GRACE_DAYS + 1)
+    tenant = Tenant(plan="pro", plan_started_at=old - timedelta(days=30), plan_expires_at=old)
+    req = _req("pro", "pro")
+    period.apply_approved(tenant, req, NOW)
+    assert req.period_start == NOW
+
+
+def test_legacy_paid_plan_without_expiry_starts_now() -> None:
+    tenant = Tenant(plan="teams")
+    req = _req("teams", "teams", seats=7)
+    period.apply_approved(tenant, req, NOW)
+    assert req.period_start == NOW and tenant.plan_started_at == NOW
+    assert tenant.plan_seats == 7 and tenant.plan_cycle == "monthly"
+
+
+def test_renew_by_adds_grace() -> None:
+    assert period.renew_by(None) is None
+    assert period.renew_by(NOW) == NOW + timedelta(days=period.GRACE_DAYS)

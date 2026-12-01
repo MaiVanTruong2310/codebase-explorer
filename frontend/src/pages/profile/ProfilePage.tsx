@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter, useSearchParams } from "../../app/router";
@@ -49,7 +50,10 @@ import {
 } from "../../features/auth/authStore";
 import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { type ThemePreference, useThemeStore } from "../../features/auth/themeStore";
+import { api } from "../../api/client";
+import { formatDate, periodInfo } from "../../features/billing/planPeriod";
 import { CONSOLE_PATHS } from "../../features/console/consolePaths";
+import { TENANT_PLAN_KEY } from "../../features/plan/plan";
 import {
   PLAN_LIMITS_NOTE,
   PLAN_SUMMARY,
@@ -178,6 +182,11 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const sessions = useAuthStore((s) => s.sessions);
   const selectedPlan = useAuthStore((s) => s.selectedPlan);
   const billingCycle = useAuthStore((s) => s.billingCycle);
+  // Phiên thật: gói, chu kỳ và kỳ hạn lấy từ máy chủ (billing/period.py), không lấy lựa chọn
+  // lưu ở trình duyệt.
+  const isRemote = session?.source === "api";
+  const tenantPlan = useQuery({ queryKey: TENANT_PLAN_KEY, queryFn: api.tenantPlan,
+    enabled: isRemote, staleTime: 30_000 }).data;
   const updateProfile = useAuthStore((s) => s.updateProfile);
   const changePassword = useAuthStore((s) => s.changePassword);
   const verifyPassword = useAuthStore((s) => s.verifyPassword);
@@ -247,7 +256,14 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const currentUser = users.find((u) => u.id === session.userId);
   const mfaEnabled = currentUser?.mfaEnabled ?? false;
   const isAdmin = session.role === "admin";
-  const planInfo = PLAN_SUMMARY[selectedPlan];
+  const planInfo = PLAN_SUMMARY[tenantPlan?.plan ?? selectedPlan];
+  const period = periodInfo(tenantPlan);
+  const cycleLabel = isRemote
+    ? tenantPlan?.plan_cycle === "annual" ? "Theo năm"
+      : tenantPlan?.plan_cycle ? "Theo tháng" : null
+    : billingCycle === "annual" ? "Theo năm (-20%)" : "Theo tháng";
+  // Trang thanh toán chỉ dành cho owner (backend OwnerDep).
+  const canBill = isRemote ? session.workspaceRole === "owner" : isAdmin;
 
   // Chỉ dữ liệu của chính người dùng / workspace hiện tại.
   const myTokens = tokens.filter((t) => t.ownerId === session.userId);
@@ -1152,9 +1168,12 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               <div className="site-cluster site-cluster--sm">
                 <CreditCardIcon size={18} />
                 <CardTitle>Gói dịch vụ: {planInfo.name}</CardTitle>
-                <Badge variant="accent" size="sm">
-                  {billingCycle === "annual" ? "Theo năm (-20%)" : "Theo tháng"}
-                </Badge>
+                {cycleLabel ? <Badge variant="accent" size="sm">{cycleLabel}</Badge> : null}
+                {period.state === "grace" ? (
+                  <Badge variant="danger" size="sm">Đã hết hạn</Badge>
+                ) : period.state === "expiring" ? (
+                  <Badge variant="warn" size="sm">Sắp hết hạn</Badge>
+                ) : null}
               </div>
               <CardDescription>
                 {planInfo.analysis} Hỗ trợ: {planInfo.support}. Gói áp dụng cho cả workspace.{" "}
@@ -1174,9 +1193,28 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       {planInfo.fileLimit} · đọc ≤ {TECH_LIMITS.maxCodeLines} dòng/lần
                     </div>
                   </div>
+                  {tenantPlan?.plan_expires_at ? (
+                    <>
+                      <div className="ce-field">
+                        <span className="ce-label">Ngày đăng ký gói</span>
+                        <div className="ce-profile-readonly-box">
+                          {formatDate(tenantPlan.plan_started_at)}
+                        </div>
+                      </div>
+                      <div className="ce-field">
+                        <span className="ce-label">Hết hạn</span>
+                        <div className="ce-profile-readonly-box">
+                          {formatDate(tenantPlan.plan_expires_at)}
+                          {period.daysLeft !== null && period.daysLeft > 0
+                            ? ` (còn ${period.daysLeft} ngày)`
+                            : ` · gia hạn trước ${formatDate(tenantPlan.renew_by)}`}
+                        </div>
+                      </div>
+                    </>
+                  ) : null}
                 </div>
 
-                {isAdmin ? (
+                {canBill ? (
                   <div>
                     <ButtonLink
                       to={CONSOLE_PATHS.billing}
@@ -1184,11 +1222,13 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       size="md"
                       rightIcon={<ArrowRightIcon size={15} />}
                     >
-                      Nâng gói dịch vụ
+                      {tenantPlan?.renewable ? "Gia hạn hoặc nâng gói" : "Nâng gói dịch vụ"}
                     </ButtonLink>
                   </div>
                 ) : (
-                  <p className="ce-text-muted-sm">Muốn đổi gói? Liên hệ admin của workspace.</p>
+                  <p className="ce-text-muted-sm">
+                    Muốn gia hạn hay đổi gói? Liên hệ owner của workspace.
+                  </p>
                 )}
               </div>
             </CardContent>

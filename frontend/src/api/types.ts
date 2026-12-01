@@ -45,6 +45,19 @@ export interface TenantPlan {
   max_members: number | null;
   /** Thành viên (kể cả đang bị khoá) + lời mời đang chờ. */
   seats_used: number;
+  /** Ngày đăng ký gói hiện tại (giữ nguyên qua các lần gia hạn); null với Starter. */
+  plan_started_at: string | null;
+  /** Hết kỳ đã trả; null: gói không có kỳ hạn. */
+  plan_expires_at: string | null;
+  /** Hạn chót gia hạn (hết hạn + grace_days); quá mốc này workspace về Starter. */
+  renew_by: string | null;
+  grace_days: number;
+  plan_cycle: BillingCycleId | null;
+  /** Số seat đã trả (Teams). */
+  plan_seats: number | null;
+  /** Gói hiện tại tự gia hạn được bằng chuyển khoản (Pro, Teams). */
+  renewable: boolean;
+  workspace_created_at: string | null;
 }
 
 export type BillingCycleId = "monthly" | "annual";
@@ -77,6 +90,11 @@ export interface PlanRequest {
   operator_note: string | null;
   created_at: string;
   decided_at: string | null;
+  /** renewal: gia hạn cùng gói; upgrade: lên gói cao hơn. */
+  kind: "upgrade" | "renewal";
+  /** Kỳ được cấp khi Operator duyệt. */
+  period_start: string | null;
+  period_end: string | null;
   payment: PlanPayment | null;
 }
 
