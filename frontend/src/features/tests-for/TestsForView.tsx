@@ -13,6 +13,7 @@ import {
   displayName,
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 const CONF_LABEL: Record<Confidence, string> = {
   high: "cao (high)",
@@ -50,7 +51,7 @@ export function TestsForView({ repoId, node }: { repoId: string; node: NodeInfo 
           onChange={setMinConfidence}
         />
         <span className="spacer" />
-        {isFetching && <span className="spinner-dot" aria-label="Đang tải" />}
+        {isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
 
       {error ? (

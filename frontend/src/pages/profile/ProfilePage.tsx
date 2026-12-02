@@ -48,7 +48,7 @@ import {
   type PlanId,
   useAuthStore,
 } from "../../features/auth/authStore";
-import { authApi, authErrorMessage } from "../../features/auth/remoteAuth";
+import { apiErrorMessage, authApi, authErrorMessage } from "../../features/auth/remoteAuth";
 import { type ThemePreference, useThemeStore } from "../../features/auth/themeStore";
 import { api } from "../../api/client";
 import { formatDate, periodInfo } from "../../features/billing/planPeriod";
@@ -173,6 +173,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { navigate } = useRouter();
   const [searchParams, setSearchParams] = useSearchParams();
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [cropImage, setCropImage] = useState<HTMLImageElement | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
@@ -361,6 +362,19 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     setProfileErrors({});
+    if (isRemote) {
+      // Phiên thật: lưu lên máy chủ rồi lấy hồ sơ mới về, để tải lại trang không mất.
+      setSaving(true);
+      authApi
+        .updateProfile({ name: nameInput.trim(), job_title: jobTitleInput.trim() || null })
+        .then((me) => {
+          useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
+          toast.success("Đã cập nhật hồ sơ.");
+        })
+        .catch((e: unknown) => toast.error("Không lưu được hồ sơ", apiErrorMessage(e)))
+        .finally(() => setSaving(false));
+      return;
+    }
     updateProfile({ name: nameInput.trim(), jobTitle: jobTitleInput.trim() });
     toast.success("Đã cập nhật hồ sơ.");
   }
@@ -374,6 +388,18 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     setTenantNameError(null);
+    if (isRemote) {
+      setSaving(true);
+      authApi
+        .renameWorkspace(tenantNameInput.trim())
+        .then((me) => {
+          useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
+          toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
+        })
+        .catch((e: unknown) => toast.error("Không đổi được tên workspace", apiErrorMessage(e)))
+        .finally(() => setSaving(false));
+      return;
+    }
     updateProfile({ tenantName: tenantNameInput.trim() });
     toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
   }
@@ -389,6 +415,27 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
 
+    if (isRemote) {
+      // Phiên thật: máy chủ kiểm tra mật khẩu hiện tại, đổi và đăng xuất các phiên khác.
+      setSaving(true);
+      authApi
+        .changePassword(currentPassword, newPassword)
+        .then(() => {
+          setPwErrors({});
+          setCurrentPassword("");
+          setNewPassword("");
+          setConfirmPassword("");
+          toast.success("Đã đổi mật khẩu thành công.", "Các thiết bị khác đã bị đăng xuất.");
+        })
+        .catch((e: unknown) => {
+          const message = apiErrorMessage(e);
+          // Lỗi về mật khẩu hiện tại hiện ở ô hiện tại, còn lại (quá yếu, trùng...) ở ô mới.
+          if (message.includes("hiện tại")) setPwErrors({ current: message });
+          else setPwErrors({ next: message });
+        })
+        .finally(() => setSaving(false));
+      return;
+    }
     const res = changePassword(currentPassword, newPassword);
     if (!res.ok) {
       setPwErrors({ current: res.error });
@@ -526,7 +573,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
 
                 <div>
-                  <Button type="submit" variant="primary" size="md">
+                  <Button type="submit" variant="primary" size="md" loading={saving}>
                     Lưu thay đổi hồ sơ
                   </Button>
                 </div>
@@ -642,7 +689,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 />
 
                 <div>
-                  <Button type="submit" variant="primary" size="md">
+                  <Button type="submit" variant="primary" size="md" loading={saving}>
                     Cập nhật mật khẩu
                   </Button>
                 </div>
@@ -865,12 +912,15 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
           <div className="ce-callout ce-callout--warn">
             <InfoIcon size={17} />
             <span>
-              <PlannedTag label="MCP server sắp có" /> Token tạo ở đây là token cá nhân của bạn,
-              dùng để Claude Code hay Cursor đọc đồ thị khi MCP server phát hành. Hiện chưa có máy
-              chủ nào nhận token này.
+              <PlannedTag label="MCP server sắp có" />{" "}
+              {isRemote
+                ? "Chưa tạo được token vì máy chủ MCP chưa phát hành. Khi có, token cá nhân của bạn sẽ được tạo và lưu ở máy chủ tại đây."
+                : "Token tạo ở đây là token cá nhân của bạn, dùng để Claude Code hay Cursor đọc đồ thị khi MCP server phát hành. Hiện chưa có máy chủ nào nhận token này."}
             </span>
           </div>
 
+          {isRemote ? null : (
+          <>
           <Card variant="default" padding="md">
             <CardHeader>
               <CardTitle>Tạo token mới</CardTitle>
@@ -998,6 +1048,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               )}
             </CardContent>
           </Card>
+          </>
+          )}
 
           <Card variant="default" padding="md">
             <CardHeader>
@@ -1093,7 +1145,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 </div>
                 {isAdmin ? (
                   <div>
-                    <Button type="submit" variant="secondary" size="md">
+                    <Button type="submit" variant="secondary" size="md" loading={saving}>
                       Đổi tên workspace
                     </Button>
                   </div>

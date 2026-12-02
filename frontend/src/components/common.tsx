@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { isPlanLimitError } from "../api/client";
 import type { Confidence, NodeInfo, NodeKind } from "../api/types";
+import { SnowflakeLoader } from "./ui/SnowflakeLoader";
 
 const KIND_LABEL: Record<NodeKind, string> = {
   directory: "thư mục",
@@ -146,7 +147,7 @@ export function ErrorBox({ error }: { error: unknown }) {
 export function Spinner({ label = "Đang tải…" }: { label?: string }) {
   return (
     <div className="spinner" role="status">
-      <span className="spinner-dot" aria-hidden /> {label}
+      <SnowflakeLoader size={22} /> {label}
     </div>
   );
 }

@@ -1,0 +1,222 @@
+/* ======================================================================
+   Hiệu ứng tải: bông tuyết nở dần (components/ui/SnowflakeLoader.tsx).
+   Chu kỳ 2,6 giây: nhánh chính mọc ra, nhánh phụ tách đôi, nụ ở đầu nhánh nở, giữ một lúc rồi
+   mờ đi. Độ trễ theo chỉ số --i làm các nhánh nở lần lượt quanh tâm.
+   ====================================================================== */
+
+.ce-snow-loader {
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+  vertical-align: middle;
+}
+
+.ce-snow-loader svg {
+  overflow: visible;
+}
+
+.ce-sl-spoke,
+.ce-sl-twig {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ce-sl-grow 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation-delay: calc(var(--i, 0) * 0.09s);
+}
+
+/* Nhánh phụ chỉ bắt đầu khi nhánh chính đã mọc được nửa chừng. */
+.ce-sl-twig {
+  animation-name: ce-sl-grow-late;
+}
+
+.ce-sl-core,
+.ce-sl-tip,
+.ce-sl-bud {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: ce-sl-pop 2.6s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+  animation-delay: calc(var(--i, 0) * 0.09s);
+}
+
+.ce-sl-core {
+  animation-name: ce-sl-core;
+  animation-delay: 0s;
+}
+
+.ce-sl-tip {
+  animation-name: ce-sl-pop-mid;
+}
+
+.ce-sl-bud {
+  animation-name: ce-sl-pop-late;
+}
+
+@keyframes ce-sl-grow {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  38%,
+  80% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes ce-sl-grow-late {
+  0%,
+  22% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  52%,
+  80% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+@keyframes ce-sl-core {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  12%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes ce-sl-pop-mid {
+  0%,
+  30% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  44%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes ce-sl-pop-late {
+  0%,
+  50% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  62%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+/* Giảm chuyển động: bông tuyết nguyên vẹn, đứng yên. */
+@media (prefers-reduced-motion: reduce) {
+  .ce-sl-spoke,
+  .ce-sl-twig {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .ce-sl-core,
+  .ce-sl-tip,
+  .ce-sl-bud {
+    animation: none;
+    opacity: 1;
+  }
+}
+
+/* ---------- Chờ cả trang ---------- */
+.ce-pageloader {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 240px;
+  height: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Phủ kín màn hình lúc mở app, khi đang hỏi máy chủ về phiên đăng nhập. */
+.ce-pageloader--boot {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  animation: ce-pageloader-in 0.25s ease-out both;
+}
+
+@keyframes ce-pageloader-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- Chỉ báo "đang tải dữ liệu" nổi ở góc dưới trái ---------- */
+.ce-fetch-chip {
+  position: fixed;
+  left: 50%;
+  translate: -50% 0;
+  bottom: 18px;
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
+  color: var(--muted);
+  font-size: 12px;
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  animation: ce-fetch-chip-in 0.2s ease-out both;
+}
+
+@keyframes ce-fetch-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-pageloader--boot,
+  .ce-fetch-chip {
+    animation: none;
+  }
+}

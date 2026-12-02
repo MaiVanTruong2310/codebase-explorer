@@ -14,6 +14,7 @@ import {
   mcpLabel,
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /** Tìm các đường gọi ngắn nhất từ node đang chọn (source) tới một node đích (target). */
 export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) {
@@ -87,7 +88,7 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
           onChange={setKPaths}
         />
         <span className="spacer" />
-        {trace.isFetching && <span className="spinner-dot" aria-label="Đang tải" />}
+        {trace.isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
 
       <div className="impact-body">

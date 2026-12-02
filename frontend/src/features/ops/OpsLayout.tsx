@@ -15,6 +15,8 @@ import {
 import { toast } from "../../components/ui/Toast";
 import { useThemeStore } from "../auth/themeStore";
 import "../../styles/console.css";
+import { NavCollapseButton, useNavCollapsed } from "../console/NavCollapse";
+import { ScrollTopButton } from "../console/ScrollTopButton";
 import "../../styles/ops.css";
 import { useOpsAuth } from "./opsAuth";
 
@@ -86,6 +88,7 @@ export function OpsLayout({ children }: { children: ReactNode }) {
   const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const [navOpen, setNavOpen] = useState(false);
+  const [navCollapsed, toggleNavCollapsed] = useNavCollapsed("ce.ops.navCollapsed");
   const lastActivity = useRef(Date.now());
 
   useNoIndex();
@@ -113,7 +116,7 @@ export function OpsLayout({ children }: { children: ReactNode }) {
   if (!session) return null;
 
   return (
-    <div className="ce-console ce-ops">
+    <div className={`ce-console ce-ops${navCollapsed ? " ce-console--nav-collapsed" : ""}`}>
       <a href="#ops-content" className="skip-link">
         Bỏ qua tới nội dung chính
       </a>
@@ -128,6 +131,11 @@ export function OpsLayout({ children }: { children: ReactNode }) {
           <span className="sr-only">Mở menu</span>
           <span aria-hidden="true">☰</span>
         </button>
+        <NavCollapseButton
+          collapsed={navCollapsed}
+          onToggle={toggleNavCollapsed}
+          controls="ops-nav"
+        />
         <Link to={OPS_PATHS.home} className="ce-console-brand">
           <BrandMark size={22} />
           <span>Operator</span>
@@ -185,6 +193,7 @@ export function OpsLayout({ children }: { children: ReactNode }) {
 
       <main id="ops-content" className="ce-console-content" tabIndex={-1}>
         {children}
+        <ScrollTopButton targetId="ops-content" />
       </main>
     </div>
   );

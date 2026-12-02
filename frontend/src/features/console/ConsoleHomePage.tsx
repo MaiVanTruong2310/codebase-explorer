@@ -6,6 +6,7 @@ import { ArrowRightIcon, ShieldCheckIcon } from "../../components/ui/Icons";
 import { SnowflakeStage } from "../../components/ui/SnowflakeStage";
 import { canViewRepo, useAuthStore } from "../auth/authStore";
 import { CONSOLE_PATHS } from "./consolePaths";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /**
  * Trang chủ console: lời chào, nhắc bảo mật nếu MFA chưa bật, các repo đã quét (từ API thật)
@@ -68,7 +69,7 @@ export function ConsoleHomePage() {
 
         {repos.isLoading ? (
           <div className="spinner" role="status">
-            <span className="spinner-dot" aria-hidden /> Đang tải danh sách repo…
+            <SnowflakeLoader size={20} /> Đang tải danh sách repo…
           </div>
         ) : repos.error ? (
           <ErrorBox error={repos.error} />

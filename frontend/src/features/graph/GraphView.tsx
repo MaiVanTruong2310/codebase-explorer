@@ -19,6 +19,7 @@ import {
 import { flakeSvg } from "../../components/ui/snowflake";
 import { useTenantPlan } from "../plan/plan";
 import { useExplorer } from "../../state/explorer";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 let dagreRegistered = false;
 if (!dagreRegistered) {
@@ -84,7 +85,7 @@ export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) 
             {data.nodes.length} node · {data.edges.length} cạnh
           </span>
         )}
-        {isFetching && <span className="spinner-dot" aria-label="Đang tải" />}
+        {isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
       {error ? (
         <ErrorBox error={error} />

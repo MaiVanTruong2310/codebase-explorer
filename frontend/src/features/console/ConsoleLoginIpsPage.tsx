@@ -7,6 +7,7 @@ import { deviceLabel } from "../auth/LoginIpsCard";
 import { type WorkspaceLoginIps, apiErrorMessage, authApi } from "../auth/remoteAuth";
 import "../../styles/ops.css";
 import { CONSOLE_PATHS } from "./consolePaths";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /** Tab chứa thẻ "Phiên đăng nhập và IP" (LoginIpsCard) của chính người dùng. */
 const OWN_IPS_PATH = `${CONSOLE_PATHS.settings}?tab=security`;
@@ -66,7 +67,7 @@ export function ConsoleLoginIpsPage() {
           Không tải được: {apiErrorMessage(error)}
         </p>
       ) : !data ? (
-        <p className="ce-text-muted-sm">Đang tải...</p>
+        <p className="ce-text-muted-sm"><SnowflakeLoader size={16} /> Đang tải...</p>
       ) : (
         <div className="site-stack site-stack--md">
           <p className="ce-text-muted-sm">

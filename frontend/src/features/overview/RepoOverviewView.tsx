@@ -13,6 +13,7 @@ import {
   kindLabel,
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /** Trang/tab tổng quan cấp repo: kiến trúc (số liệu, điểm nóng, vòng import) & ứng viên code chết. */
 export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo }) {
@@ -63,7 +64,7 @@ export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo
           </div>
         )}
         <span className="spacer" />
-        {(arch.isFetching || dead.isFetching) && <span className="spinner-dot" aria-label="Đang tải" />}
+        {(arch.isFetching || dead.isFetching) && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
 
       <div className="impact-body">

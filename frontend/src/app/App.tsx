@@ -1,6 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
+import { FetchChip } from "../components/ui/FetchChip";
 import { ScanBloomViewport } from "../components/ui/ScanBloom";
+import { PageLoader } from "../components/ui/SnowflakeLoader";
 import { ToastViewport } from "../components/ui/Toast";
 import { useAuthStore } from "../features/auth/authStore";
 import { useRemoteSessionSync } from "../features/auth/remoteAuth";
@@ -26,7 +28,7 @@ export default function App() {
   useEffect(() => {
     initTheme();
   }, []);
-  useRemoteSessionSync();
+  const syncing = useRemoteSessionSync();
 
   // Phiên mất hoặc đổi người dùng (đăng xuất, tự đăng xuất, đăng xuất ở tab khác): xoá bộ đệm
   // dữ liệu API trong bộ nhớ để người sau trên cùng máy không thấy dữ liệu của người trước.
@@ -49,7 +51,12 @@ export default function App() {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <RouterProvider>
-          <RouteSwitch routes={APP_ROUTES} />
+          {syncing ? (
+            <PageLoader boot label="Đang mở phiên làm việc…" />
+          ) : (
+            <RouteSwitch routes={APP_ROUTES} />
+          )}
+          <FetchChip />
           <ToastViewport />
           <ScanBloomViewport />
         </RouterProvider>

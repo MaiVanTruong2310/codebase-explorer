@@ -659,3 +659,135 @@ button.ce-link-button {
     justify-content: flex-start;
   }
 }
+
+/* ======================================================================
+   Ẩn/hiện menu trái, thanh cuộn và nút lên đầu trang
+   ====================================================================== */
+
+/* Cột menu co/giãn mượt khi bấm nút ẩn/hiện. */
+.ce-console {
+  transition: grid-template-columns 0.22s var(--vec-transition);
+}
+
+/* Nhãn mục không xuống dòng khi cột đang co lại; quá dài thì cắt bằng dấu ba chấm. */
+.ce-console-nav {
+  min-width: 0;
+  overflow-x: hidden;
+  white-space: nowrap;
+}
+
+.ce-console-nav-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.ce-console-navtoggle {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+button.ce-console-navtoggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+button.ce-console-navtoggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Menu đang ẩn: nút đổi sang màu nhấn để người dùng nhận ra cách mở lại. */
+button.ce-console-navtoggle[aria-expanded="false"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+
+@media (min-width: 900px) {
+  .ce-console--nav-collapsed {
+    --console-nav-w: 0px;
+  }
+
+  /* visibility trễ bằng thời gian co cột: nội dung menu không còn nhận Tab khi đã ẩn. */
+  .ce-console--nav-collapsed .ce-console-nav {
+    visibility: hidden;
+    padding-inline: 0;
+    border-right-width: 0;
+    transition: visibility 0s linear 0.22s;
+  }
+}
+
+/* Màn hẹp đã có ngăn kéo riêng (nút ☰), không cần nút này. */
+@media (max-width: 899px) {
+  button.ce-console-navtoggle {
+    display: none;
+  }
+}
+
+/* Chừa sẵn chỗ cho thanh cuộn để nội dung không giật ngang khi trang ngắn/dài đổi qua lại. */
+.ce-console-content {
+  scrollbar-gutter: stable;
+}
+
+.ce-console-scrolltop {
+  position: fixed;
+  right: 24px;
+  bottom: 22px;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+  animation: ce-scrolltop-in 0.18s var(--vec-transition);
+}
+
+.ce-console-scrolltop:hover {
+  background: var(--hover);
+}
+
+.ce-console-scrolltop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@keyframes ce-scrolltop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-console,
+  button.ce-console-navtoggle {
+    transition: none;
+  }
+
+  .ce-console--nav-collapsed .ce-console-nav {
+    transition: none;
+  }
+
+  .ce-console-scrolltop {
+    animation: none;
+  }
+}
