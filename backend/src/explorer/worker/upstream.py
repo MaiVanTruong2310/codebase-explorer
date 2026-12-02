@@ -41,7 +41,7 @@ def check_upstream(repo: Repo) -> Upstream:
     now = datetime.now(UTC)
     if repo.source_url:
         try:
-            token = app_auth.token_for_repo(repo)
+            token = app_auth.installation_token_for(repo)
             with make_client() as client:
                 sha = resolve_commit(client, parse_github_url(repo.source_url),
                                      repo.source_ref or "HEAD", token)

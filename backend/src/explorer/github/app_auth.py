@@ -24,9 +24,10 @@ from typing import Any
 
 import httpx
 import jwt
+from sqlalchemy.orm import Session
 
 from ..core.config import Settings, get_settings
-from ..store.models import Repo
+from ..store.models import GitHubInstallation, Repo
 from .tarball import GitHubSourceError
 
 API_URL = "https://api.github.com"
@@ -49,6 +50,12 @@ class GitHubAppError(GitHubSourceError):
 
 class InstallationGoneError(GitHubAppError):
     """Installation đã bị gỡ hoặc tạm ngưng: không xin được token."""
+
+
+class InstallationNotLinkedError(InstallationGoneError):
+    """Workspace của repo không còn (hoặc đang tạm ngưng) kết nối với installation đã quét repo
+    (admin đã ngắt kết nối GitHub). App vẫn có thể cài trên GitHub nên không xin token được
+    thì cũng không có nghĩa là hết quyền: phải kiểm trong DB (`ensure_repo_access`)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,11 +246,35 @@ def get_github_app(settings: Settings | None = None) -> GitHubApp | None:
     return _cached_app(s.github_app_id, s.github_app_private_key.get_secret_value())
 
 
-def token_for_repo(repo: Repo) -> str | None:
-    """Token để đọc nguồn của `repo`; None nếu repo đọc công khai không cần token."""
+def ensure_repo_access(db: Session, repo: Repo) -> None:
+    """Workspace của repo còn kết nối (và không tạm ngưng) installation đã gắn với repo.
+
+    Gỡ kết nối chỉ xoá dòng `github_installations`, trong khi khoá riêng của App vẫn xin được
+    token cho installation đó nếu App còn cài trên GitHub. Nên mọi nơi đọc nguồn repo private
+    phải qua hàm này, kể cả khi dùng kết quả đã cache. Repo không dùng App thì không kiểm."""
+    if repo.github_installation_id is None:
+        return
+    row = db.get(GitHubInstallation, (repo.tenant_id, repo.github_installation_id))
+    if row is None or row.suspended_at is not None:
+        raise InstallationNotLinkedError(
+            "workspace đã ngắt kết nối GitHub (hoặc kết nối đang tạm ngưng); kết nối lại để "
+            "đọc hoặc quét repo này")
+
+
+def installation_token_for(repo: Repo) -> str | None:
+    """Token đọc nguồn của `repo` mà KHÔNG kiểm workspace còn kết nối: người gọi phải đã gọi
+    `ensure_repo_access` trong cùng request (dùng cho `check_upstream`, nơi kết quả được cache
+    và không có session). Nơi khác dùng `token_for_repo`."""
     if repo.github_installation_id is None:
         return None
     app = get_github_app()
     if app is None:
         raise GitHubAppError("máy chủ chưa cấu hình GitHub App nên không đọc được repo này")
     return app.installation_token(repo.github_installation_id)
+
+
+def token_for_repo(db: Session, repo: Repo) -> str | None:
+    """Token để đọc nguồn của `repo`; None nếu repo đọc công khai không cần token.
+    `InstallationNotLinkedError` khi workspace đã ngắt kết nối GitHub."""
+    ensure_repo_access(db, repo)
+    return installation_token_for(repo)
