@@ -543,6 +543,34 @@ class AuditEvent(Base):
                                                  server_default=func.now())
 
 
+class Notification(Base):
+    """Thông báo trong console cho một người (notifications/service.py), sinh cùng giao dịch
+    với sự kiện nhật ký tương ứng.
+
+    Khác `audit_events`: gắn với người nhận, có trạng thái đã đọc và được xoá dần (giữ 90
+    ngày, tối đa 200 dòng mỗi người). `tenant_id` None là thông báo của tài khoản (đổi mật
+    khẩu, MFA). Không lưu câu chữ: frontend dựng câu từ `kind` và `params`. `params` chỉ
+    chứa giá trị cần hiển thị (vai trò, tên repo, tên người làm), không chứa token, mật
+    khẩu, IP hay nội dung code. Danh sách `kind` nằm ở `notifications/service.py`."""
+
+    __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_user", "user_id", text("created_at DESC"), text("id DESC")),
+        Index("ix_notifications_unread", "user_id", postgresql_where=text("read_at IS NULL")),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict,
+                                                   server_default=text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class PlatformSetting(Base):
     """Cài đặt của cả nền tảng, không thuộc workspace nào (ops/maintenance.py). Chỉ Operator
     đổi được, qua API /api/ops. Ví dụ `key = 'maintenance'`."""

@@ -24,6 +24,7 @@ import { WORKSPACE_ROLE_LABEL, isWorkspaceManager, useAuthStore } from "../auth/
 import { authApi } from "../auth/remoteAuth";
 import { useTenantPlan } from "../plan/plan";
 import { useThemeStore } from "../auth/themeStore";
+import { NotificationBell } from "../notifications/NotificationBell";
 import "../../styles/console.css";
 import { InConsoleContext } from "./ConsoleContext";
 import { CONSOLE_PATHS } from "./consolePaths";
@@ -290,6 +291,7 @@ export function ConsoleLayout({
             <BookOpenIcon size={15} />
             <span>Tài liệu</span>
           </Link>
+          <NotificationBell />
           <button
             type="button"
             className="ce-console-iconbtn"

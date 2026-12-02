@@ -227,6 +227,41 @@ export interface AuditPage {
   next_before: string | null;
 }
 
+/** Loại thông báo trong chuông (khớp backend notifications/service.py::NotificationKind). */
+export type NotificationKind =
+  | "member.role_changed"
+  | "member.deactivated"
+  | "member.reactivated"
+  | "member.removed"
+  | "repo.access_granted"
+  | "invite.accepted"
+  | "billing.plan_request_approved"
+  | "billing.plan_request_rejected"
+  | "workspace.plan_expired"
+  | "account.password_changed"
+  | "account.password_reset"
+  | "account.mfa_enabled"
+  | "account.mfa_disabled"
+  | "account.mfa_recovery_used";
+
+/** Một thông báo (khớp `NotificationOut`). `kind` có thể là loại mới mà bản frontend này chưa biết. */
+export interface AppNotification {
+  id: string;
+  kind: NotificationKind | (string & {});
+  created_at: string;
+  read_at: string | null;
+  tenant_id: string | null;
+  tenant_name: string | null;
+  params: Record<string, unknown>;
+}
+
+/** GET /api/me/notifications (khớp `NotificationPage`). */
+export interface NotificationPage {
+  items: AppNotification[];
+  next_before: string | null;
+  unread_count: number;
+}
+
 export interface RemoteInvite {
   id: string;
   email: string;
@@ -453,6 +488,22 @@ export const authApi = {
     const qs = q.toString();
     return call<AuditPage>(`/admin/audit${qs ? `?${qs}` : ""}`);
   },
+
+  // --- Thông báo của chính mình (backend api/routers/notifications.py) ---
+  notifications: (input: { before?: string | null; limit?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (input.before) q.set("before", input.before);
+    if (input.limit) q.set("limit", String(input.limit));
+    const qs = q.toString();
+    return call<NotificationPage>(`/me/notifications${qs ? `?${qs}` : ""}`);
+  },
+  unreadNotifications: () => call<{ unread_count: number }>("/me/notifications/unread-count"),
+  readNotification: (id: string) =>
+    call<void>(`/me/notifications/${encodeURIComponent(id)}/read`, { method: "POST" }),
+  readAllNotifications: () =>
+    call<{ unread_count: number }>("/me/notifications/read-all", { method: "POST" }),
+  deleteNotification: (id: string) =>
+    call<void>(`/me/notifications/${encodeURIComponent(id)}`, { method: "DELETE" }),
 
   // --- Xác minh email, quên / đặt lại mật khẩu (backend auth/email_flow.py) ---
   verifyEmail: (token: string) =>
