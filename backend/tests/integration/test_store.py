@@ -196,6 +196,29 @@ def test_impact_and_changes_skip_nodes_that_vanished(session: Session, tmp_path:
     assert "app/ghost.py::gone" not in {i.node.id for i in res.affected}
 
 
+def test_neighborhood_caps_and_huge_id_lists(session: Session, tmp_path: Path,
+                                             write_repo: RepoWriter,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Danh sách id dài hơn giới hạn 65.535 bind parameter vẫn truy vấn được (mảng một tham
+    số), và đồ thị lân cận quá lớn bị từ chối thay vì trả cả repo."""
+    import importlib
+
+    from explorer.core.errors import InvalidQueryError
+    from explorer.store.queries.rows import in_ids
+
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    ids = [f"ghost/{i}.py" for i in range(70_000)] + ["app/util.py::helper"]
+    found = session.scalars(select(Node.id).where(Node.tenant_id == scope.tenant_id,
+                                                  Node.repo_id == scope.repo_id,
+                                                  in_ids(Node.id, ids))).all()
+    assert found == ["app/util.py::helper"]
+
+    graph_mod = importlib.import_module("explorer.store.queries.graph")
+    monkeypatch.setattr(graph_mod, "MAX_NODES", 2)
+    with pytest.raises(InvalidQueryError, match="node"):
+        neighborhood(scope, "app/util.py::helper", depth=3)
+
+
 def test_impact_min_confidence(session: Session, tmp_path: Path,
                                write_repo: RepoWriter) -> None:
     scope = _scan(session, write_repo(tmp_path / "demo", FILES))

@@ -24,9 +24,9 @@ from ...analysis.resolve.confidence import MEDIUM
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
 from ..models import Node
-from ._walk import CALLERS, descendants, walk
+from ._walk import CALLERS, descendants_many, walk
 from .impact import DEFAULT_DEPTH, ImpactItem
-from .rows import NodeInfo, allowed_confidence, check_depth
+from .rows import NodeInfo, allowed_confidence, check_depth, in_ids
 
 MAX_FILES = 500
 MAX_RANGES = 5000
@@ -86,33 +86,45 @@ def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_
             raise InvalidQueryError("khoảng dòng phải có 1 <= đầu <= cuối")
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
 
+    # Mỗi bước dưới đây là một câu SQL cho cả request (không phải một câu cho mỗi file hay node
+    # khớp): request hợp lệ 500 file / 5.000 khoảng dòng từng phát sinh hàng nghìn câu tuần tự.
+    paths = [f.path for f in files]
+    file_nodes = {n.id: n for n in s.scalars(select(Node).where(
+        Node.tenant_id == t, Node.repo_id == r, Node.kind == FILE, in_ids(Node.id, paths)))}
+    line_paths = sorted({f.path for f in files if f.lines and f.path in file_nodes})
+    defs_by_path: dict[str, list[Node]] = {p: [] for p in line_paths}
+    if line_paths:
+        for n in s.scalars(select(Node).where(
+                Node.tenant_id == t, Node.repo_id == r, Node.path.in_(line_paths),
+                Node.kind.in_((CLASS, FUNCTION, METHOD)))):
+            defs_by_path[n.path].append(n)
+
     changed: dict[str, Node] = {}
-    start_ids: set[str] = set()
+    tree_seeds: set[str] = set()  # node và mọi node con của nó cùng là điểm xuất phát
+    direct_ids: set[str] = set()  # chỉ chính node (code cấp module gắn vào node file)
     unknown: list[str] = []
     for f in files:
-        file_node = s.scalar(select(Node).where(
-            Node.tenant_id == t, Node.repo_id == r, Node.id == f.path, Node.kind == FILE))
+        file_node = file_nodes.get(f.path)
         if file_node is None:
             unknown.append(f.path)
             continue
         if not f.lines:
             changed[file_node.id] = file_node
-            start_ids.update(descendants(scope, file_node.id))
+            tree_seeds.add(file_node.id)
             continue
-        defs = list(s.scalars(select(Node).where(
-            Node.tenant_id == t, Node.repo_id == r, Node.path == f.path,
-            Node.kind.in_((CLASS, FUNCTION, METHOD)))))
+        defs = defs_by_path[f.path]
         hit = [n for n in defs if _overlaps(n, f.lines)]
         parents = {n.parent_id for n in hit}
         for n in hit:
             if n.id not in parents:  # node trong cùng: không có node con nào cũng bị sửa
                 changed[n.id] = n
-                start_ids.update(descendants(scope, n.id))
+                tree_seeds.add(n.id)
         # Dòng nằm ngoài mọi class và hàm: code cấp module, gắn vào node file.
         top_level = [n for n in defs if n.parent_id == f.path]
         if any(_has_gap(start, end, top_level) for start, end in f.lines):
             changed[file_node.id] = file_node
-            start_ids.add(file_node.id)
+            direct_ids.add(file_node.id)
+    start_ids = set(descendants_many(scope, sorted(tree_seeds))) | direct_ids
 
     distances = walk(scope, sorted(start_ids), CALLERS, list(CALL_KINDS), confidence, depth,
                      [OVERRIDES] if follow_overrides else None)
@@ -120,11 +132,11 @@ def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_
     # Quét lại có thể ghi đồ thị mới giữa hai truy vấn: id có trong cạnh nhưng không còn trong
     # bảng node thì bỏ qua (`if i in nodes`) thay vì làm cả request lỗi 500.
     nodes = {n.id: n for n in s.scalars(select(Node).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, affected_ids)))}
     affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids if i in nodes),
                       key=lambda item: (item.distance, item.node.id))
     inside = [NodeInfo.of(n) for n in s.scalars(select(Node).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(sorted(start_ids)))
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, sorted(start_ids)))
         .order_by(Node.id))]
     entries = Counter(i.node.entry_decorator for i in affected
                       if i.node.entry_decorator is not None)

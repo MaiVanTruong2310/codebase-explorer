@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.audit import record
@@ -71,6 +72,10 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
     Hạ gói không xóa repo và không gỡ thành viên: repo vượt hạn mức vẫn xem được call graph
     trong giới hạn gói mới, thành viên vượt số seat vẫn ở lại; chỉ không thêm được repo hay
     mời thêm người cho tới khi nằm trong hạn mức."""
+    # Khoá dòng tenant trước (cùng thứ tự với plan_requests.approve: tenant rồi tới yêu cầu) và
+    # đọc lại gói sau khi giữ khoá: Operator có thể vừa duyệt nâng gói, không được ghi đè mất.
+    session.execute(select(Tenant).where(Tenant.id == admin.tenant.id).with_for_update()
+                    .execution_options(populate_existing=True))
     old = admin.tenant.plan
     if old == "enterprise" and body.plan != "enterprise":
         # Hạ gói Enterprise làm mất hợp đồng, khoá hết hạn, chính sách MFA và phép chặn lời mời

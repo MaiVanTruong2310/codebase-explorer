@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { FetchChip } from "../components/ui/FetchChip";
 import { ScanBloomViewport } from "../components/ui/ScanBloom";
+import { useExplorer } from "../state/explorer";
 import { PageLoader } from "../components/ui/SnowflakeLoader";
 import { ToastViewport } from "../components/ui/Toast";
 import { useAuthStore } from "../features/auth/authStore";
@@ -42,6 +43,8 @@ export default function App() {
             state.session?.tenantId !== prev.session.tenantId)
         ) {
           queryClient.clear();
+          // Repo đang mở, node chọn, cây mở rộng, lịch sử điều hướng thuộc phiên cũ.
+          useExplorer.getState().reset();
         }
       }),
     [],

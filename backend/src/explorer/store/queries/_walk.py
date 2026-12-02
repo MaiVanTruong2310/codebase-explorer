@@ -67,6 +67,27 @@ SELECT id FROM sub
 """)
 
 
+_DESCENDANTS_MANY = text("""
+WITH RECURSIVE sub(id) AS (
+    SELECT s.id FROM unnest(CAST(:ids AS text[])) AS s(id)
+    UNION
+    SELECT n.id FROM nodes n JOIN sub ON n.parent_id = sub.id
+    WHERE n.tenant_id = :tenant_id AND n.repo_id = :repo_id
+)
+SELECT id FROM sub
+""")
+
+
+def descendants_many(scope: RepoScope, node_ids: list[str]) -> list[str]:
+    """Hợp của `descendants` cho nhiều node trong MỘT câu SQL (mảng làm tham số, không dính
+    giới hạn số bind parameter). Gọi `descendants` trong vòng lặp thì mỗi node một câu SQL."""
+    if not node_ids:
+        return []
+    rows = scope.session.execute(_DESCENDANTS_MANY, {
+        "ids": node_ids, "tenant_id": scope.tenant_id, "repo_id": scope.repo_id})
+    return [r[0] for r in rows]
+
+
 def _has_edges(scope: RepoScope, kinds: list[str]) -> bool:
     """Repo có cạnh thuộc `kinds` không, theo thống kê của lần quét gần nhất (`repos.stats`).
     Không có thống kê thì coi là có, để kết quả không bị thiếu. Dùng để bỏ nhánh đi ngược

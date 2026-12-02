@@ -228,3 +228,18 @@ def test_settings_payee_overrides_env(app_factory: Callable[[], TestClient],
 
     back = ops.delete("/api/ops/billing-payee", headers=OPS).json()
     assert back["source"] == "env" and back["account_no"] == "113366668888"
+
+
+def test_approve_refuses_request_that_would_downgrade(
+        app_factory: Callable[[], TestClient], no_fallback: None, billing: None) -> None:
+    """Workspace đã lên gói cao hơn từ lúc tạo yêu cầu: duyệt yêu cầu cũ sẽ hạ gói nên bị chặn
+    (409), gói giữ nguyên."""
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    req = _request(owner, plan="pro", cycle="annual")
+    force_plan(owner, "teams")
+    operator = app_factory()
+    res = operator.post(f"/api/ops/plan-requests/{req['id']}/approve", headers=OPS, json={})
+    assert res.status_code == 409 and res.json()["code"] == "plan_outdated", res.text
+    assert _plan(owner) == "teams"
+

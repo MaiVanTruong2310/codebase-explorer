@@ -18,6 +18,7 @@ import {
   UserIcon,
   UsersIcon,
 } from "../../components/ui/Icons";
+import { PageLoader } from "../../components/ui/SnowflakeLoader";
 import { toast } from "../../components/ui/Toast";
 import { WORKSPACE_ROLE_LABEL, isWorkspaceManager, useAuthStore } from "../auth/authStore";
 import { authApi } from "../auth/remoteAuth";
@@ -193,7 +194,7 @@ export function ConsoleLayout({
   // bằng màn đặt mật khẩu mới thay vì để các trang báo lỗi 403.
   const isAdmin = isWorkspaceManager(session?.workspaceRole);
   const flags = useQuery({
-    queryKey: ["me", "flags", session?.userId],
+    queryKey: ["me", "flags", session?.userId, session?.tenantId],
     queryFn: authApi.meFlags,
     enabled: session !== null,
     staleTime: 0,
@@ -207,8 +208,22 @@ export function ConsoleLayout({
   const planId = useTenantPlan().data?.plan;
   // Chưa biết loại tài khoản (đang tải) thì ẩn luôn, tránh chớp banner với tài khoản công ty.
   const hideVerify = flags.data === undefined || flags.data.account_kind === "managed";
+  // Chưa biết cờ chính sách (đang tải hoặc lỗi) thì chưa hiện nội dung workspace: render sớm sẽ
+  // lộ giao diện cho tài khoản đang bị buộc đổi mật khẩu, bật MFA hay hợp đồng hết hạn. Backend
+  // vẫn chặn API; đây là phần giao diện.
   let content: ReactNode = children;
-  if (forcePassword) {
+  if (flags.data === undefined) {
+    content = flags.isError ? (
+      <div className="ce-console-page" role="alert">
+        <p>Không tải được trạng thái tài khoản.</p>
+        <button type="button" className="ce-btn" onClick={() => void flags.refetch()}>
+          Thử lại
+        </button>
+      </div>
+    ) : (
+      <PageLoader label="Đang kiểm tra tài khoản…" />
+    );
+  } else if (forcePassword) {
     content = <ForcedPasswordChange onDone={() => void flags.refetch()} />;
   } else if (contractState === "expired") {
     content = <ContractExpiredScreen endsAt={contractEndsAt} />;

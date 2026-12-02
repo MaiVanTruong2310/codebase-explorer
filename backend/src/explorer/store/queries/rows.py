@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+
+from sqlalchemy import Text, any_, literal
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql.elements import ColumnElement
 
 from ...analysis.entry_points import entry_decorator_for
 from ...analysis.resolve.confidence import LEVELS
@@ -11,8 +17,26 @@ from ..models import Edge, Node, Ref
 
 MAX_DEPTH = 10
 
-__all__ = ["MAX_DEPTH", "TEST_LIMITATIONS", "EdgeInfo", "NodeInfo", "RefInfo",
-           "allowed_confidence", "check_depth", "is_test_case", "is_test_file"]
+
+def in_ids(column: ColumnElement[str] | InstrumentedAttribute[str],
+           ids: Iterable[str]) -> ColumnElement[bool]:
+    """`column IN (ids)` dưới dạng `column = ANY(:ids)` với MỘT tham số mảng. `.in_(list)` sinh
+    mỗi phần tử một bind parameter, nên danh sách quá ~32.000 id (đồ thị lớn) làm PostgreSQL
+    từ chối câu lệnh (giới hạn 65.535 tham số)."""
+    return column == any_(literal(list(ids), ARRAY(Text)))
+
+__all__ = [
+    "MAX_DEPTH",
+    "TEST_LIMITATIONS",
+    "EdgeInfo",
+    "NodeInfo",
+    "RefInfo",
+    "allowed_confidence",
+    "check_depth",
+    "in_ids",
+    "is_test_case",
+    "is_test_file",
+]
 
 @dataclass(frozen=True, slots=True)
 class NodeInfo:

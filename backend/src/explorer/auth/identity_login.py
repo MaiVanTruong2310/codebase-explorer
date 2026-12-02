@@ -75,6 +75,9 @@ class IdentityLogin:
     user: User
     # Workspace mở sẵn sau khi đăng nhập (vừa tham gia qua lời mời); None: mặc định.
     tenant_id: uuid.UUID | None = None
+    # Có lời mời nhưng chưa nhận vì tài khoản bật MFA: nhận sau khi qua bước nhập mã, không
+    # thêm thành viên workspace chỉ với yếu tố thứ nhất (GitHub/Google).
+    invite_deferred: bool = False
 
 
 def find_identity(db: Session, provider: Provider, ext: ExternalIdentity) -> UserIdentity | None:
@@ -153,6 +156,8 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
         if user.email.lower() in ext.verified_emails:
             mark_verified(user)
         if invite_token:
+            if mfa.is_enabled(db, user.id):
+                return IdentityLogin(user, invite_deferred=True)
             return IdentityLogin(user, _join_with_invite(db, user, ext, invite_token))
         return IdentityLogin(user)
 

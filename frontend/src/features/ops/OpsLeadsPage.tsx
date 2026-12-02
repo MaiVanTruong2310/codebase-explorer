@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
@@ -47,18 +47,26 @@ export function OpsLeadsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Đổi bộ lọc nhanh: huỷ request cũ để kết quả của bộ lọc trước không ghi đè bộ lọc hiện tại.
+  const inflight = useRef<AbortController | null>(null);
+
   const load = useCallback(
     async (which: Filter) => {
+      inflight.current?.abort();
+      const ctrl = new AbortController();
+      inflight.current = ctrl;
       setBusy(true);
       try {
-        setRows(await opsFetch<Lead[]>(`/leads?status=${which}`));
+        const data = await opsFetch<Lead[]>(`/leads?status=${which}`, { signal: ctrl.signal });
+        setRows(data);
         setError(null);
       } catch (err) {
+        if (ctrl.signal.aborted) return; // đã có request mới hơn, nó tự quản trạng thái
         setRows(null);
         setError(errorText(err));
         if (err instanceof OpsApiError && err.status === 401) expire();
       } finally {
-        setBusy(false);
+        if (!ctrl.signal.aborted) setBusy(false);
       }
     },
     [expire],
@@ -66,11 +74,16 @@ export function OpsLeadsPage() {
 
   useEffect(() => {
     void load(filter);
+    return () => inflight.current?.abort();
   }, [filter, load]);
 
   async function update(lead: Lead, status: LeadStatus) {
-    const note =
-      status === "new" ? undefined : (window.prompt("Ghi chú (không bắt buộc):", lead.operator_note ?? "") ?? undefined);
+    let note: string | undefined;
+    if (status !== "new") {
+      const answer = window.prompt("Ghi chú (không bắt buộc):", lead.operator_note ?? "");
+      if (answer === null) return; // bấm Huỷ: dừng hẳn, không gửi PATCH
+      note = answer;
+    }
     setBusy(true);
     try {
       await opsFetch<Lead>(`/leads/${lead.id}`, {

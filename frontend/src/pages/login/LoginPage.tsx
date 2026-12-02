@@ -90,6 +90,8 @@ export function LoginPage() {
   const oauthError = searchParams.get("error");
   // Quay về từ GitHub/Google với tài khoản bật MFA: vào thẳng bước nhập mã.
   const oauthMfa = searchParams.get("mfa");
+  // Lời mời chưa được nhận vì cần qua bước MFA trước (backend không thêm vào workspace sớm).
+  const inviteAfterMfa = searchParams.get("invite") === "after_mfa";
 
   const session = useAuthStore((s) => s.session);
   const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
@@ -268,7 +270,9 @@ export function LoginPage() {
               </CardTitle>
               <CardDescription>
                 {step === "mfa"
-                  ? "Tài khoản này đang bật xác thực 2 lớp. Nhập mã từ ứng dụng xác thực để hoàn tất đăng nhập."
+                  ? inviteAfterMfa
+                    ? "Tài khoản này đang bật xác thực 2 lớp. Nhập mã để đăng nhập, rồi mở lại link lời mời để tham gia workspace."
+                    : "Tài khoản này đang bật xác thực 2 lớp. Nhập mã từ ứng dụng xác thực để hoàn tất đăng nhập."
                   : "Vào workspace để mở các repo đã quét và Explorer."}
               </CardDescription>
             </CardHeader>

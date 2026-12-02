@@ -157,13 +157,22 @@ def cancel(db: Session, tenant_id: uuid.UUID, request_id: uuid.UUID, *, actor_id
 def approve(db: Session, request_id: uuid.UUID, *, note: str | None,
             ip: str | None) -> PlanRequest:
     """Operator xác nhận đã nhận đủ tiền: đổi gói của workspace trong cùng giao dịch."""
+    # Khoá tenant trước rồi mới tới yêu cầu, cùng thứ tự với `set_plan` (đổi thứ tự thì hai thao
+    # tác đồng thời có thể deadlock). Khoá dòng tenant như khi đếm seat (auth/seats.py).
+    tenant_id = db.scalar(select(PlanRequest.tenant_id).where(PlanRequest.id == request_id))
+    if tenant_id is None:
+        raise PlanRequestError("không tìm thấy", "not_found", 404)
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    assert tenant is not None  # FK ondelete CASCADE: tenant còn thì yêu cầu mới còn
     req = _locked(db, request_id)
     if req is None:
         raise PlanRequestError("không tìm thấy", "not_found", 404)
     _require_pending(req)
-    # Khoá dòng tenant như khi đếm seat (auth/seats.py) để không chen với thao tác đổi gói khác.
-    tenant = db.scalar(select(Tenant).where(Tenant.id == req.tenant_id).with_for_update())
-    assert tenant is not None  # FK ondelete CASCADE: tenant còn thì yêu cầu mới còn
+    if plan_rank(req.to_plan) < plan_rank(tenant.plan):
+        # Workspace đã lên gói cao hơn từ lúc tạo yêu cầu (duyệt yêu cầu khác trước): duyệt yêu
+        # cầu cũ này sẽ hạ gói. Operator từ chối rồi hoàn tiền thay vì hạ gói.
+        raise PlanRequestError(
+            f"Workspace đã ở gói {tenant.plan}, cao hơn gói của yêu cầu này.", "plan_outdated", 409)
     old = tenant.plan
     now = datetime.now(UTC)
     period.apply_approved(tenant, req, now)

@@ -442,7 +442,10 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
             db.rollback()
             return _redirect(fail_path, error="mfa_unavailable")
         db.commit()
-        response = _redirect("/login", mfa=provider)
+        query: dict[str, str] = {"mfa": provider}
+        if result.invite_deferred:
+            query["invite"] = "after_mfa"  # giao diện nhắc mở lại link mời sau khi đăng nhập
+        response = _redirect("/login", **query)
         set_challenge_cookie(response, raw_challenge)
         return response
     # `login` báo cho giao diện biết vừa đăng nhập xong để nạp hồ sơ từ /api/me. Luôn về

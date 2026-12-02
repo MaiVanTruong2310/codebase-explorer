@@ -22,7 +22,7 @@ from ...analysis.resolve.confidence import MEDIUM
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
 from ..models import Edge, Node
-from .rows import NodeInfo, allowed_confidence
+from .rows import NodeInfo, allowed_confidence, in_ids
 from .tree import get_node
 
 
@@ -70,26 +70,28 @@ def file_neighbors(scope: RepoScope, file_id: str, min_confidence: str = MEDIUM)
         Node.tenant_id == t, Node.repo_id == r, Node.path == file_id)))
     own_ids = sorted(own)
     cols = (Edge.kind, Edge.lines, Edge.source_id, Edge.target_id)
-    leaving = s.execute(select(*cols).where(*mine, direct, Edge.source_id.in_(own_ids))).all()
-    arriving = s.execute(select(*cols).where(*mine, direct, Edge.target_id.in_(own_ids))).all()
+    leaving = s.execute(select(*cols).where(
+        *mine, direct, in_ids(Edge.source_id, own_ids))).all()
+    arriving = s.execute(select(*cols).where(
+        *mine, direct, in_ids(Edge.target_id, own_ids))).all()
 
     # Qua node MCP: nơi gọi -MCP_CALLS-> node MCP -DISPATCHES-> hàm xử lý.
     calls_out = s.execute(select(Edge.source_id, Edge.target_id, Edge.lines).where(
-        *mine, ok, Edge.kind == MCP_CALLS, Edge.source_id.in_(own_ids))).all()
+        *mine, ok, Edge.kind == MCP_CALLS, in_ids(Edge.source_id, own_ids))).all()
     handlers_out = s.execute(select(Edge.source_id, Edge.target_id).where(
         *mine, ok, Edge.kind == DISPATCHES,
-        Edge.source_id.in_(sorted({c[1] for c in calls_out})))).all()
+        in_ids(Edge.source_id, sorted({c[1] for c in calls_out})))).all()
     handlers_in = s.execute(select(Edge.source_id, Edge.target_id).where(
-        *mine, ok, Edge.kind == DISPATCHES, Edge.target_id.in_(own_ids))).all()
+        *mine, ok, Edge.kind == DISPATCHES, in_ids(Edge.target_id, own_ids))).all()
     calls_in = s.execute(select(Edge.source_id, Edge.target_id, Edge.lines).where(
         *mine, ok, Edge.kind == MCP_CALLS,
-        Edge.target_id.in_(sorted({h[0] for h in handlers_in})))).all()
+        in_ids(Edge.target_id, sorted({h[0] for h in handlers_in})))).all()
 
     others = ({e[3] for e in leaving} | {e[2] for e in arriving}
               | {h[1] for h in handlers_out} | {c[0] for c in calls_in}) - own
     # `path` của node là file chứa nó (với node file là chính nó, với node MCP là rỗng).
     path_of = {i: path for i, path in s.execute(select(Node.id, Node.path).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(sorted(others))))}
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, sorted(others))))}
 
     out: dict[str, _Acc] = {}
     inc: dict[str, _Acc] = {}
@@ -142,7 +144,7 @@ def file_neighbors(scope: RepoScope, file_id: str, min_confidence: str = MEDIUM)
 
     ids = sorted(set(out) | set(inc))
     files = {n.id: NodeInfo.of(n) for n in s.scalars(select(Node).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(ids)))}
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, ids)))}
 
     def _rows(accs: dict[str, _Acc]) -> list[FileNeighbor]:
         return [FileNeighbor(files[i], a.imports, a.edges, a.sites, a.via_mcp)
