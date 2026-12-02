@@ -1,0 +1,41 @@
+/* ======================================================================
+   Thanh cuộn: mảnh, bo tròn, hoà vào nền; sáng lên khi rê chuột vào vùng cuộn.
+   Dùng thuộc tính chuẩn (scrollbar-width / scrollbar-color) nên chạy ở Chrome, Edge, Firefox
+   và Safari mới, và tự theo giao diện sáng/tối qua biến màu trong tokens.css.
+   ====================================================================== */
+
+:root {
+  --sb-thumb: color-mix(in srgb, var(--muted) 34%, transparent);
+  --sb-thumb-hover: color-mix(in srgb, var(--muted) 62%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sb-thumb) transparent;
+}
+
+/* Rê chuột vào vùng cuộn thì thanh cuộn đậm lên, dễ thấy và dễ nắm. */
+*:hover {
+  scrollbar-color: var(--sb-thumb-hover) transparent;
+}
+
+/* Thanh trái và danh sách trong thẻ: ẩn cho đỡ rối, chỉ hiện khi rê chuột hoặc đang dùng bàn
+   phím trong vùng đó. */
+.ce-console-nav,
+.ce-scroll-quiet {
+  scrollbar-color: transparent transparent;
+}
+
+.ce-console-nav:hover,
+.ce-console-nav:focus-within,
+.ce-scroll-quiet:hover,
+.ce-scroll-quiet:focus-within {
+  scrollbar-color: var(--sb-thumb-hover) transparent;
+}
+
+/* Cuộn tới cuối một vùng con không kéo luôn cả trang theo (chống "cuộn lọt"). */
+.ce-console-nav,
+.ce-console-content,
+.ce-scroll-quiet {
+  overscroll-behavior: contain;
+}

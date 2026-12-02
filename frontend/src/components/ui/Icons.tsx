@@ -128,6 +128,24 @@ export function ChevronLeftIcon(props: IconProps) {
   );
 }
 
+export function ChevronUpIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="m18 15-6-6-6 6" />
+    </SvgIcon>
+  );
+}
+
+/** Khung có thanh bên trái: biểu tượng ẩn/hiện menu. */
+export function SidebarIcon(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M9.5 4v16" />
+    </SvgIcon>
+  );
+}
+
 export function ArrowRightIcon(props: IconProps) {
   return (
     <SvgIcon {...props}>

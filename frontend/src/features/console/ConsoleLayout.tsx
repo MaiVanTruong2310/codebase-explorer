@@ -29,6 +29,8 @@ import { CONSOLE_PATHS } from "./consolePaths";
 import { EmailVerifyBanner } from "./EmailVerifyBanner";
 import { ContractBanner, ContractExpiredScreen, MfaRequiredScreen } from "./EnterpriseGate";
 import { ForcedPasswordChange } from "./ForcedPasswordChange";
+import { NavCollapseButton, useNavCollapsed } from "./NavCollapse";
+import { ScrollTopButton } from "./ScrollTopButton";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
 /**
@@ -171,6 +173,7 @@ export function ConsoleLayout({
   const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const [navOpen, setNavOpen] = useState(false);
+  const [navCollapsed, toggleNavCollapsed] = useNavCollapsed("ce.console.navCollapsed");
 
   const handleLogoutRef = useRef(() => {});
   handleLogoutRef.current = () => {
@@ -250,7 +253,11 @@ export function ConsoleLayout({
 
   return (
     <InConsoleContext.Provider value>
-      <div className={`ce-console${bare ? " ce-console--bare" : ""}`}>
+      <div
+        className={`ce-console${bare ? " ce-console--bare" : ""}${
+          navCollapsed ? " ce-console--nav-collapsed" : ""
+        }`}
+      >
         <a href="#console-content" className="skip-link">
           Bỏ qua tới nội dung chính
         </a>
@@ -266,6 +273,12 @@ export function ConsoleLayout({
             <span className="sr-only">Mở menu</span>
             <span aria-hidden="true">☰</span>
           </button>
+
+          <NavCollapseButton
+            collapsed={navCollapsed}
+            onToggle={toggleNavCollapsed}
+            controls="console-nav"
+          />
 
           <Link to={CONSOLE_PATHS.home} className="ce-console-brand">
             <BrandMark size={22} />
@@ -353,6 +366,7 @@ export function ConsoleLayout({
           <main id="console-content" className="ce-console-content" tabIndex={-1}>
             <EmailVerifyBanner hidden={hideVerify} />
             {content}
+            <ScrollTopButton targetId="console-content" />
           </main>
         )}
       </div>

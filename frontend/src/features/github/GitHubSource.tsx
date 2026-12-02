@@ -221,7 +221,7 @@ export function GitHubRepoPicker({
               {filter ? "Không có repo khớp." : "App chưa được cấp quyền repo nào. Bấm \"Chọn thêm repo cho App\"."}
             </div>
           ) : (
-            <ul className="gh-repo-list">
+            <ul className="gh-repo-list ce-scroll-quiet">
               {shown.map((r) => (
                 <li key={r.id} className="gh-repo-row">
                   <span className="gh-repo-name">
