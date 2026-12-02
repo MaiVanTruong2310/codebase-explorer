@@ -85,7 +85,7 @@ export function HomePage() {
               <div className="ce-mkt-eyebrow">
                 <span className="ce-dev-shiny-badge">
                   <SparklesIcon size={13} />
-                  <span>Bản đồ code cho mọi ngôn ngữ: đã có Python và Java</span>
+                  <span>Bản đồ code cho mọi ngôn ngữ: đã có Python, Java, TypeScript và JavaScript</span>
                 </span>
               </div>
 

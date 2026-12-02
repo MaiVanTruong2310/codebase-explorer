@@ -74,8 +74,8 @@ export interface LanguageItem {
 export const LANGUAGES: LanguageItem[] = [
   { name: "Python", status: "ready" },
   { name: "Java", status: "ready" },
-  { name: "TypeScript", status: "planned" },
-  { name: "JavaScript", status: "planned" },
+  { name: "TypeScript", status: "ready" },
+  { name: "JavaScript", status: "ready" },
   { name: "Go", status: "planned" },
   { name: "C#", status: "planned" },
 ];
@@ -115,7 +115,7 @@ export const BENCHMARK_CAVEATS = [
 
 /** Tính năng đang làm, chưa có trong sản phẩm. */
 export const ROADMAP_ITEMS = [
-  "Thêm ngôn ngữ: TypeScript, JavaScript, Go, C#",
+  "Thêm ngôn ngữ: Go, C#",
   "Đồng bộ tự động theo nhánh GitHub",
   "MCP server để Claude Code, Cursor đọc đồ thị code",
   "Mã hóa tên định danh bằng AWS KMS BYOK",
@@ -254,7 +254,7 @@ export const WORKFLOW_STEPS: WorkflowStepItem[] = [
     bullets: [
       "Giới hạn an toàn: bỏ qua file lớn hơn 5 MB, dừng khi quá 20.000 file, không theo symlink.",
       "Không lưu nội dung mã nguồn trong PostgreSQL, chỉ lưu đường dẫn và số dòng.",
-      "Hỗ trợ Python và Java, kể cả repo trộn hai ngôn ngữ; các ngôn ngữ khác đang được thêm.",
+      "Hỗ trợ Python, Java, TypeScript và JavaScript, kể cả repo trộn nhiều ngôn ngữ; Go, C# đang được thêm.",
     ],
     filename: "scan.sh",
     language: "bash",

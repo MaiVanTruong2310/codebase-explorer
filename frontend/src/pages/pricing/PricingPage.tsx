@@ -29,7 +29,7 @@ import {
   type PricingTier,
   formatVnd,
 } from "../../features/pricing/pricingData";
-import { unitPriceOf, useLatestPrices } from "../../features/pricing/priceBook";
+import { unitPriceOf, useLatestPriceState } from "../../features/pricing/priceBook";
 import { SeatEstimator } from "../../features/pricing/SeatEstimator";
 
 /** Bông tuyết trên thẻ gói: gói càng lớn càng nhiều nhánh (2, 4, 6, 6 có tách đôi). */
@@ -52,7 +52,7 @@ export function PricingPage() {
   const [cycle, setCycle] = useState<BillingCycle>(storedCycle);
   const [seats, setSeats] = useState<number>(2);
   // Giá theo phiên bản bảng giá mới nhất do Operator phát hành.
-  const prices = useLatestPrices();
+  const { version: prices, ready: pricesReady } = useLatestPriceState();
   const annualDiscount = Math.round(
     (1 - prices.prices.pro.annual / Math.max(1, prices.prices.pro.monthly)) * 100,
   );
@@ -153,6 +153,8 @@ export function PricingPage() {
           <div className="ce-pricing-grid">
             {PRICING_TIERS.map((tier) => {
               const unitPrice = unitPriceOf(prices, tier.id, cycle);
+              // Gói trả phí chưa có giá từ server: hiện "…" thay vì giá mặc định rồi nhảy số.
+              const priceLoading = !pricesReady && (tier.id === "pro" || tier.id === "teams");
               const isCurrentUserPlan = session !== null && selectedPlan === tier.id;
 
               return (
@@ -185,7 +187,11 @@ export function PricingPage() {
                   <CardContent>
                     <div className="ce-pricing-price-wrap">
                       <span className="ce-pricing-price">
-                        {unitPrice === null ? "Liên hệ" : formatVnd(unitPrice)}
+                        {priceLoading
+                          ? "…"
+                          : unitPrice === null
+                            ? "Liên hệ"
+                            : formatVnd(unitPrice)}
                       </span>
                       <span className="ce-pricing-period">
                         {unitPrice === null
@@ -194,7 +200,7 @@ export function PricingPage() {
                             ? tier.unitLabel
                             : `${tier.unitLabel}${cycle === "annual" ? " • thanh toán năm" : ""}`}
                       </span>
-                      {tier.id === "pro" && cycle === "annual" ? (
+                      {tier.id === "pro" && cycle === "annual" && pricesReady ? (
                         <span className="ce-mkt-muted site-mono ce-text-xs">
                           {formatVnd(prices.prices.pro.annual * 12)}/năm (tiết kiệm{" "}
                           {annualDiscount}%)
@@ -202,7 +208,7 @@ export function PricingPage() {
                       ) : null}
                     </div>
 
-                    {tier.id === "teams" ? (
+                    {tier.id === "teams" && !priceLoading ? (
                       <SeatEstimator seats={seats} cycle={cycle} onSeatsChange={setSeats} />
                     ) : null}
 

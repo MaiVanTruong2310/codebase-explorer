@@ -21,7 +21,7 @@ const LEGAL_SECTIONS: Record<LegalTabId, LegalSectionItem[]> = {
       id: "terms-scope",
       heading: "1. Phạm vi dịch vụ B2B SaaS",
       paragraphs: [
-        "Codebase Explorer cung cấp công cụ phân tích tĩnh Tree-sitter AST, bản đồ Call Graph, đánh giá phạm vi ảnh hưởng (Impact Analysis) và nhận diện tool / resource / prompt của MCP server cho mã nguồn Python và Java.",
+        "Codebase Explorer cung cấp công cụ phân tích tĩnh Tree-sitter AST, bản đồ Call Graph, đánh giá phạm vi ảnh hưởng (Impact Analysis) và nhận diện tool / resource / prompt của MCP server cho mã nguồn Python, Java, TypeScript và JavaScript.",
         "Tính năng, hạn mức và thời gian phản hồi hỗ trợ của các gói Starter (Free), Pro, Teams và Enterprise BYOK theo bảng giá tại /pricing. " +
           PLAN_LIMITS_NOTE,
       ],

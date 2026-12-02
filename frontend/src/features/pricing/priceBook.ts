@@ -89,8 +89,17 @@ async function fetchLatest(): Promise<PriceVersion> {
 
 /** Hook: phiên bản giá mới nhất (trang /pricing, đăng ký). Chưa tải xong thì dùng giá mặc định. */
 export function useLatestPrices(): PriceVersion {
+  return useLatestPriceState().version;
+}
+
+/**
+ * Như `useLatestPrices` nhưng báo thêm `ready`: false khi đang chờ giá từ server lần đầu. Trang
+ * công khai dùng cờ này để không hiện giá mặc định đóng gói sẵn rồi nhảy sang giá thật. Gọi lỗi
+ * thì `ready` vẫn true (lùi về giá mặc định) để trang không treo ở trạng thái chờ.
+ */
+export function useLatestPriceState(): { version: PriceVersion; ready: boolean } {
   const q = useQuery({ queryKey: PRICING_KEY, queryFn: fetchLatest, staleTime: 60_000 });
-  return q.data ?? latestCache;
+  return { version: q.data ?? latestCache, ready: q.data !== undefined || q.isError };
 }
 
 /** Phiên bản giá mới nhất đã tải (không phải hook); mặc định khi chưa tải. */
