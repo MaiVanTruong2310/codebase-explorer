@@ -6,6 +6,7 @@ mã chỉ dùng được một lần, nên mỗi lần nhập mã đúng phải 
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -29,7 +30,7 @@ from test_auth_api import (  # noqa: F401  (github là fixture)
 from explorer.auth import mfa
 from explorer.auth.sessions import COOKIE_NAME
 from explorer.core.config import get_settings
-from explorer.store.models import AuditEvent
+from explorer.store.models import AuditEvent, UserMfa
 
 
 @dataclass
@@ -235,3 +236,37 @@ def test_test_account_and_missing_key(app_factory: Callable[[], TestClient],
     assert d.get("/api/me/mfa").json()["available"] is False
     res = d.post("/api/me/mfa/setup", json={"password": PASSWORD})
     assert res.status_code == 503 and res.json()["code"] == "mfa_unavailable"
+
+
+def test_claim_strips_squatters_mfa_and_linked_identities(
+        app_factory: Callable[[], TestClient], github: FakeGitHub,  # noqa: F811
+        no_fallback: None, mfa_key: None, clock: Clock, session: Session) -> None:
+    """Kẻ đăng ký trước bằng email của người khác bật MFA và liên kết GitHub của mình. Chủ thật
+    đăng nhập GitHub (email đã xác minh) nhận lại tài khoản: MFA, mã khôi phục và danh tính của
+    kẻ đó đều bị gỡ, nếu không chủ thật bị khoá bởi mã TOTP của kẻ chiếm chỗ và kẻ đó vẫn đăng
+    nhập được bằng GitHub của mình."""
+    squatter = app_factory()
+    squat = register(squatter, email="chu-that@example.com", company="Chiếm chỗ")
+    assert squat["email_verified"] is False
+    _secret, _codes = enable_mfa(squatter, clock)
+    github.add("atk", 6001, "ke-xau", [("ke-xau@example.com", True)])
+    assert _location(github_flow(squatter, "atk", mode="link")).params["github"] == "linked"
+
+    github.add("own", 6002, "chu-that", [("chu-that@example.com", True)])
+    owner = app_factory()
+    # Không còn bước nhập mã của kẻ chiếm chỗ: vào thẳng, không qua trang MFA.
+    assert _location(github_flow(owner, "own")).path == "/welcome"
+    me = owner.get("/api/me").json()
+    assert me["id"] == squat["id"] and me["email_verified"] is True
+    assert me["mfa_enabled"] is False and me["github_login"] == "chu-that"
+    assert squatter.get("/api/me").status_code == 401
+
+    # GitHub của kẻ chiếm chỗ không còn mở được tài khoản này: nó bị coi là danh tính mới.
+    attacker = app_factory()
+    _location(github_flow(attacker, "atk"))
+    assert attacker.get("/api/me").json()["id"] != squat["id"]
+
+    session.expire_all()
+    left = session.scalars(select(UserMfa).where(
+        UserMfa.user_id == uuid.UUID(squat["id"]))).all()
+    assert left == []

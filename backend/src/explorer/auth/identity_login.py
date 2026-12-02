@@ -9,7 +9,11 @@
 - Email trùng tài khoản đã có và **đã xác minh**: không tự liên kết (chống chiếm tài khoản);
   báo lỗi, người dùng đăng nhập tài khoản đó rồi liên kết.
 - Email trùng tài khoản **chưa xác minh**: chủ thật của email (nhà cung cấp đã xác minh) nhận
-  lại tài khoản; mật khẩu cũ bị xoá, mọi phiên bị thu hồi (auth/email_flow.py).
+  lại tài khoản; mật khẩu cũ bị xoá, mọi phiên bị thu hồi, MFA và mọi danh tính đã liên kết
+  của người đăng ký trước bị gỡ (`_claim_unverified`).
+- Email trùng tài khoản **do công ty cấp** (managed): luôn từ chối (`managed_no_link`). Tài
+  khoản đó chưa xác minh email theo thiết kế nhưng chỉ đăng nhập bằng mật khẩu do công ty
+  quản lý, không được gắn GitHub/Google cá nhân (auth/managed.py).
 - Đăng nhập GitHub/Google thành công đánh dấu email của tài khoản là đã xác minh.
 - `link` khi đã đăng nhập: gắn vào user hiện tại nếu danh tính chưa thuộc ai.
 
@@ -26,10 +30,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..store.models import User, UserIdentity
+from . import mfa
 from .accounts import AccountError, create_account, find_user_by_email
 from .audit import record
 from .email_flow import mark_verified
@@ -106,9 +111,15 @@ def _claim_unverified(db: Session, user: User, provider: Provider,
                       ext: ExternalIdentity) -> None:
     """Chủ thật của email (nhà cung cấp đã xác minh) nhận lại tài khoản mật khẩu chưa xác minh
     mang email đó. Người đăng ký trước có thể là kẻ mạo danh, nên xoá mật khẩu của họ và thu
-    hồi mọi phiên; chủ thật đặt mật khẩu mới qua "Quên mật khẩu" nếu muốn."""
+    hồi mọi phiên; chủ thật đặt mật khẩu mới qua "Quên mật khẩu" nếu muốn.
+
+    Kẻ đăng ký trước còn có thể đã để lại chỗ bám khác, nên gỡ hết: MFA (nếu để lại, chủ thật bị
+    khoá bởi mã TOTP của kẻ chiếm chỗ), mã khôi phục, bước chờ MFA đang mở, và mọi danh tính
+    GitHub/Google đã liên kết (nếu để lại, kẻ đó vẫn đăng nhập được vào tài khoản)."""
     user.password_hash = None
     revoke_all(db, user.id)
+    mfa.disable(db, user.id)
+    db.execute(delete(UserIdentity).where(UserIdentity.user_id == user.id))
     mark_verified(user)
     _attach(db, user, provider, ext)
     record(db, "account.reclaimed", actor_id=user.id, target_id=user.id,
@@ -122,6 +133,8 @@ def _existing_owner_account(db: Session, provider: Provider, ext: ExternalIdenti
     existing = find_user_by_email(db, email)
     if existing is None:
         return None
+    if existing.account_kind == "managed":
+        raise IdentityLoginError("managed_no_link")
     if existing.email_verified_at is not None or not existing.is_active:
         raise IdentityLoginError("email_exists")
     _claim_unverified(db, existing, provider, ext)
