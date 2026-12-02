@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { latestPriceVersion } from "../pricing/priceBook";
-import { slugifyTenant, validateOtp } from "./validation";
+import { hashDemoPassword, verifyDemoPassword } from "./demoPassword";
 
 export type PlanId = "starter" | "pro" | "teams" | "enterprise";
 export type BillingCycle = "monthly" | "annual";
@@ -83,7 +83,11 @@ export type ProfileGap = "workspace" | "name" | "terms";
 export interface MockUser {
   id: string;
   email: string;
-  password: string;
+  /**
+   * Bản băm PBKDF2 của mật khẩu demo (demoPassword.ts); chuỗi rỗng khi không có mật khẩu
+   * trên trình duyệt (tài khoản thật: mật khẩu chỉ nằm ở backend). Không bao giờ lưu dạng rõ.
+   */
+  passwordHash: string;
   name: string;
   role: UserRole;
   tenantId: string;
@@ -125,14 +129,6 @@ export interface MockDeviceSession {
   userId?: string;
 }
 
-export interface RegisterPayload {
-  name: string;
-  email: string;
-  companyName: string;
-  password: string;
-  plan?: PlanId;
-}
-
 /** Gói của một workspace (tenant). Giữ số phiên bản giá lúc đăng ký để áp giá cũ. */
 export interface TenantPlan {
   plan: PlanId;
@@ -140,10 +136,6 @@ export interface TenantPlan {
   priceVersion: number;
   since: string;
 }
-
-export type AuthResult =
-  | { ok: true; session: AuthSession; mfaRequired?: boolean }
-  | { ok: false; error: string };
 
 const KEY_SESSION = "ce.auth.session";
 const KEY_USERS = "ce.auth.users";
@@ -172,12 +164,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isMockUser(value: unknown): value is MockUser {
+/** Bản ghi đọc từ localStorage: bản cũ có `password` dạng rõ, bản mới có `passwordHash`. */
+type StoredUser = Omit<MockUser, "passwordHash"> & { passwordHash?: string; password?: string };
+
+function isStoredUser(value: unknown): value is StoredUser {
   return (
     isPlainObject(value) &&
     typeof value.id === "string" &&
     typeof value.email === "string" &&
-    typeof value.password === "string" &&
+    (typeof value.passwordHash === "string" || typeof value.password === "string") &&
     typeof value.name === "string" &&
     (value.role === "admin" || value.role === "developer") &&
     typeof value.tenantId === "string" &&
@@ -186,8 +181,8 @@ function isMockUser(value: unknown): value is MockUser {
   );
 }
 
-function isMockUserArray(value: unknown): value is MockUser[] {
-  return Array.isArray(value) && value.every(isMockUser);
+function isStoredUserArray(value: unknown): value is StoredUser[] {
+  return Array.isArray(value) && value.every(isStoredUser);
 }
 
 function isMockMcpToken(value: unknown): value is MockMcpToken {
@@ -349,20 +344,16 @@ interface AuthState {
   billingCycle: BillingCycle;
   sessions: MockDeviceSession[];
   tenantPlans: Record<string, TenantPlan>;
-  login: (email: string, password: string, remember?: boolean) => AuthResult;
-  completeMfaLogin: (email: string, otp: string, remember?: boolean) => AuthResult;
-  register: (payload: RegisterPayload) => AuthResult;
-  resetPassword: (email: string, newPassword: string) => { ok: true } | { ok: false; error: string };
   updateProfile: (
     patch: Partial<Pick<AuthSession, "name" | "jobTitle" | "tenantName">>,
   ) => void;
   changePassword: (
     current: string,
     next: string,
-  ) => { ok: true } | { ok: false; error: string };
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
   toggleMfa: (enabled: boolean) => string[];
   /** true nếu `password` đúng với mật khẩu của người đang đăng nhập. */
-  verifyPassword: (password: string) => boolean;
+  verifyPassword: (password: string) => Promise<boolean>;
   createToken: (name: string, scope: McpTokenScope) => { token: MockMcpToken; secret: string };
   revokeToken: (id: string) => void;
   revokeSession: (id: string) => void;
@@ -382,7 +373,7 @@ interface AuthState {
     email: string;
     role: UserRole;
     jobTitle?: string;
-  }) => { ok: true; tempPassword: string } | { ok: false; error: string };
+  }) => Promise<{ ok: true; tempPassword: string } | { ok: false; error: string }>;
   setMemberRole: (userId: string, role: UserRole) => AdminResult;
   setMemberActive: (userId: string, active: boolean) => AdminResult;
   setRepoAccess: (userId: string, repoIds: string[]) => AdminResult;
@@ -434,11 +425,30 @@ function generateTempPassword(): string {
   return `Ce-${generateRandomHex(8)}A7!`;
 }
 
-const storedUsers = readJson<MockUser[]>(KEY_USERS, SEEDED_USERS, isMockUserArray);
-const initialUsers = storedUsers.filter((u) => !LEGACY_DEMO_USER_IDS.has(u.id));
+const storedUsers = readJson<StoredUser[]>(KEY_USERS, SEEDED_USERS, isStoredUserArray);
+/**
+ * Bản cũ lưu mật khẩu dạng rõ. Khi mở trang: gỡ ngay mật khẩu rõ khỏi localStorage (giữ trong
+ * bộ nhớ), băm xong thì ghi bản băm. Đóng trang trước khi băm xong thì tài khoản demo đó mất
+ * mật khẩu (đổi mật khẩu sẽ báo sai mật khẩu hiện tại) — chấp nhận được với dữ liệu demo.
+ */
+const legacyPlaintext = new Map<string, string>();
+
+/** Bản ghi trong bộ nhớ: không bao giờ mang trường `password` dạng rõ. */
+function dropPlaintext({ password: _plain, passwordHash, ...rest }: StoredUser): MockUser {
+  return { ...rest, passwordHash: passwordHash ?? "" };
+}
+
+const initialUsers: MockUser[] = storedUsers
+  .filter((u) => !LEGACY_DEMO_USER_IDS.has(u.id))
+  .map((u) => {
+    if (!u.passwordHash && u.password) legacyPlaintext.set(u.id, u.password);
+    return dropPlaintext(u);
+  });
 if (
   typeof window !== "undefined" &&
-  (!window.localStorage.getItem(KEY_USERS) || initialUsers.length !== storedUsers.length)
+  (!window.localStorage.getItem(KEY_USERS) ||
+    initialUsers.length !== storedUsers.length ||
+    storedUsers.some((u) => u.password !== undefined))
 ) {
   writeJson(KEY_USERS, initialUsers);
 }
@@ -505,119 +515,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   tenantPlans: initialTenantPlans,
   ...(initialSession ? planFieldsFor(initialTenantPlans, initialSession.tenantId) : {}),
 
-  login: (email, password, remember = true) => {
-    const normalized = email.trim().toLowerCase();
-    const user = get().users.find((u) => u.email.toLowerCase() === normalized);
-    if (!user || user.password !== password) {
-      return { ok: false, error: "Email hoặc mật khẩu không chính xác." };
-    }
-    if (user.isActive === false) {
-      return { ok: false, error: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace." };
-    }
-
-    const session = toSession(user, remember);
-    if (user.mfaEnabled) {
-      return { ok: true, session, mfaRequired: true };
-    }
-
-    writeJson(KEY_SESSION, session);
-    set({ session, ...planFieldsFor(get().tenantPlans, session.tenantId) });
-    return { ok: true, session, mfaRequired: false };
-  },
-
-  completeMfaLogin: (email, otp, remember = true) => {
-    const otpErr = validateOtp(otp);
-    if (otpErr) {
-      return { ok: false, error: otpErr };
-    }
-    const normalized = email.trim().toLowerCase();
-    const user = get().users.find((u) => u.email.toLowerCase() === normalized);
-    if (!user) {
-      return { ok: false, error: "Không tìm thấy phiên đăng nhập tương ứng." };
-    }
-    if (user.isActive === false) {
-      return { ok: false, error: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace." };
-    }
-    const session = toSession(user, remember);
-    writeJson(KEY_SESSION, session);
-    set({ session, ...planFieldsFor(get().tenantPlans, session.tenantId) });
-    return { ok: true, session, mfaRequired: false };
-  },
-
-  register: (payload) => {
-    const normalizedEmail = payload.email.trim().toLowerCase();
-    const exists = get().users.some((u) => u.email.toLowerCase() === normalizedEmail);
-    if (exists) {
-      return {
-        ok: false,
-        error: "Email này đã được đăng ký trong hệ thống. Vui lòng đăng nhập.",
-      };
-    }
-
-    // Hai công ty trùng tên không được dùng chung tenant: slug thêm hậu tố, tenantId duy nhất.
-    const baseSlug = slugifyTenant(payload.companyName) || "workspace";
-    const takenSlugs = new Set(get().users.map((u) => u.tenantSlug));
-    let slug = baseSlug;
-    for (let n = 2; takenSlugs.has(slug); n += 1) slug = `${baseSlug}-${n}`;
-    const newUser: MockUser = {
-      id: `usr-${Date.now()}`,
-      email: normalizedEmail,
-      password: payload.password,
-      name: payload.name.trim(),
-      role: "admin",
-      tenantId: `tenant-${slug}-${Date.now().toString(36)}`,
-      tenantName: payload.companyName.trim(),
-      tenantSlug: slug,
-      jobTitle: "Workspace Admin",
-      mfaEnabled: false,
-      recoveryCodes: generateRecoveryCodes(),
-      createdAt: new Date().toISOString(),
-    };
-
-    const nextUsers = [...get().users, newUser];
-    const session = toSession(newUser, true);
-    const nextPlan = payload.plan ?? get().selectedPlan;
-
-    writeJson(KEY_USERS, nextUsers);
-    writeJson(KEY_SESSION, session);
-    const tenantPlans = {
-      ...get().tenantPlans,
-      [newUser.tenantId]: {
-        plan: nextPlan,
-        cycle: get().billingCycle,
-        priceVersion: latestPriceVersion().version,
-        since: newUser.createdAt,
-      },
-    };
-    writeJson(KEY_PLAN, { plan: nextPlan, cycle: get().billingCycle });
-    writeJson(KEY_TENANT_PLANS, tenantPlans);
-
-    set({
-      users: nextUsers,
-      session,
-      selectedPlan: nextPlan,
-      tenantPlans,
-    });
-
-    return { ok: true, session };
-  },
-
-  resetPassword: (email, newPassword) => {
-    const normalized = email.trim().toLowerCase();
-    const users = get().users;
-    const idx = users.findIndex((u) => u.email.toLowerCase() === normalized);
-    if (idx < 0) {
-      return { ok: false, error: "Không tìm thấy tài khoản tương ứng với email này." };
-    }
-
-    const nextUsers = users.map((u, i) =>
-      i === idx ? { ...u, password: newPassword } : u,
-    );
-    writeJson(KEY_USERS, nextUsers);
-    set({ users: nextUsers });
-    return { ok: true };
-  },
-
   updateProfile: (patch) => {
     const current = get().session;
     if (!current) return;
@@ -641,7 +538,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ session: nextSession, users: nextUsers });
   },
 
-  changePassword: (currentPassword, nextPassword) => {
+  changePassword: async (currentPassword, nextPassword) => {
     const current = get().session;
     if (!current) {
       return { ok: false, error: "Phiên đăng nhập đã hết hạn." };
@@ -651,22 +548,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!user) {
       return { ok: false, error: "Không tìm thấy hồ sơ người dùng." };
     }
-    if (user.password !== currentPassword) {
+    if (!(await verifyDemoPassword(currentPassword, user.passwordHash))) {
       return { ok: false, error: "Mật khẩu hiện tại không đúng." };
     }
 
+    const passwordHash = await hashDemoPassword(nextPassword);
+    // Đọc lại danh sách sau khi băm: trong lúc chờ, kho có thể đã đổi.
     const nextUsers = get().users.map((u) =>
-      u.id === current.userId ? { ...u, password: nextPassword, mustChangePassword: false } : u,
+      u.id === current.userId ? { ...u, passwordHash, mustChangePassword: false } : u,
     );
     writeJson(KEY_USERS, nextUsers);
     set({ users: nextUsers });
     return { ok: true };
   },
 
-  verifyPassword: (password) => {
-    const current = get().session;
-    if (!current) return false;
-    return get().users.some((u) => u.id === current.userId && u.password === password);
+  verifyPassword: async (password) => {
+    const user = currentUserOf(get());
+    return user ? verifyDemoPassword(password, user.passwordHash) : false;
   },
 
   toggleMfa: (enabled) => {
@@ -768,7 +666,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       id: me.id,
       email: me.email,
       // Mật khẩu thật chỉ nằm ở backend (băm argon2id); bản ghi trên trình duyệt không giữ.
-      password: "",
+      passwordHash: "",
       name: me.name,
       role,
       // Chưa có workspace: chuỗi rỗng; ProtectedRoute đưa người dùng tới /welcome để tạo.
@@ -805,7 +703,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ session: null });
   },
 
-  inviteMember: ({ name, email, role, jobTitle }) => {
+  inviteMember: async ({ name, email, role, jobTitle }) => {
     const admin = currentUserOf(get());
     if (!admin || admin.role !== "admin" || admin.isActive === false) {
       return { ok: false, error: "Chỉ admin mới tạo được tài khoản." };
@@ -815,10 +713,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return { ok: false, error: "Email này đã có tài khoản." };
     }
     const tempPassword = generateTempPassword();
+    // Mật khẩu tạm chỉ trả về để hiện một lần; kho chỉ giữ bản băm.
+    const passwordHash = await hashDemoPassword(tempPassword);
+    if (get().users.some((u) => u.email.toLowerCase() === normalized)) {
+      return { ok: false, error: "Email này đã có tài khoản." };
+    }
     const member: MockUser = {
       id: `usr-${Date.now()}-${generateRandomHex(4)}`,
       email: normalized,
-      password: tempPassword,
+      passwordHash,
       name: name.trim(),
       role,
       tenantId: admin.tenantId,
@@ -912,8 +815,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key === KEY_USERS || event.key === KEY_REPO_ACCESS) {
+      const stored = readJson<StoredUser[] | null>(KEY_USERS, null, isStoredUserArray);
       useAuthStore.setState({
-        users: readJson<MockUser[]>(KEY_USERS, useAuthStore.getState().users, isMockUserArray),
+        // Không nhận mật khẩu rõ từ tab còn chạy bản cũ: bỏ đi, tài khoản đó coi như không có
+        // mật khẩu trên trình duyệt.
+        users: stored ? stored.map(dropPlaintext) : useAuthStore.getState().users,
         repoAccess: readJson<Record<string, string[]>>(KEY_REPO_ACCESS, {}),
       });
       useAuthStore.getState().refreshSession();
@@ -923,4 +829,24 @@ if (typeof window !== "undefined") {
     const next = readJson<AuthSession | null>(KEY_SESSION, null, isAuthSessionOrNull);
     useAuthStore.setState({ session: next });
   });
+}
+
+// Băm mật khẩu rõ của bản ghi cũ (đã gỡ khỏi localStorage lúc nạp module), rồi ghi bản băm.
+if (typeof window !== "undefined" && legacyPlaintext.size > 0) {
+  void (async () => {
+    const hashed = new Map<string, string>();
+    for (const [id, plain] of legacyPlaintext) {
+      try {
+        hashed.set(id, await hashDemoPassword(plain));
+      } catch {
+        // WebCrypto không dùng được (không phải HTTPS/localhost): tài khoản demo mất mật khẩu.
+      }
+    }
+    legacyPlaintext.clear();
+    const users = useAuthStore
+      .getState()
+      .users.map((u) => (hashed.has(u.id) && !u.passwordHash ? { ...u, passwordHash: hashed.get(u.id) ?? "" } : u));
+    writeJson(KEY_USERS, users);
+    useAuthStore.setState({ users });
+  })();
 }

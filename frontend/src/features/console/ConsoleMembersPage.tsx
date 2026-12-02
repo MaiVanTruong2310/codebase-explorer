@@ -72,7 +72,7 @@ function DemoMembersPage() {
   const members = users.filter((u) => u.tenantId === me.tenantId);
   const repoList = repos.data ?? [];
 
-  function handleInvite(event: FormEvent<HTMLFormElement>) {
+  async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const nameErr = validateRequiredText(name, "Họ và tên", 2);
     const emailErr = validateEmail(email);
@@ -81,7 +81,7 @@ function DemoMembersPage() {
       return;
     }
     setErrors({});
-    const res = inviteMember({ name, email, role });
+    const res = await inviteMember({ name, email, role });
     if (!res.ok) {
       setErrors({ email: res.error });
       return;

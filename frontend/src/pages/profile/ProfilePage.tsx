@@ -404,7 +404,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
   }
 
-  function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const currentErr = currentPassword ? null : "Vui lòng nhập mật khẩu hiện tại.";
     const nextErr = validatePassword(newPassword);
@@ -436,7 +436,9 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
         .finally(() => setSaving(false));
       return;
     }
-    const res = changePassword(currentPassword, newPassword);
+    // Phiên demo: kho trên trình duyệt so và lưu bản băm (demoPassword.ts), không giữ mật khẩu rõ.
+    setSaving(true);
+    const res = await changePassword(currentPassword, newPassword).finally(() => setSaving(false));
     if (!res.ok) {
       setPwErrors({ current: res.error });
       return;
@@ -480,9 +482,9 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     toast.success("Đã bật xác thực 2 lớp (MFA)", `Đã cấp ${codes.length} mã dự phòng.`);
   }
 
-  function handleConfirmDisableMfa(event: FormEvent<HTMLFormElement>) {
+  async function handleConfirmDisableMfa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!verifyPassword(mfaPassword)) {
+    if (!(await verifyPassword(mfaPassword))) {
       setMfaError("Mật khẩu hiện tại không đúng.");
       return;
     }
