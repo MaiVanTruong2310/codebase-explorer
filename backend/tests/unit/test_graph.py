@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 
 from explorer.analysis import CALLS, IMPORTS, ROOT_ID, Graph, analyze
-from explorer.analysis.discover import RepoTooLargeError, ScanLimits, list_python_files
+from explorer.analysis.discover import (
+    RepoTooLargeError,
+    ScanLimits,
+    list_python_files,
+    list_source_files,
+)
 from explorer.analysis.graph import MAX_AMBIGUOUS_CANDIDATES
 
 FILES = {
@@ -197,3 +202,23 @@ def test_star_import_in_init_does_not_hide_submodule(tmp_path: Path) -> None:
     assert ("app/use.py", "app/pkg/sub.py") in imports
     assert ("app/use.py", "app/pkg/__init__.py") not in imports
     assert ("app/use.py::f", "app/pkg/sub.py::work") in set(_edges(g, CALLS))
+
+
+def test_config_files_and_total_bytes_are_capped(tmp_path: Path) -> None:
+    """File cấu hình không tính vào max_files nên có trần riêng; tổng dung lượng bị chặn để
+    nội dung đọc vào RAM không vượt ngân sách."""
+    for i in range(3):
+        (tmp_path / f"d{i}").mkdir()
+        (tmp_path / f"d{i}" / "tsconfig.json").write_text("{}", encoding="utf-8")
+    def cfg(name: str) -> bool:
+        return name == "tsconfig.json"
+
+    assert len(list_source_files(tmp_path, (".py",), is_config=cfg).configs) == 3
+    with pytest.raises(RepoTooLargeError, match="cấu hình"):
+        list_source_files(tmp_path, (".py",), ScanLimits(max_configs=2), is_config=cfg)
+
+    (tmp_path / "a.py").write_text("x = 1\n" * 10, encoding="utf-8")
+    (tmp_path / "b.py").write_text("y = 2\n" * 10, encoding="utf-8")
+    with pytest.raises(RepoTooLargeError, match="MB"):
+        list_source_files(tmp_path, (".py",), ScanLimits(max_total_bytes=100))
+

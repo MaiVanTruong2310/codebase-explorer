@@ -46,11 +46,13 @@ def list_source_files(root: Path, extensions: Collection[str],
     `configs`.
 
     Không đi theo symlink (cả thư mục lẫn file) để không đọc ra ngoài repo. Giới hạn số file
-    tính chung cho mọi ngôn ngữ.
+    tính chung cho mọi ngôn ngữ; file cấu hình có trần riêng, và tổng dung lượng cả hai loại
+    bị chặn (`ScanLimits.max_total_bytes`) vì pipeline đọc hết vào RAM.
     """
     limits = limits or ScanLimits()
     wanted = tuple(extensions)
     out = FileListing()
+    total_bytes = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for fname in sorted(filenames):
@@ -69,8 +71,15 @@ def list_source_files(root: Path, extensions: Collection[str],
             if size > limits.max_file_bytes:
                 out.skipped_large.append(rel)
                 continue
+            total_bytes += size
+            if total_bytes > limits.max_total_bytes:
+                raise RepoTooLargeError(
+                    f"mã nguồn của repo vượt {limits.max_total_bytes // (1024 * 1024)} MB")
             if config:
                 out.configs.append(SourceFile(path, rel))
+                if len(out.configs) > limits.max_configs:
+                    raise RepoTooLargeError(
+                        f"repo có hơn {limits.max_configs} file cấu hình")
                 continue
             out.files.append(SourceFile(path, rel))
             if len(out.files) > limits.max_files:

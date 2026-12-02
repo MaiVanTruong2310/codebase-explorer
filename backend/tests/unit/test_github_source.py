@@ -166,3 +166,15 @@ def test_fetch_file_by_commit() -> None:
             fetch_file("https://github.com/o/r", SHA, "../secret.py", client=client)
         with pytest.raises(NotFoundError):
             fetch_file("https://github.com/o/r", SHA, "pkg/a.py", max_bytes=2, client=client)
+
+
+def test_safe_extract_limits_member_count(tmp_path: Path,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nhiều entry rỗng (dung lượng 0) vẫn bị chặn: kể cả entry bị bỏ qua cũng được đếm."""
+    from explorer.github import tarball
+
+    monkeypatch.setattr(tarball, "MAX_MEMBERS", 5)
+    archive = tmp_path / "x.tar.gz"
+    archive.write_bytes(_tar([_symlink(f"top/l{i}", "x") for i in range(6)], {}))
+    with pytest.raises(GitHubSourceError, match="quá nhiều"):
+        safe_extract(archive, tmp_path / "out", 10_000)
