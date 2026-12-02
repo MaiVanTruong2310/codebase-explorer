@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_auth_api import FakeGitHub, _location, github, github_flow, register  # noqa: F401
 from test_enterprise_company import NEW_PASSWORD, OPS, _activate, _company, _login
+from test_github_app_api import FakeApp, _user_inst, connect, gh  # noqa: F401
 
 from explorer.auth.workspaces import WorkspaceError, add_member
 from explorer.core.config import get_settings
@@ -192,3 +193,47 @@ def test_managed_account_cannot_be_claimed_through_oauth(
     assert _login(app_factory(), "owner@acme.vn", NEW_PASSWORD).status_code == 200
     session.expire_all()
     assert session.scalars(select(UserIdentity)).all() == []
+
+
+def test_managed_admin_connects_github_without_linking_identity(
+        app_factory: Factory, gh: tuple[FakeGitHub, FakeApp],  # noqa: F811
+        ops: None, session: Session) -> None:
+    """Owner do công ty cấp vẫn kết nối GitHub App (chứng minh quyền trên installation), nhưng
+    danh tính GitHub cá nhân không được lưu: không thành đường đăng nhập thứ hai."""
+    oauth, app = gh
+    owner = _activate(app_factory, _company(app_factory()))
+    oauth.add("k", 5150, "owner-gh", [("owner@acme.vn", True)])
+    app.by_user["tok-k"] = [_user_inst(70, 5150, "owner-gh")]
+    loc = connect(owner, "k")
+    assert loc.params["github"] == "connected", loc
+    status = owner.get("/api/github/status").json()
+    assert [i["installation_id"] for i in status["installations"]] == [70]
+    assert owner.get("/api/me").json()["github_login"] is None
+    session.expire_all()
+    assert session.scalars(select(UserIdentity)).all() == []
+    # GitHub đó không đăng nhập được vào tài khoản công ty.
+    loc = _location(github_flow(app_factory(), "k"))
+    assert loc.path == "/login" and loc.params["error"] == "managed_no_link"
+
+
+def test_github_install_callback_applies_account_gates(
+        app_factory: Factory, gh: tuple[FakeGitHub, FakeApp],  # noqa: F811
+        ops: None, session: Session) -> None:
+    """Callback cài App không đi qua get_principal, nên phải tự chặn tài khoản đang dùng mật
+    khẩu tạm chưa đổi (trước đây vẫn gắn được installation)."""
+    oauth, app = gh
+    owner = _activate(app_factory, _company(app_factory()))
+    oauth.add("k", 5150, "owner-gh", [("owner@acme.vn", True)])
+    app.by_user["tok-k"] = [_user_inst(70, 5150, "owner-gh")]
+    start = _location(owner.get("/api/auth/github/install", params={"step": "authorize"}))
+    user = session.scalar(select(User).where(User.email == "owner@acme.vn"))
+    assert user is not None
+    user.must_change_password = True
+    session.commit()
+    res = owner.get("/api/auth/github/callback",
+                    params={"code": "k", "state": start.params["state"]})
+    assert _location(res).params["github_error"] == "password_change_required"
+    user.must_change_password = False
+    session.commit()
+    assert owner.get("/api/github/status").json()["installations"] == []
+

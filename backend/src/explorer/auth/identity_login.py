@@ -193,6 +193,12 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
 
 
 def link_identity(db: Session, user: User, provider: Provider, ext: ExternalIdentity) -> None:
+    """Gắn danh tính GitHub/Google vào tài khoản đang đăng nhập. Mọi đường liên kết đi qua đây,
+    nên quy tắc của tài khoản do công ty cấp nằm ở một chỗ: danh tính cá nhân nằm ngoài sự kiểm
+    soát của công ty, không được gắn vào (cũng là đường đăng nhập thứ hai không qua chính sách
+    MFA/mật khẩu của công ty)."""
+    if user.account_kind == "managed":
+        raise IdentityLoginError("managed_no_link")
     linked = find_identity(db, provider, ext)
     if linked is not None:
         if linked.user_id != user.id:

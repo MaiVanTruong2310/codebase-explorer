@@ -30,6 +30,11 @@ const GITHUB_ERRORS: Record<string, string> = {
     "Chưa thấy App được cài trên tài khoản GitHub của bạn. Bấm \"Kết nối GitHub\" để cài và chọn repo.",
   github_pending:
     "Cài vào organization cần chủ organization duyệt. Hiện chỉ hỗ trợ tài khoản GitHub cá nhân.",
+  password_change_required: "Hãy đổi mật khẩu tạm trước khi kết nối GitHub.",
+  contract_expired: "Hợp đồng của công ty đã hết hạn.",
+  mfa_setup_required: "Công ty yêu cầu bật xác thực 2 lớp trước khi kết nối GitHub.",
+  managed_no_link:
+    "Tài khoản do công ty cấp không gắn GitHub cá nhân để đăng nhập.",
   github_linked_elsewhere: "Tài khoản GitHub này đã gắn với một tài khoản Codebase Explorer khác.",
   already_linked:
     "Tài khoản của bạn đã gắn một tài khoản GitHub khác. Hãy cài App trên đúng tài khoản GitHub đã gắn (xem Hồ sơ).",

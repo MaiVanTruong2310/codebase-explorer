@@ -64,9 +64,11 @@ def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
     affected_ids = [i for i in distances if i not in changed_set]
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    # Quét lại có thể ghi đồ thị mới giữa hai truy vấn: id có trong cạnh nhưng không còn trong
+    # bảng node thì bỏ qua (`if i in nodes`) thay vì làm cả request lỗi 500.
     nodes = {n.id: n for n in s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}
-    affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids),
+    affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids if i in nodes),
                       key=lambda item: (item.distance, item.node.id))
     refs = s.scalars(select(Ref).where(Ref.tenant_id == t, Ref.repo_id == r,
                                        Ref.candidates.overlap(changed))

@@ -56,6 +56,7 @@ from ...auth.invites import (
 from ...auth.managed import temp_password_expired
 from ...auth.onboarding import accept_terms
 from ...auth.passwords import WeakPasswordError
+from ...auth.policy import enforce_workspace_access
 from ...auth.rbac import is_admin
 from ...auth.sessions import COOKIE_NAME, create_session, now, resolve_session, revoke_by_token
 from ...auth.workspaces import active_membership
@@ -412,9 +413,6 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
         active = resolve_session(db, raw, client_ip(request)) if raw else None
         if active is None:
             return _redirect("/login", error="login_required")
-        if active.user.account_kind == "managed":
-            # Danh tính GitHub/Google cá nhân nằm ngoài sự kiểm soát của công ty.
-            return _redirect("/profile", error="managed_no_link")
         try:
             link_identity(db, active.user, provider, identity)
         except IdentityLoginError as exc:
@@ -569,7 +567,7 @@ def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request
     if error or not code:
         return _redirect(REPOS_PAGE, github_error="github_denied")
     raw = request.cookies.get(COOKIE_NAME)
-    active = resolve_session(db, raw) if raw else None
+    active = resolve_session(db, raw, client_ip(request)) if raw else None
     if active is None:
         return _redirect("/login", error="login_required")
     try:
@@ -579,6 +577,14 @@ def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request
     current = active_membership(db, tenant_id, active.user.id)
     if current is None or not is_admin(TenantContext.of(current.membership)):
         return _redirect(REPOS_PAGE, github_error="github_forbidden")
+    # Route này không đi qua `get_principal`, nên áp lại cùng các cổng ở đây: mật khẩu tạm chưa
+    # đổi, hợp đồng hết hạn, bắt buộc MFA, hạn phiên (auth/policy.py).
+    if active.user.must_change_password:
+        return _redirect(REPOS_PAGE, github_error="password_change_required")
+    try:
+        enforce_workspace_access(db, current.tenant, active.user, active.session, now())
+    except HTTPException as exc:
+        return _redirect(REPOS_PAGE, github_error=str(exc.detail))
     if app is None:
         return _redirect(REPOS_PAGE, github_error="github_app_disabled")
     try:
@@ -587,14 +593,17 @@ def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request
         found = app.user_installations(token)
     except (GitHubAuthError, GitHubAppError):
         return _redirect(REPOS_PAGE, github_error="github_failed")
-    try:
-        # Gắn danh tính GitHub nếu tài khoản chưa có (người đăng nhập bằng Google hoặc mật
-        # khẩu). Đã gắn tài khoản GitHub khác thì từ chối: chỉ nhận App trên tài khoản của
-        # chính người đó.
-        link_identity(db, active.user, "github", identity)
-    except IdentityLoginError as exc:
-        db.rollback()
-        return _redirect(REPOS_PAGE, github_error=exc.code)
+    if active.user.account_kind != "managed":
+        try:
+            # Gắn danh tính GitHub nếu tài khoản chưa có (người đăng nhập bằng Google hoặc mật
+            # khẩu). Đã gắn tài khoản GitHub khác thì từ chối: chỉ nhận App trên tài khoản của
+            # chính người đó.
+            link_identity(db, active.user, "github", identity)
+        except IdentityLoginError as exc:
+            db.rollback()
+            return _redirect(REPOS_PAGE, github_error=exc.code)
+    # Tài khoản do công ty cấp dùng GitHub chỉ để chứng minh quyền trên installation: không lưu
+    # danh tính (link_identity từ chối), nên GitHub đó không thành đường đăng nhập.
     result = link_installations(db, tenant_id, active.user.id, int(identity.id), found)
     if not result.linked:
         db.commit()  # giữ danh tính GitHub vừa gắn
