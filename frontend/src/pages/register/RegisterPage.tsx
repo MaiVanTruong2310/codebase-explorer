@@ -39,7 +39,7 @@ import {
   oauthStartUrl,
   useAuthProviders,
 } from "../../features/auth/remoteAuth";
-import { unitPriceOf, useLatestPrices } from "../../features/pricing/priceBook";
+import { unitPriceOf, useLatestPriceState } from "../../features/pricing/priceBook";
 import {
   PLAN_LIMITS_NOTE,
   PLAN_SUMMARY,
@@ -93,8 +93,10 @@ const PLAN_CATALOG: Record<SelfServePlan, PlanMeta> = {
 const PLAN_ORDER: SelfServePlan[] = ["starter", "pro", "teams"];
 
 /** Ví dụ "390.000đ/tháng", "552.000đ/seat/tháng". */
-function priceLabel(id: SelfServePlan, amount: number | null): string {
-  return `${formatVnd(amount ?? 0)}${id === "teams" ? "/seat" : ""}/tháng`;
+function priceLabel(id: SelfServePlan, amount: number | null, ready = true): string {
+  // Chưa có giá từ server thì không hiện giá mặc định để tránh nhảy số.
+  const money = !ready && id !== "starter" ? "…" : formatVnd(amount ?? 0);
+  return `${money}${id === "teams" ? "/seat" : ""}/tháng`;
 }
 
 const SECURITY_COMMITMENTS: PlanFeature[] = [
@@ -181,9 +183,9 @@ export function RegisterPage() {
   }, []);
 
   const tenantSlug = slugifyTenant(companyName);
-  const prices = useLatestPrices();
+  const { version: prices, ready: pricesReady } = useLatestPriceState();
   const activePlan = PLAN_CATALOG[plan];
-  const displayPrice = priceLabel(plan, unitPriceOf(prices, plan, cycle));
+  const displayPrice = priceLabel(plan, unitPriceOf(prices, plan, cycle), pricesReady);
 
   function focusField(id: string) {
     window.requestAnimationFrame(() => {
@@ -400,7 +402,7 @@ export function RegisterPage() {
                         value: id,
                         label:
                           `${PLAN_CATALOG[id].name} — ` +
-                          priceLabel(id, unitPriceOf(prices, id, cycle)) +
+                          priceLabel(id, unitPriceOf(prices, id, cycle), pricesReady) +
                           (cycle === "annual" && id !== "starter" ? " (trả theo năm)" : ""),
                       }))}
                       hint={`Workspace mới bắt đầu ở Starter; gói trả phí kích hoạt sau khi chuyển khoản. ${PLAN_LIMITS_NOTE} Cần tự giữ khóa mã hóa hoặc VPC riêng? Liên hệ gói Enterprise.`}

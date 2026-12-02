@@ -24,16 +24,17 @@ function getSystemTheme(): ResolvedTheme {
 }
 
 function readStoredTheme(): ThemePreference {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "dark";
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === "dark" || raw === "light" || raw === "system") {
+    // "system" cũ (hoặc giá trị lạ) coi như chưa chọn: mặc định tối, khớp theme-init.js.
+    if (raw === "dark" || raw === "light") {
       return raw;
     }
   } catch {
     // Bỏ qua lỗi đọc localStorage trong môi trường hạn chế
   }
-  return "system";
+  return "dark";
 }
 
 function resolveTheme(pref: ThemePreference): ResolvedTheme {

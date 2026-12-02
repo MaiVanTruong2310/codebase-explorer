@@ -39,7 +39,7 @@ interface ChangelogEntry {
 const SERVICE_HEALTH: ServiceHealthItem[] = [
   {
     id: "python-engine",
-    name: "Phân tích Python & Java",
+    name: "Phân tích Python, Java, TypeScript & JavaScript",
     statusLabel: "Hoạt động",
     variant: "success",
     note: "Mỗi ngôn ngữ một module tree-sitter + resolve; Java có cạnh OVERRIDES.",
@@ -70,7 +70,7 @@ const SERVICE_HEALTH: ServiceHealthItem[] = [
     name: "Thêm ngôn ngữ",
     statusLabel: "Đang phát triển",
     variant: "warn",
-    note: "TypeScript, JavaScript, Go, C#: mỗi ngôn ngữ cần parser và resolver riêng.",
+    note: "Go, C#: mỗi ngôn ngữ cần parser và resolver riêng.",
   },
   {
     id: "github-sync",

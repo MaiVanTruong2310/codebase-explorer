@@ -130,7 +130,7 @@ python -m uvicorn explorer.api.main:app --reload --port 8000`,
     title: "Đường ống phân tích",
     shortTitle: "Đường ống phân tích",
     summary:
-      "Năm bước từ tìm file an toàn tới ghi đồ thị: discover, parsing bằng tree-sitter theo từng ngôn ngữ (Python, Java), resolve, dựng Graph và ghi vào database.",
+      "Năm bước từ tìm file an toàn tới ghi đồ thị: discover, parsing bằng tree-sitter theo từng ngôn ngữ (Python, Java, TypeScript, JavaScript), resolve, dựng Graph và ghi vào database.",
     badge: "02 · Pipeline",
     status: "ready",
     keywords: ["ast", "tree-sitter", "discover", "scanlimits", "parsing", "pipeline", "writer"],

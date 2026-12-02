@@ -55,12 +55,12 @@ export function SiteFooter() {
               <span>Codebase Explorer</span>
             </Link>
             <p className="site-footer-tagline">
-              Bản đồ gọi hàm và phân tích ảnh hưởng cho codebase của bạn. Hiện hỗ trợ Python và
-              Java, thêm ngôn ngữ khác sắp ra mắt.
+              Bản đồ gọi hàm và phân tích ảnh hưởng cho codebase của bạn. Hiện hỗ trợ Python,
+              Java, TypeScript và JavaScript, thêm ngôn ngữ khác sắp ra mắt.
             </p>
             <div>
               <Badge variant="neutral" size="sm" mono>
-                Python, Java
+                Python, Java, TS, JS
               </Badge>
             </div>
           </div>
