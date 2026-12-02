@@ -750,7 +750,7 @@ def test_accepting_a_revoked_invite_is_refused(app_factory: Callable[[], TestCli
     """Admin thu hồi lời mời giữa lúc `find_pending` đọc và lúc nhận: nhận phải khoá dòng và
     kiểm lại, không thêm người vào workspace."""
     from explorer.auth.accounts import AccountError
-    from explorer.auth.invites import accept_invite, find_pending
+    from explorer.auth.invites import InviteGoneError, accept_invite, find_pending
 
     admin = app_factory()
     register(admin)
@@ -760,8 +760,9 @@ def test_accepting_a_revoked_invite_is_refused(app_factory: Callable[[], TestCli
     assert found is not None
     inv, _tenant = found  # đã đọc lúc còn hiệu lực
     assert admin.delete(f"/api/admin/invites/{created['id']}").status_code == 204
-    with pytest.raises(AccountError, match="không còn hiệu lực"):
+    with pytest.raises(InviteGoneError, match="không còn hiệu lực") as caught:
         accept_invite(session, inv, name="Dev", password=PASSWORD)
+    assert isinstance(caught.value, AccountError)  # các nơi bắt AccountError vẫn bắt được
     session.rollback()
 
 

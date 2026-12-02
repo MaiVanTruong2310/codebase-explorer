@@ -178,3 +178,13 @@ def test_safe_extract_limits_member_count(tmp_path: Path,
     archive.write_bytes(_tar([_symlink(f"top/l{i}", "x") for i in range(6)], {}))
     with pytest.raises(GitHubSourceError, match="quá nhiều"):
         safe_extract(archive, tmp_path / "out", 10_000)
+
+
+def test_resolve_commit_non_json_body_is_a_source_error() -> None:
+    """GitHub trả 200 nhưng body không phải JSON: lỗi nguồn có thông điệp, không phải ValueError."""
+    from explorer.github.tarball import GitHubRepo, resolve_commit
+
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, text="<html>không phải json</html>")))
+    with pytest.raises(GitHubSourceError, match="không hợp lệ"):
+        resolve_commit(client, GitHubRepo("o", "r"), None)

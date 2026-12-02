@@ -217,13 +217,18 @@ def test_rescan_permissions(app_factory: Callable[[], TestClient], no_fallback: 
     assert ok.status_code == 200, ok.text
     assert dev.post(f"/api/repos/{rid}/scan").status_code == 429
 
-    # Repo đang quét (hoặc kẹt ở trạng thái quét): người không phải admin nhận 409.
+    # Repo đang quét (lượt chiếm còn hiệu lực): người không phải admin nhận 409. Lượt chiếm quá
+    # hạn thì không tính (xem tests/unit/test_upstream_errors.py::test_is_scanning_...).
     repo = session.get(Repo, uuid.UUID(rid))
     assert repo is not None
     session.refresh(repo)
-    repo.status = "scanning"
+    repo.status, repo.scanning_started_at = "scanning", datetime.now(UTC)
     session.commit()
     assert dev.post(f"/api/repos/{rid}/scan").status_code == 409
+    # Lượt quét còn hiệu lực chặn cả admin (chiếm nguyên tử); quá hạn thì ai cũng quét lại được.
+    assert admin.post(f"/api/repos/{rid}/scan").status_code == 409
+    repo.scanning_started_at = datetime.now(UTC) - timedelta(hours=1)
+    session.commit()
     assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
 
     events = [e for e in admin.get("/api/admin/audit",

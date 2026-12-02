@@ -22,7 +22,7 @@ from ..core.plans import check_member_role, limits_of
 from ..store.models import INVITE_ROLES, Invite, Membership, Tenant, User
 from .accounts import AccountError, create_account, find_user_by_email, normalize_email
 from .audit import record
-from .seats import ensure_seat_available
+from .seats import ensure_seat_available, lock_tenant
 from .sessions import now
 from .tokens import hash_token, new_token
 from .workspaces import add_member
@@ -51,7 +51,11 @@ def create_invite(db: Session, tenant_id: uuid.UUID, inviter: User, *, email: st
     Mời được cả email đã có tài khoản, trừ khi tài khoản đó đã là thành viên."""
     if role not in INVITE_ROLES:
         raise AccountError("vai trò không hợp lệ")
-    plan = db.scalar(select(Tenant.plan).where(Tenant.id == tenant_id))
+    # Khoá tenant TRƯỚC mọi thao tác trên bảng invites (UPDATE bên dưới): nhận lời mời khoá tenant
+    # rồi mới tới dòng lời mời; đảo thứ tự ở đây thì mời lại đồng thời với nhận lời mời cũ bị
+    # deadlock. Thứ tự chung: tenant -> invite.
+    locked = lock_tenant(db, tenant_id)
+    plan = locked.plan if locked is not None else None
     if plan == "enterprise":
         # Nhân viên công ty chỉ vào bằng tài khoản do admin cấp (auth/provisioning.py).
         raise PlanLimitError("Workspace Enterprise không dùng lời mời: hãy cấp tài khoản cho "
@@ -100,6 +104,10 @@ def find_pending(db: Session, raw_token: str) -> tuple[Invite, Tenant] | None:
     return row[0], row[1]
 
 
+class InviteGoneError(AccountError):
+    """Lời mời không còn hiệu lực (bị thu hồi, đã dùng hoặc hết hạn) lúc nhận."""
+
+
 def _lock_still_pending(db: Session, inv: Invite) -> None:
     """Khoá dòng lời mời rồi kiểm lại còn hiệu lực. `find_pending` đọc không khoá, nên admin có
     thể thu hồi giữa lúc đó và lúc nhận; không kiểm lại thì người được mời vẫn vào được. Khoá
@@ -107,7 +115,7 @@ def _lock_still_pending(db: Session, inv: Invite) -> None:
     được (trả False)."""
     db.refresh(inv, with_for_update=True)
     if invite_status(inv) != "pending":
-        raise AccountError("lời mời không còn hiệu lực")
+        raise InviteGoneError("lời mời không còn hiệu lực")
 
 
 def accept_invite(db: Session, inv: Invite, *, name: str | None,

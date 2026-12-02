@@ -120,7 +120,10 @@ def resolve_commit(client: httpx.Client, repo: GitHubRepo, ref: str | None,
     if ref is None:
         resp = client.get(base, headers={"Accept": "application/vnd.github+json", **auth})
         check_response(resp, "repo", bool(token))
-        default = resp.json().get("default_branch")
+        try:
+            default = resp.json().get("default_branch")
+        except (ValueError, AttributeError):  # 200 nhưng body không phải JSON object
+            raise GitHubSourceError("GitHub trả dữ liệu không hợp lệ") from None
         if not isinstance(default, str):
             raise GitHubSourceError("không đọc được nhánh mặc định của repo")
         ref = default

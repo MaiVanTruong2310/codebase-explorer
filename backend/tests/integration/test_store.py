@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from explorer.analysis.graph import MAX_AMBIGUOUS_CANDIDATES
-from explorer.store.models import Base, Edge, Node, Ref, Tenant, User
+from explorer.store.models import Base, Edge, Node, Ref, Repo, Tenant, User
 from explorer.store.queries import children, impact, neighborhood
 from explorer.store.seed import ensure_dev_account
 from explorer.tenancy import RepoScope, create_repo, dev_context, open_repo
@@ -235,3 +235,33 @@ def test_bad_query_arguments(session: Session, tmp_path: Path,
         impact(scope, "app/util.py::helper", depth=0)
     with pytest.raises(ValueError):
         neighborhood(scope, "app/util.py::helper", min_confidence="sure")
+
+
+def test_lock_tenant_refreshes_stale_object_and_unique_github_repo(session: Session) -> None:
+    """`lock_tenant` phải nạp lại gói từ DB (execute mà bỏ kết quả thì không), và một repo GitHub
+    không thêm hai lần được trong cùng workspace (ràng buộc unique ở DB)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    from explorer.auth.seats import lock_tenant
+
+    ensure_dev_account(session)
+    session.commit()
+    tenant = session.scalar(select(Tenant))
+    assert tenant is not None
+    tenant_id, before = tenant.id, tenant.plan
+    with Session(session.get_bind()) as other:  # phiên khác (Operator duyệt nâng gói)
+        other.execute(text("UPDATE tenants SET plan = 'enterprise'"))
+        other.commit()
+    assert tenant.plan == before  # đối tượng trong identity map còn cũ
+    fresh = lock_tenant(session, tenant_id)
+    assert fresh is not None and fresh.plan == "enterprise" and tenant.plan == "enterprise"
+
+    session.add(Repo(tenant_id=tenant_id, name="a", source_url="https://github.com/o/a",
+                     github_repo_id=7))
+    session.commit()
+    session.add(Repo(tenant_id=tenant_id, name="b", source_url="https://github.com/o/a",
+                     github_repo_id=7))
+    with pytest.raises(IntegrityError):
+        session.commit()
+    session.rollback()

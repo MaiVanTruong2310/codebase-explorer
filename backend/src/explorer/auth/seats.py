@@ -27,6 +27,15 @@ from ..store.models import Invite, Membership, Tenant
 from .sessions import now
 
 
+def lock_tenant(db: Session, tenant_id: uuid.UUID) -> Tenant | None:
+    """Khoá dòng `tenants` (FOR UPDATE) và NẠP LẠI đối tượng từ DB. Bắt buộc đọc kết quả bằng
+    `scalar`: `populate_existing` chỉ nạp lại khi hàng được fetch, còn `execute` mà bỏ kết quả
+    thì chỉ lấy khoá và đối tượng đang ở identity map vẫn mang giá trị cũ (gói đã bị Operator
+    đổi trong lúc chờ khoá). Thứ tự khoá chung của hệ thống: tenant, rồi invite / plan_request."""
+    return db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update()
+                     .execution_options(populate_existing=True))
+
+
 def seats_used(db: Session, tenant_id: uuid.UUID,
                exclude_invite: uuid.UUID | None = None) -> int:
     members = db.scalar(select(func.count()).select_from(Membership)
@@ -44,7 +53,7 @@ def ensure_seat_available(db: Session, tenant_id: uuid.UUID, *,
     """Ném `PlanLimitError` khi workspace hết seat. `accepting`: id lời mời đang được nhận
     (không tính chính nó). Phải gọi trong cùng giao dịch với việc tạo lời mời hay thêm thành
     viên."""
-    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    tenant = lock_tenant(db, tenant_id)
     if tenant is None:
         return  # workspace không còn: thao tác chính sẽ tự báo lỗi
     check_new_member(limits_for(db, tenant),
