@@ -467,6 +467,9 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
+  /** Sửa họ tên và chức danh của chính mình (PATCH /me); trả hồ sơ mới. */
+  updateProfile: (patch: { name?: string; job_title?: string | null }) =>
+    call<RemoteMe>("/me", { method: "PATCH", body: JSON.stringify(patch) }),
   /** Đổi mật khẩu của chính mình (cũng là cách thoát trạng thái mật khẩu tạm). */
   changePassword: (currentPassword: string, newPassword: string) =>
     call<void>("/me/password", {
