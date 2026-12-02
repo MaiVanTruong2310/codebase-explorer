@@ -416,3 +416,27 @@ class RepoAccessOut(_Out):
 
 class RepoPatch(BaseModel):
     access_mode: AccessMode
+
+
+class NotificationOut(BaseModel):
+    """Một thông báo trong chuông (notifications/service.py). Frontend dựng câu từ `kind` và
+    `params`; `tenant_name` None với thông báo của tài khoản."""
+
+    id: uuid.UUID
+    kind: str  # xem notifications/service.py::NotificationKind
+    created_at: datetime
+    read_at: datetime | None
+    tenant_id: uuid.UUID | None
+    tenant_name: str | None
+    params: dict[str, object]
+
+
+class NotificationPage(BaseModel):
+    items: list[NotificationOut]
+    # id của thông báo cuối trang, truyền vào `before` để lấy trang sau; None khi hết.
+    next_before: uuid.UUID | None
+    unread_count: int
+
+
+class UnreadCountOut(BaseModel):
+    unread_count: int

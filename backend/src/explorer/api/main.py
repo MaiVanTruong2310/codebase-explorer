@@ -40,6 +40,7 @@ from .routers import (
     me,
     mfa,
     nodes,
+    notifications,
     ops,
     ops_companies,
     repos,
@@ -176,8 +177,8 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    for module in (auth, mfa, me, workspaces, tenant, admin_users, admin_access, repos, nodes, ops,
-                   ops_companies, contact, github):
+    for module in (auth, mfa, me, notifications, workspaces, tenant, admin_users, admin_access,
+                   repos, nodes, ops, ops_companies, contact, github):
         api.include_router(module.router)
     app.include_router(api)
 

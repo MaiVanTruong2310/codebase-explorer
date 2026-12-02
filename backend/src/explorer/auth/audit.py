@@ -12,7 +12,8 @@ Quy tắc:
   tra cứu khi có sự cố.
 
 Thư báo cho người bị tác động (bị đổi vai trò, bị khoá, bị gỡ, mật khẩu bị đổi) nằm ở
-`auth/notify.py` và chỉ gửi sau khi commit.
+`auth/notify.py` và chỉ gửi sau khi commit. Thông báo trong console (chuông) sinh ngay trong
+`record`, cùng giao dịch, theo luật ở `notifications/service.py`.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from typing import Any, Literal, get_args
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session, aliased
 
+from ..notifications import service as notifications
 from ..store.models import AuditEvent, User
 
 AuditAction = Literal[
@@ -114,6 +116,8 @@ def record(db: Session, action: AuditAction, *, tenant_id: uuid.UUID | None = No
                        action=action, details=dict(details or {}),
                        ip=ip if ip and ip != "-" else None)
     db.add(event)
+    # Thông báo trong console sinh cùng giao dịch, theo luật ở notifications/service.py.
+    notifications.from_audit(db, event)
     return event
 
 

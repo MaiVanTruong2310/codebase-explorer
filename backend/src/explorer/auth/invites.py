@@ -136,7 +136,9 @@ def _mark_accepted(db: Session, inv: Invite, user: User, *, new_account: bool) -
     inv.accepted_at = now()
     record(db, "invite.accepted", tenant_id=inv.tenant_id, actor_id=user.id,
            target_id=user.id,
-           details={"email": inv.email, "role": inv.role, "new_account": new_account})
+           details={"email": inv.email, "role": inv.role, "new_account": new_account,
+                    # Người nhận thông báo "lời mời đã được nhận" (notifications/service.py).
+                    "invited_by": str(inv.invited_by) if inv.invited_by else None})
     db.flush()
 
 

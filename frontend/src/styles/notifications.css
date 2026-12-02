@@ -1,0 +1,186 @@
+/* Chuông thông báo ở thanh trên console (features/notifications/NotificationBell.tsx). */
+
+.ce-notif {
+  position: relative;
+}
+
+button.ce-notif-trigger {
+  position: relative;
+}
+
+button.ce-notif-trigger[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.ce-notif-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.ce-notif-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 90px));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-lg);
+}
+
+.ce-notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ce-notif-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.ce-notif-link,
+.ce-notif-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.ce-notif-link:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.ce-notif-more {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ce-notif-note {
+  margin: 14px 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.ce-notif-list {
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.ce-notif-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.ce-notif-item:hover {
+  background: var(--hover);
+}
+
+.ce-notif-item.is-unread {
+  background: var(--accent-soft);
+}
+
+.ce-notif-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 6px 8px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ce-notif-main:focus-visible,
+.ce-notif-remove:focus-visible,
+.ce-notif-link:focus-visible,
+.ce-notif-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ce-notif-item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ce-notif-item--warn .ce-notif-item-title {
+  color: var(--warn);
+}
+
+.ce-notif-item--security .ce-notif-item-title {
+  color: var(--danger);
+}
+
+.ce-notif-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ce-notif-item-detail {
+  color: var(--text);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.ce-notif-item-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.ce-notif-remove {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 6px 4px 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ce-notif-remove:hover {
+  background: var(--hover);
+  color: var(--text);
+}
