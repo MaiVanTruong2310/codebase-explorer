@@ -117,9 +117,11 @@ def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_
     distances = walk(scope, sorted(start_ids), CALLERS, list(CALL_KINDS), confidence, depth,
                      [OVERRIDES] if follow_overrides else None)
     affected_ids = [i for i in distances if i not in start_ids]
+    # Quét lại có thể ghi đồ thị mới giữa hai truy vấn: id có trong cạnh nhưng không còn trong
+    # bảng node thì bỏ qua (`if i in nodes`) thay vì làm cả request lỗi 500.
     nodes = {n.id: n for n in s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}
-    affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids),
+    affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids if i in nodes),
                       key=lambda item: (item.distance, item.node.id))
     inside = [NodeInfo.of(n) for n in s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, Node.id.in_(sorted(start_ids)))

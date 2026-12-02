@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..analysis import PIPELINE_VERSION, Graph, analyze
 from ..analysis.discover import RepoTooLargeError, ScanLimits
 from ..analysis.discover.git_head import read_head_commit
-from ..analysis.graph_buffer import write_graph
+from ..analysis.graph_buffer import refresh_statistics, write_graph
 from ..core.config import get_settings
 from ..github import app_auth
 from ..github.tarball import GitHubSourceError, fetch_snapshot
@@ -101,4 +101,5 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
     repo.commit_sha, repo.pipeline_version = commit, PIPELINE_VERSION
     repo.changes_summary, repo.scanning_started_at = summary, None
     session.commit()
+    refresh_statistics(session)  # sau commit: không giữ khoá bảng suốt lần quét
     return graph

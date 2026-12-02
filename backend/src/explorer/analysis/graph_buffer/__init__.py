@@ -1,5 +1,5 @@
 """Ghi đồ thị vào cơ sở dữ liệu."""
 
-from .writer import write_graph
+from .writer import refresh_statistics, write_graph
 
-__all__ = ["write_graph"]
+__all__ = ["refresh_statistics", "write_graph"]

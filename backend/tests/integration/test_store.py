@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select
@@ -164,6 +165,35 @@ def test_impact(session: Session, tmp_path: Path,
     assert many.affected == []
     assert [(r.source, r.name) for r in many.possible_refs] == [("main.py::run", "get")]
     assert "app/many.py::G0.get" in many.changed
+
+
+def test_impact_and_changes_skip_nodes_that_vanished(session: Session, tmp_path: Path,
+                                                     write_repo: RepoWriter,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Quét lại ghi đồ thị mới giữa lúc walk và lúc đọc node: id trong kết quả walk không còn
+    trong bảng node thì bị bỏ qua, không làm request lỗi 500 (KeyError)."""
+    import importlib
+
+    from explorer.store.queries.changes import FileChange
+
+    # `explorer.store.queries` re-xuất hàm cùng tên với module, nên lấy module qua importlib.
+    changes_mod: Any = importlib.import_module("explorer.store.queries.changes")
+    impact_mod: Any = importlib.import_module("explorer.store.queries.impact")
+
+    scope = _scan(session, write_repo(tmp_path / "demo", FILES))
+    real_walk = impact_mod.walk
+
+    def ghost_walk(*args: object, **kwargs: object) -> dict[str, int]:
+        found: dict[str, int] = real_walk(*args, **kwargs)
+        found["app/ghost.py::gone"] = 9
+        return found
+
+    monkeypatch.setattr(impact_mod, "walk", ghost_walk)
+    monkeypatch.setattr(changes_mod, "walk", ghost_walk)
+    got = {i.node.id for i in impact(scope, "app/util.py::helper").affected}
+    assert "app/ghost.py::gone" not in got and "main.py::run" in got
+    res = changes_mod.changes(scope, [FileChange("app/util.py")])
+    assert "app/ghost.py::gone" not in {i.node.id for i in res.affected}
 
 
 def test_impact_min_confidence(session: Session, tmp_path: Path,
