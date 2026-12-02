@@ -169,6 +169,13 @@ class Settings(BaseSettings):
                 or f"{self.app_base_url.rstrip('/')}/api/auth/google/callback")
 
     @property
+    def dev_fallback_active(self) -> bool:
+        """Tài khoản test thay cho đăng nhập: chỉ khi bật `dev_auth_fallback` VÀ chạy cục bộ.
+        Triển khai công khai mà quên tắt cờ vẫn không mở cửa (fail closed); `main.py` báo lỗi
+        to ở log khi gặp cấu hình đó."""
+        return self.dev_auth_fallback and self.is_local
+
+    @property
     def is_local(self) -> bool:
         """Giao diện chạy trên máy cục bộ (app_base_url là localhost)."""
         host = urlsplit(self.app_base_url).hostname or ""

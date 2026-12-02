@@ -43,6 +43,12 @@ export function isPlanLimitError(error: unknown): error is ApiError {
 
 type Params = Record<string, string | number | boolean | undefined>;
 
+/** Một đoạn đường dẫn: id lấy từ hash URL (người dùng, hoặc link do người khác gửi) không được
+ *  chứa `/`, `..` hay `?` để đổi đích của request. */
+function seg(value: string): string {
+  return encodeURIComponent(value);
+}
+
 function query(params: Params): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -129,7 +135,7 @@ export const api = {
   cancelPlanRequest: (id: string) =>
     request<PlanRequest>(`/tenant/plan-requests/${id}/cancel`, { method: "POST" }),
   repos: () => request<Repo[]>("/repos"),
-  repo: (repoId: string) => request<Repo>(`/repos/${repoId}`),
+  repo: (repoId: string) => request<Repo>(`/repos/${seg(repoId)}`),
   addRepo: (path: string, name?: string) =>
     request<Repo>("/repos", { method: "POST", body: JSON.stringify({ path, name: name || undefined }) }),
   /** Trạng thái kết nối GitHub App của workspace. */
@@ -148,45 +154,45 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ url, name: name || undefined, ref: ref || undefined }),
     }),
-  rescan: (repoId: string) => request<Repo>(`/repos/${repoId}/scan`, { method: "POST" }),
+  rescan: (repoId: string) => request<Repo>(`/repos/${seg(repoId)}/scan`, { method: "POST" }),
   /** Nguồn có commit mới hơn đồ thị không (backend worker/upstream.py). */
-  repoUpdates: (repoId: string) => request<RepoUpdates>(`/repos/${repoId}/updates`),
+  repoUpdates: (repoId: string) => request<RepoUpdates>(`/repos/${seg(repoId)}/updates`),
   /** Node thêm/sửa/xoá ở lần quét gần nhất so với lần trước. */
   scanChanges: (repoId: string, limit = 2000) =>
-    request<ScanUpdates>(`/repos/${repoId}/scan-changes?${query({ limit })}`),
+    request<ScanUpdates>(`/repos/${seg(repoId)}/scan-changes?${query({ limit })}`),
   tree: (repoId: string, parent: string) =>
-    request<NodeInfo[]>(`/repos/${repoId}/tree?${query({ parent })}`),
+    request<NodeInfo[]>(`/repos/${seg(repoId)}/tree?${query({ parent })}`),
   search: (repoId: string, q: string, limit = 20) =>
-    request<NodeInfo[]>(`/repos/${repoId}/search?${query({ q, limit })}`),
+    request<NodeInfo[]>(`/repos/${seg(repoId)}/search?${query({ q, limit })}`),
   node: (repoId: string, node: string) =>
-    request<NodeInfo>(`/repos/${repoId}/node?${query({ node })}`),
+    request<NodeInfo>(`/repos/${seg(repoId)}/node?${query({ node })}`),
   graph: (repoId: string, node: string, o: GraphOptions) =>
     request<Graph>(
-      `/repos/${repoId}/graph?${query({ node, depth: o.depth, min_confidence: o.minConfidence, imports: o.imports })}`,
+      `/repos/${seg(repoId)}/graph?${query({ node, depth: o.depth, min_confidence: o.minConfidence, imports: o.imports })}`,
     ),
   impact: (repoId: string, node: string, o: ImpactOptions) =>
     request<Impact>(
-      `/repos/${repoId}/impact?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
+      `/repos/${seg(repoId)}/impact?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
     ),
   testsFor: (repoId: string, node: string, o: TestsForOptions = {}) =>
     request<TestsFor>(
-      `/repos/${repoId}/tests-for?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
+      `/repos/${seg(repoId)}/tests-for?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
     ),
   fileNeighbors: (repoId: string, node: string, o: FileNeighborsOptions = {}) =>
     request<FileNeighbors>(
-      `/repos/${repoId}/file-neighbors?${query({ node, min_confidence: o.minConfidence })}`,
+      `/repos/${seg(repoId)}/file-neighbors?${query({ node, min_confidence: o.minConfidence })}`,
     ),
   trace: (repoId: string, source: string, target: string, o: TraceOptions = {}) =>
     request<Trace>(
-      `/repos/${repoId}/trace?${query({ source, target, depth: o.depth, min_confidence: o.minConfidence, k_paths: o.kPaths })}`,
+      `/repos/${seg(repoId)}/trace?${query({ source, target, depth: o.depth, min_confidence: o.minConfidence, k_paths: o.kPaths })}`,
     ),
   architecture: (repoId: string, o: ArchitectureOptions = {}) =>
     request<Architecture>(
-      `/repos/${repoId}/architecture?${query({ min_confidence: o.minConfidence, limit: o.limit })}`,
+      `/repos/${seg(repoId)}/architecture?${query({ min_confidence: o.minConfidence, limit: o.limit })}`,
     ),
   deadCode: (repoId: string, o: DeadCodeOptions = {}) =>
-    request<DeadCode>(`/repos/${repoId}/dead-code?${query({ limit: o.limit })}`),
+    request<DeadCode>(`/repos/${seg(repoId)}/dead-code?${query({ limit: o.limit })}`),
   changes: (repoId: string, body: ChangesRequest) =>
-    request<Changes>(`/repos/${repoId}/changes`, { method: "POST", body: JSON.stringify(body) }),
-  code: (repoId: string, node: string) => request<Code>(`/repos/${repoId}/code?${query({ node })}`),
+    request<Changes>(`/repos/${seg(repoId)}/changes`, { method: "POST", body: JSON.stringify(body) }),
+  code: (repoId: string, node: string) => request<Code>(`/repos/${seg(repoId)}/code?${query({ node })}`),
 };
