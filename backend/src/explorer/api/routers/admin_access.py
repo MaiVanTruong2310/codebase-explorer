@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ...auth import dns_verify
+from ...auth import dns_verify, mfa
 from ...auth.accounts import AccountError
 from ...auth.audit import AuditAction, list_events, record
 from ...auth.managed import normalize_domain
@@ -413,6 +413,16 @@ def set_policy(body: PolicyIn, request: Request, session: SessionDep,
     policy = policy_of(session, admin.tenant.id)
     before = {"require_mfa": policy.require_mfa if policy else False,
               "session_max_hours": policy.session_max_hours if policy else None}
+    if body.require_mfa and not before["require_mfa"]:
+        # Tránh khoá cả công ty: máy chủ phải hỗ trợ MFA, và người bật phải đã bật MFA (nếu
+        # không chính họ bị chặn ngay và không tắt lại được chính sách).
+        if not mfa.is_available():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                                "máy chủ chưa cấu hình xác thực 2 lớp nên chưa bật bắt buộc MFA được")
+        if not mfa.is_enabled(session, admin.user.id):
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                "bạn cần bật MFA cho tài khoản của mình trước khi bắt buộc MFA "
+                                "cho cả công ty")
     if policy is None:
         policy = TenantPolicy(tenant_id=admin.tenant.id)
         session.add(policy)

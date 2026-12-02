@@ -72,6 +72,11 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
     trong giới hạn gói mới, thành viên vượt số seat vẫn ở lại; chỉ không thêm được repo hay
     mời thêm người cho tới khi nằm trong hạn mức."""
     old = admin.tenant.plan
+    if old == "enterprise" and body.plan != "enterprise":
+        # Hạ gói Enterprise làm mất hợp đồng, khoá hết hạn, chính sách MFA và phép chặn lời mời
+        # (tài khoản do công ty cấp nằm lại trong một workspace Teams). Chỉ Operator đổi được.
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "Gói Enterprise do Operator quản lý theo hợp đồng; liên hệ để đổi gói.")
     if plan_rank(body.plan) > plan_rank(old):
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED,
                             "Nâng gói cần thanh toán: tạo yêu cầu nâng gói, chuyển khoản theo "

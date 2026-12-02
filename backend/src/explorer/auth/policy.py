@@ -31,7 +31,8 @@ def policy_of(db: Session, tenant_id: uuid.UUID) -> TenantPolicy | None:
 
 def mfa_missing(db: Session, tenant: Tenant, user: User) -> bool:
     """Công ty Enterprise bắt buộc MFA và người dùng chưa bật."""
-    if tenant.plan != "enterprise":
+    if tenant.plan != "enterprise" or not mfa.is_available():
+        # Máy chủ không hỗ trợ MFA thì không ai thoả được yêu cầu: bỏ qua thay vì khoá cả công ty.
         return False
     policy = policy_of(db, tenant.id)
     return bool(policy and policy.require_mfa and not mfa.is_enabled(db, user.id))
@@ -55,7 +56,7 @@ def enforce_workspace_access(db: Session, tenant: Tenant, user: User,
     policy = policy_of(db, tenant.id)
     if policy is None:
         return
-    if policy.require_mfa and not mfa.is_enabled(db, user.id):
+    if mfa_missing(db, tenant, user):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "mfa_setup_required")
     if (policy.session_max_hours is not None and session is not None
             and at - session.created_at > timedelta(hours=policy.session_max_hours)):
