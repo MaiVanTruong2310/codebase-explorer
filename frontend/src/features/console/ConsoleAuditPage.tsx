@@ -204,7 +204,7 @@ function describe(e: AuditEvent): string {
 }
 
 export function ConsoleAuditPage() {
-  const isRemote = useAuthStore((s) => s.session?.source === "api");
+  const isRemote = useAuthStore((s) => s.session !== null);
   const [action, setAction] = useState<AuditAction | "">("");
 
   const query = useInfiniteQuery({
@@ -233,7 +233,7 @@ export function ConsoleAuditPage() {
 
       {!isRemote ? (
         <p className="ce-text-muted-sm">
-          Nhật ký chỉ có khi đăng nhập bằng tài khoản thật; phiên demo không ghi nhật ký.
+          Cần đăng nhập để xem nhật ký.
         </p>
       ) : (
         <div className="site-stack site-stack--sm">

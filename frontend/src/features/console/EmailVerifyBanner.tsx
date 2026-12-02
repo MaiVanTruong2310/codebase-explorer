@@ -15,7 +15,7 @@ export function EmailVerifyBanner({ hidden = false }: { hidden?: boolean }) {
   const [sent, setSent] = useState(false);
 
   // Tài khoản do công ty cấp không dùng lời mời nên không cần nhắc xác minh email.
-  if (session?.source !== "api" || session.emailVerified !== false || hidden) return null;
+  if (!session || session.emailVerified !== false || hidden) return null;
 
   function resend() {
     setSending(true);

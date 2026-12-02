@@ -23,7 +23,7 @@ const OWN_IPS_PATH = `${CONSOLE_PATHS.settings}?tab=security`;
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
 export function ConsoleLoginIpsPage() {
-  const isRemote = useAuthStore((s) => s.session?.source === "api");
+  const isRemote = useAuthStore((s) => s.session !== null);
   const [data, setData] = useState<WorkspaceLoginIps | null>(null);
   const [error, setError] = useState<unknown>(null);
 
@@ -55,7 +55,7 @@ export function ConsoleLoginIpsPage() {
       </header>
 
       {!isRemote ? (
-        <p className="ce-text-muted-sm">Chỉ có khi đăng nhập bằng tài khoản thật.</p>
+        <p className="ce-text-muted-sm">Cần đăng nhập để xem IP.</p>
       ) : planBlocked ? (
         <p className="ce-text-sm">
           Chỉ workspace công ty (gói Enterprise) mới xem được IP của thành viên.

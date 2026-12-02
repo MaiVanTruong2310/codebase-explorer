@@ -5,7 +5,7 @@ import { CodeBlock } from "../../components/ui/CodeBlock";
 import { CodeIcon, TerminalIcon } from "../../components/ui/Icons";
 import { InputField, SelectField } from "../../components/ui/InputField";
 import { PlannedTag } from "../../components/ui/PlannedTag";
-import { type McpTokenScope, useAuthStore } from "../auth/authStore";
+import type { McpTokenScope } from "../auth/authStore";
 
 type McpClientType = "claude" | "cursor" | "curl" | "vscode";
 type McpTransport = "http" | "stdio";
@@ -16,17 +16,14 @@ export interface McpConfigGeneratorProps {
 
 /** Trình tạo cấu hình JSON & CLI kết nối MCP cho Claude Code, Cursor, cURL và VS Code. */
 export function McpConfigGenerator({ className = "" }: McpConfigGeneratorProps) {
-  const session = useAuthStore((s) => s.session);
-  const tokens = useAuthStore((s) => s.tokens);
   const readOnlyCheckboxId = useId();
 
   const [client, setClient] = useState<McpClientType>("claude");
   const [transport, setTransport] = useState<McpTransport>("http");
   const [repoId, setRepoId] = useState<string>("acme-tech/fastapi-payments");
-  const [tokenInput, setTokenInput] = useState<string>(
-    session && tokens[0]?.prefix ? tokens[0].prefix : "ce_mcp_live_8a3f92c1••••",
-  );
-  const [scope, setScope] = useState<McpTokenScope>(tokens[0]?.scope ?? "read:graph");
+  // Token MCP chưa có ở backend (Sắp có): ô chỉ là chỗ dán, mặc định là biến môi trường.
+  const [tokenInput, setTokenInput] = useState<string>("");
+  const [scope, setScope] = useState<McpTokenScope>("read:graph");
   const [readOnly, setReadOnly] = useState<boolean>(true);
 
   const safeRepoId = repoId.trim() || "acme-tech/fastapi-payments";

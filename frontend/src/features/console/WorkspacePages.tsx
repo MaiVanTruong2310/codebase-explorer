@@ -18,18 +18,7 @@ import { CONSOLE_PATHS } from "./consolePaths";
 
 /**
  * Cài đặt workspace và tạo workspace mới, theo "Organization settings" của Supabase.
- * Chỉ dùng được với phiên thật (backend); phiên demo thấy thông báo.
  */
-
-function DemoNotice() {
-  return (
-    <div className="ce-console-page">
-      <p className="ce-text-muted-sm">
-        Tính năng nhiều workspace cần đăng nhập thật (không dùng được ở chế độ Demo).
-      </p>
-    </div>
-  );
-}
 
 /** /console/workspaces/new: tạo workspace mới, người tạo là owner, rồi chuyển sang đó. */
 export function NewWorkspacePage() {
@@ -41,7 +30,7 @@ export function NewWorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  if (session?.source !== "api") return <DemoNotice />;
+  if (!session) return null;
   const slug = slugifyTenant(name);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -55,7 +44,7 @@ export function NewWorkspacePage() {
     authApi
       .createWorkspace(name.trim())
       .then((me) => {
-        const s = applyRemoteSession(me, useAuthStore.getState().session?.remember ?? true);
+        const s = applyRemoteSession(me);
         void client.invalidateQueries({ queryKey: ["workspaces"] });
         toast.success("Đã tạo workspace", `${s.tenantName} (@${s.tenantSlug})`);
         navigate(CONSOLE_PATHS.home, { replace: true });
@@ -124,7 +113,7 @@ export function WorkspaceSettingsPage() {
   const [confirmName, setConfirmName] = useState("");
   const [busy, setBusy] = useState<"rename" | "leave" | "delete" | null>(null);
 
-  if (session?.source !== "api") return <DemoNotice />;
+  if (!session) return null;
   const role = session.workspaceRole;
   const canEdit = isWorkspaceManager(role);
   const isOwner = role === "owner";
@@ -133,7 +122,7 @@ export function WorkspaceSettingsPage() {
   function afterChange(message: string) {
     void client.invalidateQueries({ queryKey: ["workspaces"] });
     return authApi.me().then((me) => {
-      applyRemoteSession(me, useAuthStore.getState().session?.remember ?? true);
+      applyRemoteSession(me);
       toast.success(message, me.tenant_name ? `Đang ở ${me.tenant_name}` : undefined);
       navigate(me.tenant_id ? CONSOLE_PATHS.home : "/welcome", { replace: true });
     });
@@ -148,7 +137,7 @@ export function WorkspaceSettingsPage() {
     authApi
       .renameWorkspace(name.trim())
       .then((me) => {
-        applyRemoteSession(me, useAuthStore.getState().session?.remember ?? true);
+        applyRemoteSession(me);
         void client.invalidateQueries({ queryKey: ["workspaces"] });
         toast.success("Đã đổi tên workspace");
       })

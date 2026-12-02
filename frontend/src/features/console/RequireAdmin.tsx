@@ -1,18 +1,19 @@
 import type { ReactNode } from "react";
 import { Link } from "../../app/router";
 import { ShieldCheckIcon } from "../../components/ui/Icons";
-import { currentUserOf, useAuthStore } from "../auth/authStore";
+import { isWorkspaceManager, useAuthStore } from "../auth/authStore";
 import { CONSOLE_PATHS } from "./consolePaths";
 
 /**
- * Chỉ admin đang hoạt động mới thấy nội dung. Vai trò đọc từ hồ sơ người dùng (không từ phiên
- * đã lưu), nên admin vừa bị hạ quyền ở tab khác cũng bị chặn ngay.
+ * Chỉ owner/admin của workspace đang chọn mới thấy nội dung. Đây chỉ là lớp giao diện: mọi
+ * API quản trị vẫn được máy chủ kiểm tra vai trò (AdminDep), nên vai trò vừa bị hạ ở nơi khác
+ * sẽ nhận 403 ở lần gọi kế tiếp.
  * Trang quản trị dùng thông báo "không có quyền" (403): việc trang tồn tại không cần giấu,
  * khác với repo chưa được cấp (404).
  */
 export function RequireAdmin({ children }: { children: ReactNode }) {
-  const me = useAuthStore((s) => currentUserOf(s));
-  if (me?.role === "admin" && me.isActive !== false) return <>{children}</>;
+  const allowed = useAuthStore((s) => isWorkspaceManager(s.session?.workspaceRole));
+  if (allowed) return <>{children}</>;
   return (
     <div className="ce-console-page">
       <div className="empty ce-empty--custom">

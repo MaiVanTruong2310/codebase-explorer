@@ -31,10 +31,10 @@ export function VerifyEmailPage() {
       .then((res) => {
         setMessage(res.email);
         setState("done");
-        if (useAuthStore.getState().session?.source === "api") {
+        if (useAuthStore.getState().session !== null) {
           void authApi
             .me()
-            .then((me) => applyRemoteSession(me, useAuthStore.getState().session?.remember))
+            .then((me) => applyRemoteSession(me))
             .catch(() => undefined);
         }
       })

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
 import { redirectIfMaintenance } from "../maintenance/maintenance";
-import { type RemoteMe, type WorkspaceRole, useAuthStore } from "./authStore";
+import { type RemoteMe, type WorkspaceRole, hasSessionHint, useAuthStore } from "./authStore";
 
 /** Lời mời không trao được owner (backend store.models.INVITE_ROLES). */
 export type InviteRole = Exclude<WorkspaceRole, "owner">;
@@ -625,24 +625,32 @@ export function useAuthProviders(): AuthProviders | null {
   return providers;
 }
 
+/** Trang cần biết đã đăng nhập chưa: luôn hỏi máy chủ, kể cả khi trình duyệt không có cờ. */
+const SESSION_PATH = /^\/(console|welcome|login|register|invite|profile|verify-email)(\/|$)/;
+
+/** Lần mở trang này có cần hỏi máy chủ về phiên không. */
+function shouldProbeSession(): boolean {
+  if (typeof window === "undefined") return false;
+  const fromOAuth = new URLSearchParams(window.location.search).has("login");
+  return fromOAuth || hasSessionHint() || SESSION_PATH.test(window.location.pathname);
+}
+
 /**
- * Khi mở app: hỏi backend phiên hiện tại. Có cookie hợp lệ thì nạp hồ sơ (kể cả sau khi quay
- * về từ GitHub/Google); cookie mất hoặc hết hạn thì xoá phiên "api" trên trình duyệt.
+ * Khi mở app: hỏi backend phiên hiện tại (GET /api/me). Cookie phiên là nguồn sự thật duy
+ * nhất: còn hạn thì nạp hồ sơ vào bộ nhớ (kể cả sau khi quay về từ GitHub/Google); hết hạn
+ * hoặc không có thì xoá phiên trên trình duyệt và trang cần đăng nhập chuyển về /login.
  *
- * Chỉ gọi khi trình duyệt đang giữ phiên "api" hoặc vừa quay về từ OAuth (`?login=`), để
- * khách xem trang công khai hay Demo Sandbox không phát sinh request /api nào.
+ * Trang công khai chỉ hỏi khi trình duyệt có cờ `ce.auth.hint` (đã đăng nhập ở đây), để khách
+ * xem trang giới thiệu không phát sinh request /api. Trang cần đăng nhập luôn hỏi, nên xoá
+ * localStorage cũng không làm mất phiên còn hạn.
  */
 export function useRemoteSessionSync(): boolean {
   // true trong lúc đang hỏi máy chủ về phiên: để App hiện màn chờ thay vì chớp trang đăng nhập.
-  const [syncing, setSyncing] = useState(() => {
-    if (typeof window === "undefined") return false;
-    const fromOAuth = new URLSearchParams(window.location.search).has("login");
-    return useAuthStore.getState().session?.source === "api" || fromOAuth;
-  });
+  const [syncing, setSyncing] = useState(shouldProbeSession);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const fromOAuth = params.has("login");
-    if (useAuthStore.getState().session?.source !== "api" && !fromOAuth) return;
+    if (!shouldProbeSession()) return;
     if (fromOAuth) {
       params.delete("login");
       const query = params.toString();
@@ -653,7 +661,7 @@ export function useRemoteSessionSync(): boolean {
       .me()
       .then((me) => {
         const store = useAuthStore.getState();
-        if (me.auth === "session") store.applyRemoteSession(me, store.session?.remember ?? true);
+        if (me.auth === "session") store.applyRemoteSession(me);
         else store.clearRemoteSession();
       })
       .catch((err: unknown) => {

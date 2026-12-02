@@ -42,10 +42,9 @@ import { type FlakeStage, SnowflakeStage } from "../../components/ui/SnowflakeSt
 import { Tabs, type TabItem } from "../../components/ui/Tabs";
 import { toast } from "../../components/ui/Toast";
 import {
-  type McpTokenScope,
-  type MockDeviceSession,
-  type MockMcpToken,
   type PlanId,
+  WORKSPACE_ROLE_LABEL,
+  isWorkspaceManager,
   useAuthStore,
 } from "../../features/auth/authStore";
 import { apiErrorMessage, authApi, authErrorMessage } from "../../features/auth/remoteAuth";
@@ -79,7 +78,7 @@ import { MfaSettingsCard } from "../../features/auth/MfaSettingsCard";
  *
  * Quy tắc nghiệp vụ theo backend/README.md: tài khoản do admin công ty tạo; admin cấp quyền
  * xem theo repo; gói dịch vụ, GitHub App và khóa KMS thuộc workspace và chỉ admin quản lý.
- * Toàn bộ dữ liệu ở đây là bản Beta lưu trên trình duyệt (authStore + localStorage).
+ * Mọi dữ liệu và thao tác đi qua backend (phiên cookie); trình duyệt không lưu bản sao.
  */
 
 type ProfileTabId = "profile" | "security" | "tokens" | "billing";
@@ -87,18 +86,8 @@ type McpClientKind = "claude" | "cursor" | "curl";
 
 const VALID_TABS: readonly ProfileTabId[] = ["profile", "security", "tokens", "billing"];
 
-/** Mã OTP mô phỏng, chỉ cho tài khoản demo trên trình duyệt. Phiên thật dùng TOTP của backend
- * (MfaSettingsCard). */
-const MOCK_MFA_CODE = "246810";
-
-
-const ROLE_LABEL = { admin: "Admin", developer: "Developer" } as const;
-
-function formatDateTime(iso: string): string {
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleString("vi-VN");
-}
+/** Token MCP chưa phát hành: cấu hình xem trước dùng chỗ giữ chỗ, không phải token thật. */
+const TOKEN_PLACEHOLDER = "ce_mcp_live_<YOUR_TOKEN>";
 
 function copyTextFallback(text: string): boolean {
   try {
@@ -178,23 +167,15 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const session = useAuthStore((s) => s.session);
-  const users = useAuthStore((s) => s.users);
-  const tokens = useAuthStore((s) => s.tokens);
-  const sessions = useAuthStore((s) => s.sessions);
   const selectedPlan = useAuthStore((s) => s.selectedPlan);
-  const billingCycle = useAuthStore((s) => s.billingCycle);
-  // Phiên thật: gói, chu kỳ và kỳ hạn lấy từ máy chủ (billing/period.py), không lấy lựa chọn
-  // lưu ở trình duyệt.
-  const isRemote = session?.source === "api";
+  // Gói, chu kỳ và kỳ hạn lấy từ máy chủ (billing/period.py).
   const tenantPlan = useQuery({ queryKey: TENANT_PLAN_KEY, queryFn: api.tenantPlan,
-    enabled: isRemote, staleTime: 30_000 }).data;
-  const updateProfile = useAuthStore((s) => s.updateProfile);
-  const changePassword = useAuthStore((s) => s.changePassword);
-  const verifyPassword = useAuthStore((s) => s.verifyPassword);
-  const toggleMfa = useAuthStore((s) => s.toggleMfa);
-  const createToken = useAuthStore((s) => s.createToken);
-  const revokeToken = useAuthStore((s) => s.revokeToken);
-  const revokeSession = useAuthStore((s) => s.revokeSession);
+    enabled: session !== null && session.tenantId !== "", staleTime: 30_000 }).data;
+  // Phiên đang mở ở các thiết bị (cùng nguồn với thẻ "Phiên đăng nhập và IP").
+  const myLoginIps = useQuery({ queryKey: ["me", "login-ips"], queryFn: authApi.loginIps,
+    enabled: session !== null, staleTime: 30_000 }).data;
+  const flags = useQuery({ queryKey: ["me", "flags", session?.userId], queryFn: authApi.meFlags,
+    enabled: session !== null }).data;
   const logout = useAuthStore((s) => s.logout);
 
   const theme = useThemeStore((s) => s.theme);
@@ -232,62 +213,27 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     confirm?: string | null;
   }>({});
 
-  // Tab 2: MFA. Bật cần xác minh mã từ ứng dụng; tắt cần mật khẩu hiện tại.
-  const [mfaStep, setMfaStep] = useState<"idle" | "setup" | "disable">("idle");
-  const [mfaCode, setMfaCode] = useState("");
-  const [mfaPassword, setMfaPassword] = useState("");
-  const [mfaError, setMfaError] = useState<string | null>(null);
-  // Mã dự phòng chỉ hiện ngay sau khi tạo; không hiện lại mỗi lần mở trang.
-  const [freshCodes, setFreshCodes] = useState<string[] | null>(null);
-
-  // Tab 3: token (secret chỉ nằm trong state React, không lưu localStorage)
-  const [tokenName, setTokenName] = useState("");
-  const [tokenScope, setTokenScope] = useState<McpTokenScope>("read:graph");
-  const [tokenNameError, setTokenNameError] = useState<string | null>(null);
-  const [revealedSecret, setRevealedSecret] = useState<{
-    token: MockMcpToken;
-    secret: string;
-  } | null>(null);
   const [mcpClient, setMcpClient] = useState<McpClientKind>("claude");
 
   if (!session) {
     return null;
   }
 
-  const currentUser = users.find((u) => u.id === session.userId);
-  const mfaEnabled = currentUser?.mfaEnabled ?? false;
-  const isAdmin = session.role === "admin";
+  const mfaEnabled = session.mfaEnabled;
+  const isAdmin = isWorkspaceManager(session.workspaceRole);
   const planInfo = PLAN_SUMMARY[tenantPlan?.plan ?? selectedPlan];
   const period = periodInfo(tenantPlan);
-  const cycleLabel = isRemote
-    ? tenantPlan?.plan_cycle === "annual" ? "Theo năm"
-      : tenantPlan?.plan_cycle ? "Theo tháng" : null
-    : billingCycle === "annual" ? "Theo năm (-20%)" : "Theo tháng";
+  const cycleLabel =
+    tenantPlan?.plan_cycle === "annual" ? "Theo năm"
+      : tenantPlan?.plan_cycle ? "Theo tháng" : null;
   // Trang thanh toán chỉ dành cho owner (backend OwnerDep).
-  const canBill = isRemote ? session.workspaceRole === "owner" : isAdmin;
-
-  // Chỉ dữ liệu của chính người dùng / workspace hiện tại.
-  const myTokens = tokens.filter((t) => t.ownerId === session.userId);
-  const storedMySessions = sessions.filter((s) => s.userId === session.userId);
-  const thisBrowser: MockDeviceSession = {
-    id: "sess-this-browser",
-    device: "Trình duyệt này",
-    location: "—",
-    ip: "—",
-    lastActive: "Đang hoạt động",
-    current: true,
-    userId: session.userId,
-  };
-  const mySessions = storedMySessions.some((s) => s.current)
-    ? storedMySessions
-    : [thisBrowser, ...storedMySessions];
-  const otherSessions = mySessions.filter((s) => !s.current);
-  const members = users.filter((u) => u.tenantId === session.tenantId);
+  const canBill = session.workspaceRole === "owner";
+  const otherSessions = (myLoginIps?.sessions ?? []).filter((s) => !s.current);
 
   // Mức bảo vệ tài khoản: bông tuyết mọc theo số việc đã làm (MFA, không còn phiên lạ).
   const protectionChecks = [
     { label: "Bật xác thực 2 lớp", done: mfaEnabled },
-    { label: "Không còn phiên ở thiết bị khác", done: otherSessions.length === 0 },
+    { label: "Không còn phiên ở thiết bị khác", done: myLoginIps !== undefined && otherSessions.length === 0 },
   ];
   const protectionDone = protectionChecks.filter((c) => c.done).length;
   const protectionStage = (2 + protectionDone) as FlakeStage;
@@ -326,7 +272,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const image = await renderAvatar(cropImage, crop);
       const me = await authApi.uploadAvatar(image);
-      useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
+      useAuthStore.getState().applyRemoteSession(me);
       setCropImage(null);
       toast.success("Đã đổi ảnh đại diện.");
     } catch (err) {
@@ -342,7 +288,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     try {
       const me = await authApi.deleteAvatar();
       const store = useAuthStore.getState();
-      store.applyRemoteSession(me, session?.remember ?? true);
+      store.applyRemoteSession(me);
       // applyRemoteSession chỉ thêm avatarUrl khi có; xoá hẳn khỏi phiên khi đã gỡ ảnh.
       store.clearAvatarUrl();
       toast.success("Đã xoá ảnh đại diện.");
@@ -362,21 +308,16 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     setProfileErrors({});
-    if (isRemote) {
-      // Phiên thật: lưu lên máy chủ rồi lấy hồ sơ mới về, để tải lại trang không mất.
-      setSaving(true);
-      authApi
-        .updateProfile({ name: nameInput.trim(), job_title: jobTitleInput.trim() || null })
-        .then((me) => {
-          useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
-          toast.success("Đã cập nhật hồ sơ.");
-        })
-        .catch((e: unknown) => toast.error("Không lưu được hồ sơ", apiErrorMessage(e)))
-        .finally(() => setSaving(false));
-      return;
-    }
-    updateProfile({ name: nameInput.trim(), jobTitle: jobTitleInput.trim() });
-    toast.success("Đã cập nhật hồ sơ.");
+    // Lưu lên máy chủ rồi lấy hồ sơ mới về.
+    setSaving(true);
+    authApi
+      .updateProfile({ name: nameInput.trim(), job_title: jobTitleInput.trim() || null })
+      .then((me) => {
+        useAuthStore.getState().applyRemoteSession(me);
+        toast.success("Đã cập nhật hồ sơ.");
+      })
+      .catch((e: unknown) => toast.error("Không lưu được hồ sơ", apiErrorMessage(e)))
+      .finally(() => setSaving(false));
   }
 
   function handleWorkspaceSubmit(event: FormEvent<HTMLFormElement>) {
@@ -388,20 +329,15 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
     setTenantNameError(null);
-    if (isRemote) {
-      setSaving(true);
-      authApi
-        .renameWorkspace(tenantNameInput.trim())
-        .then((me) => {
-          useAuthStore.getState().applyRemoteSession(me, session?.remember ?? true);
-          toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
-        })
-        .catch((e: unknown) => toast.error("Không đổi được tên workspace", apiErrorMessage(e)))
-        .finally(() => setSaving(false));
-      return;
-    }
-    updateProfile({ tenantName: tenantNameInput.trim() });
-    toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
+    setSaving(true);
+    authApi
+      .renameWorkspace(tenantNameInput.trim())
+      .then((me) => {
+        useAuthStore.getState().applyRemoteSession(me);
+        toast.success("Đã đổi tên workspace", "Mọi thành viên sẽ thấy tên mới.");
+      })
+      .catch((e: unknown) => toast.error("Không đổi được tên workspace", apiErrorMessage(e)))
+      .finally(() => setSaving(false));
   }
 
   function handlePasswordSubmit(event: FormEvent<HTMLFormElement>) {
@@ -415,106 +351,27 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       return;
     }
 
-    if (isRemote) {
-      // Phiên thật: máy chủ kiểm tra mật khẩu hiện tại, đổi và đăng xuất các phiên khác.
-      setSaving(true);
-      authApi
-        .changePassword(currentPassword, newPassword)
-        .then(() => {
-          setPwErrors({});
-          setCurrentPassword("");
-          setNewPassword("");
-          setConfirmPassword("");
-          toast.success("Đã đổi mật khẩu thành công.", "Các thiết bị khác đã bị đăng xuất.");
-        })
-        .catch((e: unknown) => {
-          const message = apiErrorMessage(e);
-          // Lỗi về mật khẩu hiện tại hiện ở ô hiện tại, còn lại (quá yếu, trùng...) ở ô mới.
-          if (message.includes("hiện tại")) setPwErrors({ current: message });
-          else setPwErrors({ next: message });
-        })
-        .finally(() => setSaving(false));
-      return;
-    }
-    const res = changePassword(currentPassword, newPassword);
-    if (!res.ok) {
-      setPwErrors({ current: res.error });
-      return;
-    }
-
-    // Đổi mật khẩu thì đăng xuất mọi thiết bị khác, phòng khi mật khẩu cũ đã lộ.
-    otherSessions.forEach((s) => revokeSession(s.id));
-    setPwErrors({});
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
-    toast.success(
-      "Đã đổi mật khẩu thành công.",
-      otherSessions.length > 0
-        ? `Đã đăng xuất ${otherSessions.length} thiết bị khác.`
-        : undefined,
-    );
+    // Máy chủ kiểm tra mật khẩu hiện tại, đổi và đăng xuất các phiên khác.
+    setSaving(true);
+    authApi
+      .changePassword(currentPassword, newPassword)
+      .then(() => {
+        setPwErrors({});
+        setCurrentPassword("");
+        setNewPassword("");
+        setConfirmPassword("");
+        toast.success("Đã đổi mật khẩu thành công.", "Các thiết bị khác đã bị đăng xuất.");
+      })
+      .catch((e: unknown) => {
+        const message = apiErrorMessage(e);
+        // Lỗi về mật khẩu hiện tại hiện ở ô hiện tại, còn lại (quá yếu, trùng...) ở ô mới.
+        if (message.includes("hiện tại")) setPwErrors({ current: message });
+        else setPwErrors({ next: message });
+      })
+      .finally(() => setSaving(false));
   }
 
-  function resetMfaForm() {
-    setMfaStep("idle");
-    setMfaCode("");
-    setMfaPassword("");
-    setMfaError(null);
-  }
-
-  function handleConfirmEnableMfa(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const formatErr = validateOtp(mfaCode);
-    if (formatErr) {
-      setMfaError(formatErr);
-      return;
-    }
-    if (mfaCode.trim() !== MOCK_MFA_CODE) {
-      setMfaError("Mã không khớp với ứng dụng xác thực. Thử lại mã đang hiển thị.");
-      return;
-    }
-    const codes = toggleMfa(true);
-    setFreshCodes(codes);
-    resetMfaForm();
-    toast.success("Đã bật xác thực 2 lớp (MFA)", `Đã cấp ${codes.length} mã dự phòng.`);
-  }
-
-  function handleConfirmDisableMfa(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!verifyPassword(mfaPassword)) {
-      setMfaError("Mật khẩu hiện tại không đúng.");
-      return;
-    }
-    toggleMfa(false);
-    setFreshCodes(null);
-    resetMfaForm();
-    toast.info("Đã tắt xác thực 2 lớp (MFA)");
-  }
-
-  function handleRegenerateCodes() {
-    const codes = toggleMfa(true);
-    setFreshCodes(codes);
-    toast.success("Đã tạo bộ mã dự phòng mới", "Các mã cũ không còn dùng được.");
-  }
-
-  function handleCreateToken(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const err = validateRequiredText(tokenName, "Tên token", 3);
-    if (err) {
-      setTokenNameError(err);
-      document.getElementById("profile-token-name")?.focus();
-      return;
-    }
-    setTokenNameError(null);
-    const created = createToken(tokenName.trim(), tokenScope);
-    setRevealedSecret(created);
-    setTokenName("");
-    toast.success("Đã tạo token mới", "Hãy sao chép ngay khóa bí mật, nó chỉ hiện một lần.");
-  }
-
-  const tokenSampleForSnippet =
-    revealedSecret?.secret ?? myTokens[0]?.prefix ?? "ce_mcp_live_<YOUR_TOKEN>";
+  const tokenSampleForSnippet = TOKEN_PLACEHOLDER;
 
   const tabItems: TabItem[] = [
     {
@@ -566,7 +423,9 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                   <div className="ce-field">
                     <span className="ce-label">Vai trò</span>
                     <div className="ce-profile-readonly-box">
-                      {ROLE_LABEL[session.role]} trong {session.tenantName}
+                      {session.workspaceRole
+                        ? `${WORKSPACE_ROLE_LABEL[session.workspaceRole]} trong ${session.tenantName}`
+                        : "Chưa thuộc workspace nào"}
                     </div>
                     <p className="ce-field-hint">Vai trò do admin workspace cấp.</p>
                   </div>
@@ -625,7 +484,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       ),
       content: (
         <div className="site-stack">
-          {currentUser?.mustChangePassword ? (
+          {flags?.must_change_password ? (
             <div className="ce-callout ce-callout--warn" role="alert">
               <AlertTriangleIcon size={17} />
               <span>
@@ -697,359 +556,26 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
             </CardContent>
           </Card>
 
-          {session.source === "api" ? <LoginIpsCard /> : null}
+          <LoginIpsCard />
 
-          {session.source === "api" ? (
-            <MfaSettingsCard />
-          ) : (
-          <Card variant="default" padding="md">
-            <CardHeader>
-              <div className="site-cluster site-cluster--sm">
-                <CardTitle>Xác thực 2 lớp (MFA)</CardTitle>
-                <Badge variant={mfaEnabled ? "success" : "warn"} size="sm">
-                  {mfaEnabled ? "Đang bật" : "Chưa bật"}
-                </Badge>
-              </div>
-              <CardDescription>
-                Khi bật, mỗi lần đăng nhập cần thêm mã 6 chữ số từ ứng dụng xác thực.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="site-stack">
-                {mfaStep === "idle" ? (
-                  <div>
-                    <Button
-                      type="button"
-                      variant={mfaEnabled ? "secondary" : "primary"}
-                      size="md"
-                      leftIcon={<ShieldCheckIcon size={16} />}
-                      onClick={() => {
-                        setMfaError(null);
-                        setMfaStep(mfaEnabled ? "disable" : "setup");
-                      }}
-                    >
-                      {mfaEnabled ? "Tắt xác thực MFA" : "Bật xác thực MFA"}
-                    </Button>
-                  </div>
-                ) : null}
-
-                {mfaStep === "setup" ? (
-                  <form className="ce-profile-mfa-step" onSubmit={handleConfirmEnableMfa} noValidate>
-                    <ol className="ce-profile-mfa-list">
-                      <li>
-                        Mở ứng dụng xác thực (Google Authenticator, 1Password…) và thêm tài khoản{" "}
-                        <strong>{session.email}</strong>.
-                      </li>
-                      <li>
-                        Nhập mã 6 chữ số ứng dụng đang hiện. Ứng dụng này được mô phỏng: mã là{" "}
-                        <code className="site-mono">{MOCK_MFA_CODE}</code>.
-                      </li>
-                    </ol>
-                    <InputField
-                      id="profile-mfa-code"
-                      label="Mã từ ứng dụng xác thực"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="6 chữ số"
-                      value={mfaCode}
-                      error={mfaError}
-                      onChange={(e) => {
-                        setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6));
-                        if (mfaError) setMfaError(null);
-                      }}
-                    />
-                    <div className="site-cluster site-cluster--sm">
-                      <Button type="submit" variant="primary" size="md">
-                        Xác nhận và bật MFA
-                      </Button>
-                      <Button type="button" variant="ghost" size="md" onClick={resetMfaForm}>
-                        Hủy
-                      </Button>
-                    </div>
-                  </form>
-                ) : null}
-
-                {mfaStep === "disable" ? (
-                  <form className="ce-profile-mfa-step" onSubmit={handleConfirmDisableMfa} noValidate>
-                    <div className="ce-callout ce-callout--warn">
-                      <AlertTriangleIcon size={17} />
-                      <span>Tắt MFA làm tài khoản kém an toàn. Nhập mật khẩu để xác nhận.</span>
-                    </div>
-                    <InputField
-                      id="profile-mfa-password"
-                      label="Mật khẩu hiện tại"
-                      type="password"
-                      autoComplete="current-password"
-                      leftIcon={<LockIcon size={16} />}
-                      value={mfaPassword}
-                      error={mfaError}
-                      onChange={(e) => {
-                        setMfaPassword(e.target.value);
-                        if (mfaError) setMfaError(null);
-                      }}
-                    />
-                    <div className="site-cluster site-cluster--sm">
-                      <Button type="submit" variant="danger" size="md">
-                        Xác nhận tắt MFA
-                      </Button>
-                      <Button type="button" variant="ghost" size="md" onClick={resetMfaForm}>
-                        Hủy
-                      </Button>
-                    </div>
-                  </form>
-                ) : null}
-
-                {mfaEnabled && freshCodes && freshCodes.length > 0 ? (
-                  <div className="ce-profile-secret-box" role="status">
-                    <div className="site-cluster site-cluster--sm">
-                      <AlertTriangleIcon size={17} />
-                      <strong>Mã dự phòng khôi phục: chỉ hiện một lần, hãy lưu lại ngay</strong>
-                    </div>
-                    <div className="ce-profile-recovery-grid">
-                      {freshCodes.map((code) => (
-                        <div key={code} className="ce-profile-code-chip">
-                          {code}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="site-cluster site-cluster--sm">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        leftIcon={<CopyIcon size={14} />}
-                        onClick={() => void copyToClipboard(freshCodes.join("\n"), "mã dự phòng")}
-                      >
-                        Sao chép tất cả mã
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        leftIcon={<CheckIcon size={14} />}
-                        onClick={() => setFreshCodes(null)}
-                      >
-                        Đã lưu — ẩn mã
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-
-                {mfaEnabled && !freshCodes && mfaStep === "idle" ? (
-                  <div className="ce-auth-row-between">
-                    <span className="ce-text-muted-sm">
-                      Mã dự phòng khôi phục đã được cấp. Mất mã? Tạo bộ mới, bộ cũ sẽ hết hiệu lực.
-                    </span>
-                    <Button type="button" variant="ghost" size="sm" onClick={handleRegenerateCodes}>
-                      Tạo bộ mã dự phòng mới
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
-          )}
-
-          <Card variant="default" padding="md">
-            <CardHeader>
-              <CardTitle>Phiên đăng nhập của bạn</CardTitle>
-              <CardDescription>
-                Thu hồi phiên ở thiết bị bạn không nhận ra. Phiên hiện tại thì dùng nút Đăng xuất.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ul className="ce-profile-list">
-                {mySessions.map((sess) => (
-                  <li key={sess.id} className="ce-profile-item">
-                    <div className="ce-profile-item-main">
-                      <div className="ce-profile-item-title">
-                        <SmartphoneIcon size={15} />
-                        <span>{sess.device}</span>
-                        {sess.current ? (
-                          <Badge variant="success" size="sm">
-                            Phiên hiện tại
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <div className="ce-profile-item-sub">
-                        {sess.location} &bull; IP <span className="site-mono">{sess.ip}</span> &bull;{" "}
-                        {formatDateTime(sess.lastActive)}
-                      </div>
-                    </div>
-
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={sess.current}
-                      onClick={() => {
-                        if (sess.current) return;
-                        revokeSession(sess.id);
-                        toast.info(`Đã thu hồi phiên ${sess.device}.`);
-                      }}
-                    >
-                      Thu hồi phiên
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+          <MfaSettingsCard />
         </div>
       ),
     },
     {
       id: "tokens",
       label: "MCP token",
-      badge: (
-        <Badge variant="neutral" size="sm" mono>
-          {myTokens.length}
-        </Badge>
-      ),
+      badge: <PlannedTag label="Sắp có" />,
       content: (
         <div className="site-stack">
           <div className="ce-callout ce-callout--warn">
             <InfoIcon size={17} />
             <span>
               <PlannedTag label="MCP server sắp có" />{" "}
-              {isRemote
-                ? "Chưa tạo được token vì máy chủ MCP chưa phát hành. Khi có, token cá nhân của bạn sẽ được tạo và lưu ở máy chủ tại đây."
-                : "Token tạo ở đây là token cá nhân của bạn, dùng để Claude Code hay Cursor đọc đồ thị khi MCP server phát hành. Hiện chưa có máy chủ nào nhận token này."}
+              Chưa tạo được token vì máy chủ MCP chưa phát hành. Khi có, token cá nhân của bạn
+              sẽ được tạo và lưu ở máy chủ tại đây.
             </span>
           </div>
-
-          {isRemote ? null : (
-          <>
-          <Card variant="default" padding="md">
-            <CardHeader>
-              <CardTitle>Tạo token mới</CardTitle>
-              <CardDescription>
-                Chọn quyền nhỏ nhất đủ dùng. Token chỉ đọc, không sửa được gì trong workspace.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="site-stack">
-                <form className="ce-profile-token-form" onSubmit={handleCreateToken} noValidate>
-                  <InputField
-                    id="profile-token-name"
-                    label="Tên token"
-                    placeholder="Ví dụ: Cursor trên laptop công ty"
-                    leftIcon={<KeyIcon size={16} />}
-                    value={tokenName}
-                    error={tokenNameError}
-                    onChange={(e) => {
-                      setTokenName(e.target.value);
-                      if (tokenNameError) setTokenNameError(null);
-                    }}
-                  />
-
-                  <SelectField
-                    id="profile-token-scope"
-                    label="Quyền (scope)"
-                    value={tokenScope}
-                    onChange={(e) => setTokenScope(e.target.value as McpTokenScope)}
-                    options={[
-                      { value: "read:graph", label: "read:graph — cây, tìm kiếm, đồ thị gọi" },
-                      { value: "read:impact", label: "read:impact — thêm impact, trace, tests-for" },
-                      { value: "read:all", label: "read:all — thêm đọc code và dead-code" },
-                    ]}
-                  />
-
-                  <Button type="submit" variant="primary" size="md">
-                    Tạo token mới
-                  </Button>
-                </form>
-
-                {revealedSecret ? (
-                  <div className="ce-profile-secret-box" role="status">
-                    <div className="site-cluster site-cluster--sm">
-                      <AlertTriangleIcon size={17} />
-                      <strong>
-                        Khóa bí mật của "{revealedSecret.token.name}" chỉ hiện một lần
-                      </strong>
-                    </div>
-                    <div className="ce-profile-secret-value">{revealedSecret.secret}</div>
-                    <div className="site-cluster site-cluster--sm">
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        leftIcon={<CopyIcon size={14} />}
-                        onClick={() => void copyToClipboard(revealedSecret.secret, "khóa bí mật")}
-                      >
-                        Sao chép khóa
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        leftIcon={<CheckIcon size={14} />}
-                        onClick={() => setRevealedSecret(null)}
-                      >
-                        Đã lưu — ẩn khóa
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card variant="default" padding="md">
-            <CardHeader>
-              <CardTitle>Token của bạn</CardTitle>
-              <CardDescription>
-                Chỉ lưu tiền tố của token; khóa đầy đủ không được lưu ở bất kỳ đâu.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {myTokens.length === 0 ? (
-                <p className="muted small ce-empty-flake">
-                  Bạn chưa có token nào. Tạo token ở biểu mẫu phía trên.
-                </p>
-              ) : (
-                <ul className="ce-profile-list">
-                  {myTokens.map((tok) => (
-                    <li key={tok.id} className="ce-profile-item">
-                      <div className="ce-profile-item-main">
-                        <div className="ce-profile-item-title">
-                          <span>{tok.name}</span>
-                          <Badge variant="accent" size="sm" mono>
-                            {tok.scope}
-                          </Badge>
-                        </div>
-                        <div className="ce-profile-item-sub">
-                          <span className="site-mono">{tok.prefix}</span> &bull; Tạo lúc{" "}
-                          {formatDateTime(tok.createdAt)} &bull;{" "}
-                          {tok.lastUsedAt
-                            ? `Dùng gần nhất ${formatDateTime(tok.lastUsedAt)}`
-                            : "Chưa sử dụng"}
-                        </div>
-                      </div>
-
-                      <Button
-                        type="button"
-                        variant="danger"
-                        size="sm"
-                        onClick={() => {
-                          revokeToken(tok.id);
-                          if (revealedSecret?.token.id === tok.id) {
-                            setRevealedSecret(null);
-                          }
-                          toast.info("Đã thu hồi token.");
-                        }}
-                      >
-                        Thu hồi
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </CardContent>
-          </Card>
-          </>
-          )}
 
           <Card variant="default" padding="md">
             <CardHeader>
@@ -1158,7 +684,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
                 <UsersIcon size={18} />
-                <CardTitle>Thành viên ({members.length})</CardTitle>
+                <CardTitle>Thành viên</CardTitle>
               </div>
               <CardDescription>
                 Tài khoản do admin tạo; nhân viên không tự đăng ký vào workspace.
@@ -1166,32 +692,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
             </CardHeader>
             <CardContent>
               <div className="site-stack">
-                <ul className="ce-profile-list">
-                  {members.map((m) => (
-                    <li key={m.id} className="ce-profile-item">
-                      <div className="ce-profile-item-main">
-                        <div className="ce-profile-item-title">
-                          <span className="ce-profile-member-avatar" aria-hidden="true">
-                            {getInitials(m.name)}
-                          </span>
-                          <span>{m.name}</span>
-                          {m.id === session.userId ? (
-                            <Badge variant="neutral" size="sm">
-                              Bạn
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="ce-profile-item-sub">
-                          {m.email} &bull; {m.jobTitle}
-                        </div>
-                      </div>
-                      <Badge variant={m.role === "admin" ? "accent" : "neutral"} size="sm">
-                        {ROLE_LABEL[m.role]}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-
                 {isAdmin ? (
                   <div className="ce-profile-planned-row">
                     <div>
@@ -1348,8 +848,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                 <div className="ce-profile-avatar" aria-hidden="true">
                   <AvatarContent name={session.name} src={session.avatarUrl} />
                 </div>
-                {session.source === "api" ? (
-                  <div className="ce-profile-avatar-actions">
+                <div className="ce-profile-avatar-actions">
                     <input
                       ref={avatarInputRef}
                       type="file"
@@ -1376,7 +875,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       </button>
                     ) : null}
                   </div>
-                ) : null}
                 {cropImage ? (
                   <AvatarCropDialog
                     image={cropImage}
@@ -1389,7 +887,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
               <div className="ce-profile-meta">
                 <div className="site-cluster site-cluster--sm">
                   <Badge variant={isAdmin ? "accent" : "neutral"} size="sm">
-                    {ROLE_LABEL[session.role]}
+                    {session.workspaceRole ? WORKSPACE_ROLE_LABEL[session.workspaceRole] : "—"}
                   </Badge>
                   <Badge variant="neutral" size="sm" mono>
                     @{session.tenantSlug}

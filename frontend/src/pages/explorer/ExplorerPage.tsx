@@ -17,7 +17,7 @@ import { TestsForView } from "../../features/tests-for/TestsForView";
 import { TraceView } from "../../features/trace/TraceView";
 import { RepoTree } from "../../features/tree/RepoTree";
 import { UpdatesBar } from "../../features/updates/UpdatesBar";
-import { currentUserOf, useAuthStore } from "../../features/auth/authStore";
+import { isWorkspaceManager, useAuthStore } from "../../features/auth/authStore";
 import {
   PlanLockedView,
   PlanSwitcher,
@@ -69,7 +69,8 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
   // owner/admin bị giới hạn tần suất). Read-only có quyền maintainer trên repo cũng quét được
   // ở backend, nhưng giao diện chưa biết quyền theo repo nên chưa hiện nút cho họ.
   const canRescan = useAuthStore(
-    (st) => currentUserOf(st)?.role === "admin" || st.session?.workspaceRole === "developer",
+    (st) =>
+      isWorkspaceManager(st.session?.workspaceRole) || st.session?.workspaceRole === "developer",
   );
   const rescan = useMutation({
     mutationFn: () => api.rescan(repoId),

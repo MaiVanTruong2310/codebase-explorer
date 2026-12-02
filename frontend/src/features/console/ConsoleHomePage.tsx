@@ -4,7 +4,7 @@ import { Link } from "../../app/router";
 import { ErrorBox } from "../../components/common";
 import { ArrowRightIcon, ShieldCheckIcon } from "../../components/ui/Icons";
 import { SnowflakeStage } from "../../components/ui/SnowflakeStage";
-import { canViewRepo, useAuthStore } from "../auth/authStore";
+import { useAuthStore } from "../auth/authStore";
 import { CONSOLE_PATHS } from "./consolePaths";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
@@ -17,19 +17,14 @@ const fmt = new Intl.NumberFormat("vi-VN");
 
 export function ConsoleHomePage() {
   const session = useAuthStore((s) => s.session);
-  const users = useAuthStore((s) => s.users);
-  const repoAccess = useAuthStore((s) => s.repoAccess);
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
 
   if (!session) return null;
-  const me = users.find((u) => u.id === session.userId);
-  const mfaEnabled = me?.mfaEnabled ?? false;
-  const isAdmin = me?.role === "admin";
+  const mfaEnabled = session.mfaEnabled;
+  const isAdmin = session.role === "admin";
   const firstName = session.name.trim().split(/\s+/).pop() ?? session.name;
-  // Developer chỉ thấy repo admin đã cấp quyền.
-  const list = (repos.data ?? []).filter((r) =>
-    canViewRepo({ session, users, repoAccess }, r.id),
-  );
+  // Máy chủ chỉ trả repo người này được xem (auth/rbac.py), không cần lọc thêm ở đây.
+  const list = repos.data ?? [];
   const recent = [...list]
     .sort((a, b) => (b.scanned_at ?? "").localeCompare(a.scanned_at ?? ""))
     .slice(0, 6);

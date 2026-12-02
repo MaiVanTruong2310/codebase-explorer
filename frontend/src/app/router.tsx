@@ -300,7 +300,7 @@ export function ProtectedRoute({
   const session = useAuthStore((s) => s.session);
   const { fullPath, navigate } = useRouter();
 
-  const needsOnboarding = session?.source === "api" && session.onboarding !== undefined;
+  const needsOnboarding = session !== null && session.onboarding !== undefined;
 
   useEffect(() => {
     if (!session) {

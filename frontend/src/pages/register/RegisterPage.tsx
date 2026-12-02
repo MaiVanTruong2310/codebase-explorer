@@ -258,7 +258,7 @@ export function RegisterPage() {
         acceptTerms: agreed,
       })
       .then((me) => {
-        const s = applyRemoteSession(me, true);
+        const s = applyRemoteSession(me);
         toast.success("Khởi tạo Workspace thành công", `${s.tenantName} (@${s.tenantSlug})`);
         // Workspace mới bắt đầu ở Starter. Gói trả phí phải chuyển khoản và chờ Operator duyệt,
         // nên đưa người đăng ký tới trang nâng gói với gói vừa chọn.

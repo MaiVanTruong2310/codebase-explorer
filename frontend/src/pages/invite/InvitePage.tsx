@@ -75,7 +75,7 @@ export function InvitePage() {
   }, [token]);
 
   function enter(next: RemoteMe, message: string) {
-    const s = applyRemoteSession(next, true);
+    const s = applyRemoteSession(next);
     toast.success(message, s.tenantName);
     navigate(next.onboarding ? "/welcome" : CONSOLE_PATHS.home, { replace: true });
   }
