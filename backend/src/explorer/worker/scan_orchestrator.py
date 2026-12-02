@@ -53,6 +53,14 @@ class ScanInProgressError(Exception):
     """Repo đang được một lượt quét khác xử lý (API trả 409)."""
 
 
+def is_scanning(repo: Repo, at: datetime | None = None) -> bool:
+    """Repo đang có lượt quét còn hiệu lực. Lượt chiếm quá `STALE_AFTER` (hoặc không có dấu
+    thời gian) là tiến trình đã chết: không tính, để repo treo ở `scanning` quét lại được."""
+    if repo.status != SCANNING or repo.scanning_started_at is None:
+        return False
+    return (at or datetime.now(UTC)) - repo.scanning_started_at <= STALE_AFTER
+
+
 def _claim(session: Session, repo: Repo) -> None:
     """Chiếm repo để quét bằng một câu UPDATE có điều kiện: hai request đồng thời không thể
     cùng thắng (đọc rồi ghi status ở tầng ORM thì cả hai cùng thấy chưa quét). Lượt quét chiếm

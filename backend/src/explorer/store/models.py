@@ -583,6 +583,9 @@ class Repo(Base):
         UniqueConstraint("tenant_id", "name"),
         UniqueConstraint("tenant_id", "id"),  # đích của khóa ngoại ghép từ bảng đồ thị
         CheckConstraint(_in("access_mode", ACCESS_MODES), name="ck_repos_access_mode"),
+        # Một repo GitHub chỉ thêm một lần trong workspace (kể cả hai request đồng thời).
+        Index("ux_repos_tenant_github_repo", "tenant_id", "github_repo_id", unique=True,
+              postgresql_where=text("github_repo_id IS NOT NULL")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

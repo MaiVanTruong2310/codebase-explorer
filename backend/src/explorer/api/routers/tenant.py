@@ -11,11 +11,10 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.audit import record
-from ...auth.seats import seats_used
+from ...auth.seats import lock_tenant, seats_used
 from ...billing import payee, period, plan_requests
 from ...billing.contracts import limits_for
 from ...core.plans import DEFAULT_PLAN, PAID_PLAN_PRICES_VND, BillingCycle, plan_rank
@@ -74,8 +73,9 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
     mời thêm người cho tới khi nằm trong hạn mức."""
     # Khoá dòng tenant trước (cùng thứ tự với plan_requests.approve: tenant rồi tới yêu cầu) và
     # đọc lại gói sau khi giữ khoá: Operator có thể vừa duyệt nâng gói, không được ghi đè mất.
-    session.execute(select(Tenant).where(Tenant.id == admin.tenant.id).with_for_update()
-                    .execution_options(populate_existing=True))
+    # Phải đọc kết quả (scalar): populate_existing chỉ nạp lại đối tượng khi hàng được fetch;
+    # `execute` mà bỏ kết quả thì chỉ lấy khoá, `admin.tenant.plan` vẫn là giá trị cũ.
+    lock_tenant(session, admin.tenant.id)
     old = admin.tenant.plan
     if old == "enterprise" and body.plan != "enterprise":
         # Hạ gói Enterprise làm mất hợp đồng, khoá hết hạn, chính sách MFA và phép chặn lời mời

@@ -9,19 +9,22 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...analysis.discover import ScanLimits
 from ...analysis.graph import ROOT_ID
 from ...auth.audit import record
 from ...auth.rbac import can_rescan, is_admin, repo_role_of
+from ...auth.seats import lock_tenant
+from ...billing.contracts import limits_for
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
 from ...github import app_auth
 from ...github.installations import find_repo_access, has_active_installation
 from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
-from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess, Tenant
+from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
 from ...store.queries import children, scan_updates
 from ...store.queries.scan_updates import MAX_ITEMS as MAX_SCAN_CHANGES
 from ...tenancy import (
@@ -32,7 +35,7 @@ from ...tenancy import (
     list_repos,
     open_repo,
 )
-from ...worker.scan_orchestrator import FAILED, SCANNING, scan_repo
+from ...worker.scan_orchestrator import FAILED, is_scanning, scan_repo
 from ...worker.upstream import Upstream
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
 from ..deps import (
@@ -92,7 +95,7 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "đường dẫn không phải thư mục")
     path = path.resolve()
     name = body.name or path.name
-    _reserve_repo_slot(session, ctx, plan)
+    _reserve_repo_slot(session, ctx)
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, str(path))
     repo.access_mode = default_access_mode(admin.tenant.plan)
@@ -142,9 +145,16 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
                                                     Repo.github_repo_id == info.id)):
                 raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm")
     name = body.name or source.name
-    _reserve_repo_slot(session, ctx, plan)
+    _reserve_repo_slot(session, ctx)
     _ensure_name_free(session, ctx, name)
-    repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref)
+    try:
+        repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref,
+                           github_repo_id=github_repo_id)
+    except IntegrityError:
+        # Hai request thêm cùng repo GitHub cùng lúc: ràng buộc unique (tenant, github_repo_id)
+        # hoặc (tenant, name) chặn lượt sau; SELECT kiểm trước không đủ vì không khoá.
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm") from None
     repo.github_installation_id, repo.github_repo_id = installation_id, github_repo_id
     repo.access_mode = "manual" if private else default_access_mode(admin.tenant.plan)
     return _scan_new(session, admin, repo, plan, client_ip(request))
@@ -156,13 +166,16 @@ def default_access_mode(plan: str) -> str:
     return "manual" if plan == "enterprise" else "tenant"
 
 
-def _reserve_repo_slot(session: Session, ctx: TenantContext, plan: PlanLimits) -> None:
+def _reserve_repo_slot(session: Session, ctx: TenantContext) -> None:
     """Giữ chỗ cho repo mới: khoá dòng `tenants` rồi đếm lại và kiểm hạn mức, trong cùng giao
     dịch với việc tạo repo (khoá giữ tới commit). Chỉ đếm không khoá thì nhiều request thêm repo
     song song cùng thấy "còn chỗ" và vượt hạn mức. Gọi SAU các lời gọi mạng (GitHub API) để
     không giữ khoá trong lúc chờ."""
-    session.scalar(select(Tenant.id).where(Tenant.id == ctx.tenant_id).with_for_update())
-    check_new_repo(plan, count_repos(session, ctx))
+    # Đọc lại tenant sau khoá (populate_existing + scalar) và tính hạn mức từ gói MỚI NHẤT: gói
+    # lấy lúc bắt đầu request có thể đã đổi (Operator duyệt hoặc hạ gói) trong lúc chờ khoá.
+    tenant = lock_tenant(session, ctx.tenant_id)
+    if tenant is not None:
+        check_new_repo(limits_for(session, tenant), count_repos(session, ctx))
 
 
 def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:
@@ -259,7 +272,7 @@ RESCAN_COOLDOWN = timedelta(minutes=10)
 
 
 def _check_member_rescan(repo: Repo, up: Upstream) -> None:
-    if repo.status == SCANNING:
+    if is_scanning(repo):
         raise HTTPException(status.HTTP_409_CONFLICT, "repo đang được quét, thử lại sau")
     if repo.status != FAILED and up.latest is not None:
         if up.latest == repo.commit_sha:

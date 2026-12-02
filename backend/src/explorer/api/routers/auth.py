@@ -48,6 +48,7 @@ from ...auth.identity_login import (
 )
 from ...auth.invites import (
     EMAIL_UNVERIFIED,
+    InviteGoneError,
     accept_invite,
     find_pending,
     has_account,
@@ -426,6 +427,10 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
     except IdentityLoginError as exc:
         db.rollback()
         return _redirect(fail_path, error=exc.code)
+    except InviteGoneError:
+        # Lời mời bị thu hồi giữa lúc đăng nhập OAuth.
+        db.rollback()
+        return _redirect(fail_path, error="invite_invalid")
     except AccountError:
         db.rollback()
         return _redirect(fail_path, error="email_exists")

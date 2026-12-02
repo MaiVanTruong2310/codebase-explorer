@@ -133,7 +133,7 @@ export const api = {
       body: JSON.stringify({ plan, cycle, seats }),
     }),
   cancelPlanRequest: (id: string) =>
-    request<PlanRequest>(`/tenant/plan-requests/${id}/cancel`, { method: "POST" }),
+    request<PlanRequest>(`/tenant/plan-requests/${seg(id)}/cancel`, { method: "POST" }),
   repos: () => request<Repo[]>("/repos"),
   repo: (repoId: string) => request<Repo>(`/repos/${seg(repoId)}`),
   addRepo: (path: string, name?: string) =>
