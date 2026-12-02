@@ -8,9 +8,10 @@ installation GitHub App (`github_installation_id`) tải bằng token của inst
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 from ..analysis import PIPELINE_VERSION, Graph, analyze
@@ -27,6 +28,8 @@ from .scan_changes import record_changes, snapshot
 READY = "ready"
 FAILED = "failed"
 SCANNING = "scanning"
+# Lượt quét chiếm repo lâu hơn mức này mà chưa xong thì coi là đã chết (tiến trình sập).
+STALE_AFTER = timedelta(minutes=30)
 
 
 def _analyze_source(session: Session, repo: Repo,
@@ -46,14 +49,37 @@ def _analyze_source(session: Session, repo: Repo,
     return analyze(root, repo.name, limits), commit
 
 
+class ScanInProgressError(Exception):
+    """Repo đang được một lượt quét khác xử lý (API trả 409)."""
+
+
+def _claim(session: Session, repo: Repo) -> None:
+    """Chiếm repo để quét bằng một câu UPDATE có điều kiện: hai request đồng thời không thể
+    cùng thắng (đọc rồi ghi status ở tầng ORM thì cả hai cùng thấy chưa quét). Lượt quét chiếm
+    quá `STALE_AFTER` được coi là đã chết nên cho chiếm lại."""
+    now = datetime.now(UTC)
+    result = session.execute(
+        update(Repo)
+        .where(Repo.tenant_id == repo.tenant_id, Repo.id == repo.id,
+               or_(Repo.status.is_distinct_from(SCANNING), Repo.scanning_started_at.is_(None),
+                   Repo.scanning_started_at < now - STALE_AFTER))
+        .values(status=SCANNING, error=None, scanning_started_at=now)
+        .execution_options(synchronize_session=False))
+    if result.rowcount == 0:  # type: ignore[attr-defined]
+        session.rollback()
+        raise ScanInProgressError("repo đang được quét, thử lại sau")
+    session.commit()
+    session.refresh(repo)
+
+
 def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = None) -> Graph:
-    """Quét `scope.repo` và commit. Lỗi phân tích được ghi vào repo rồi ném lại.
+    """Quét `scope.repo` và commit. Lỗi phân tích được ghi vào repo rồi ném lại. Repo đang
+    được quét thì ném `ScanInProgressError` mà không đụng vào trạng thái của lượt đang chạy.
 
     `limits`: giới hạn theo gói của workspace (API truyền vào); None là giới hạn mặc định.
     """
     repo = scope.repo
-    repo.status, repo.error = SCANNING, None
-    session.commit()
+    _claim(session, repo)
     try:
         graph, commit = _analyze_source(session, repo, limits)
         # Chụp đồ thị cũ trước khi ghi đè để biết node nào thêm, sửa, xoá (scan_changes.py).
@@ -62,17 +88,17 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
         summary = record_changes(scope, previous, graph, commit)
     except (NotADirectoryError, RepoTooLargeError, GitHubSourceError) as exc:
         session.rollback()
-        repo.status, repo.error = FAILED, str(exc)
+        repo.status, repo.error, repo.scanning_started_at = FAILED, str(exc), None
         session.commit()
         raise
     except Exception:
         session.rollback()
         # Không ghi chi tiết lỗi lạ vào DB: có thể chứa đường dẫn hay dữ liệu nhạy cảm.
-        repo.status, repo.error = FAILED, "lỗi nội bộ khi quét"
+        repo.status, repo.error, repo.scanning_started_at = FAILED, "lỗi nội bộ khi quét", None
         session.commit()
         raise
     repo.status, repo.stats, repo.scanned_at = READY, graph.stats, datetime.now(UTC)
     repo.commit_sha, repo.pipeline_version = commit, PIPELINE_VERSION
-    repo.changes_summary = summary
+    repo.changes_summary, repo.scanning_started_at = summary, None
     session.commit()
     return graph
