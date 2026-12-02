@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OpsPlanRequest, PlanRequestStatus } from "../../api/types";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -35,23 +35,33 @@ export function OpsPlanRequestsPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Đổi bộ lọc nhanh: huỷ request cũ để kết quả của bộ lọc trước không ghi đè bộ lọc hiện tại.
+  const inflight = useRef<AbortController | null>(null);
+
   const load = useCallback(async (which: Filter) => {
+    inflight.current?.abort();
+    const ctrl = new AbortController();
+    inflight.current = ctrl;
     setBusy(true);
     try {
-      const data = await opsFetch<OpsPlanRequest[]>(`/plan-requests?status=${which}`);
+      const data = await opsFetch<OpsPlanRequest[]>(`/plan-requests?status=${which}`, {
+        signal: ctrl.signal,
+      });
       setRows(data);
       setError(null);
     } catch (err) {
+      if (ctrl.signal.aborted) return; // đã có request mới hơn, nó tự quản trạng thái
       setRows(null);
       setError(errorText(err));
       if (err instanceof OpsApiError && err.status === 401) expire();
     } finally {
-      setBusy(false);
+      if (!ctrl.signal.aborted) setBusy(false);
     }
   }, [expire]);
 
   useEffect(() => {
     void load(filter);
+    return () => inflight.current?.abort();
   }, [filter, load]);
 
   async function decide(req: OpsPlanRequest, action: "approve" | "reject") {

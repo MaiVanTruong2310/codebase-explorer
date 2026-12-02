@@ -10,23 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&display=swap" />
-  <!-- Sửa nội dung script dưới đây thì phải cập nhật mã băm sha256 của nó trong
-       vercel.json (Content-Security-Policy), nếu không CSP sẽ chặn script này. -->
-  <script>
-    (function () {
-      try {
-        // Chưa chọn thì theo hệ điều hành; không xác định được thì dùng giao diện tối.
-        var raw = localStorage.getItem("ce.theme");
-        var t =
-          raw === "light" || raw === "dark"
-            ? raw
-            : window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
-              ? "light"
-              : "dark";
-        document.documentElement.setAttribute("data-theme", t);
-      } catch (_) { }
-    })();
-  </script>
+  <script src="/theme-init.js"></script>
 </head>
 
 <body>

@@ -20,7 +20,7 @@ from ...analysis.resolve.confidence import MEDIUM, rank
 from ...tenancy import RepoScope
 from ..models import Node
 from ._walk import CALLERS, descendants, walk
-from .rows import TEST_LIMITATIONS, NodeInfo, allowed_confidence, check_depth
+from .rows import TEST_LIMITATIONS, NodeInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
 
 DEFAULT_DEPTH = 5
@@ -73,7 +73,7 @@ def tests_for(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
     nodes = s.scalars(select(Node).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(sorted(best)),
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, sorted(best)),
         Node.kind.in_((FUNCTION, METHOD))))
     tests = [TestItem(info, *best[info.id]) for n in nodes
              if (info := NodeInfo.of(n)).is_test]

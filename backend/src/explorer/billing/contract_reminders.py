@@ -53,16 +53,31 @@ def _stage(contract: TenantContract, at: datetime) -> str | None:
 
 def sweep(db: Session, mailer: Mailer, at: datetime) -> SweepResult:
     """Gửi thư nhắc tới owner các công ty tới mốc. Đánh dấu đã gửi khi có ít nhất một thư đi
-    được; công ty không còn owner thì bỏ qua và thử lại lần chạy sau. Commit ở cuối."""
-    rows = db.execute(select(TenantContract, Tenant)
-                      .join(Tenant, Tenant.id == TenantContract.tenant_id)
-                      .where(Tenant.plan == "enterprise",
-                             TenantContract.ends_at.is_not(None))).all()
+    được; công ty không còn owner thì bỏ qua và thử lại lần chạy sau.
+
+    Mỗi hợp đồng xử lý trong giao dịch riêng: khoá dòng (FOR UPDATE SKIP LOCKED) rồi kiểm lại
+    mốc, gửi thư, đánh dấu và commit ngay. Hai lệnh sweep chạy chồng nhau không gửi trùng (lệnh
+    sau bỏ qua dòng đang bị khoá), và lỗi giữa vòng lặp không làm các hợp đồng đã gửi bị gửi lại
+    vì dấu đã được commit."""
+    ids = list(db.scalars(select(TenantContract.tenant_id)
+                          .join(Tenant, Tenant.id == TenantContract.tenant_id)
+                          .where(Tenant.plan == "enterprise",
+                                 TenantContract.ends_at.is_not(None))))
+    db.rollback()  # kết thúc giao dịch đọc; từng hợp đồng bắt đầu giao dịch riêng
     sent = companies = no_owner = 0
     base = get_settings().app_base_url.rstrip("/")
-    for contract, tenant in rows:
+    for tenant_id in ids:
+        row = db.execute(select(TenantContract, Tenant)
+                         .join(Tenant, Tenant.id == TenantContract.tenant_id)
+                         .where(TenantContract.tenant_id == tenant_id)
+                         .with_for_update(skip_locked=True, of=TenantContract)).first()
+        if row is None:  # đang được lệnh sweep khác xử lý
+            db.rollback()
+            continue
+        contract, tenant = row
         stage = _stage(contract, at)
         if stage is None or contract.ends_at is None:
+            db.rollback()
             continue
         owners = list(db.scalars(
             select(User.email).join(Membership, Membership.user_id == User.id)
@@ -70,8 +85,9 @@ def sweep(db: Session, mailer: Mailer, at: datetime) -> SweepResult:
                    Membership.is_active.is_(True), User.is_active.is_(True))))
         if not owners:
             no_owner += 1
+            db.rollback()
             continue
-        ends =contract.ends_at.strftime(_DATE)
+        ends = contract.ends_at.strftime(_DATE)
         locks = (contract.ends_at + timedelta(days=GRACE_DAYS)).strftime(_DATE)
         delivered = 0
         for email in owners:
@@ -81,6 +97,7 @@ def sweep(db: Session, mailer: Mailer, at: datetime) -> SweepResult:
                 delivered += 1
         if delivered == 0:
             log.warning("không gửi được thư nhắc hợp đồng cho %s", tenant.slug)
+            db.rollback()
             continue
         sent += delivered
         companies += 1
@@ -91,5 +108,5 @@ def sweep(db: Session, mailer: Mailer, at: datetime) -> SweepResult:
             contract.reminder_30_at = contract.reminder_30_at or at
         else:
             contract.reminder_30_at = at
-    db.commit()
+        db.commit()
     return SweepResult(sent=sent, companies=companies, skipped_no_owner=no_owner)

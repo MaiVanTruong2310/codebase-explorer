@@ -21,7 +21,7 @@ from ...analysis.kinds import CLASS, FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM
 from ...tenancy import RepoScope
 from ..models import Edge, Node
-from .rows import NodeInfo, allowed_confidence, is_test_file
+from .rows import NodeInfo, allowed_confidence, in_ids, is_test_file
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 200
@@ -135,7 +135,7 @@ def architecture(scope: RepoScope, min_confidence: str = MEDIUM,
         .group_by(Edge.source_id))}
     top = sorted(fan_in, key=lambda i: (-fan_in[i], i))
     nodes = {n.id: n for n in s.scalars(select(Node).where(
-        *mine_n, Node.id.in_(top), Node.kind.in_((FUNCTION, METHOD, CLASS))))}
+        *mine_n, in_ids(Node.id, top), Node.kind.in_((FUNCTION, METHOD, CLASS))))}
     # Bỏ code hỗ trợ test (fixture, hàm trong file test): fan-in của chúng chỉ nói test dùng
     # chung fixture. Fan-in của code sản phẩm vẫn tính cả lời gọi từ test.
     hotspots = [Hotspot(NodeInfo.of(nodes[i]), fan_in[i], fan_out.get(i, 0))

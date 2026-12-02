@@ -44,6 +44,7 @@ from ..auth_schemas import (
 from ..deps import (
     Account,
     AccountDep,
+    LimiterDep,
     MailerDep,
     Principal,
     SendLimitDep,
@@ -209,14 +210,22 @@ def onboarding(body: OnboardingIn, session: SessionDep, account: AccountDep) -> 
 
 @router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(body: PasswordChangeIn, request: Request, session: SessionDep,
-                    account: AccountDep, mailer: MailerDep) -> Response:
+                    account: AccountDep, mailer: MailerDep, limiter: LimiterDep) -> Response:
     """Đổi mật khẩu và thu hồi mọi phiên khác của user (giữ phiên hiện tại). Gửi thư báo tới
     email của tài khoản: nếu kẻ khác đang giữ phiên và đổi mật khẩu, chủ thật biết để đặt
     lại."""
     current = _require_session(account)
     user: User = account.user
+    # Kẻ giữ phiên (cookie bị đánh cắp) có thể dò mật khẩu hiện tại ở đây: đếm lần sai như đăng
+    # nhập, theo tài khoản và theo IP.
+    key, ip_key = f"pw:{user.id}", f"pw-ip:{client_ip(request)}"
+    if limiter.blocked(key, ip_key):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "nhập sai mật khẩu quá nhiều lần, thử lại sau ít phút")
     if not verify_password(user.password_hash, body.current_password):
+        limiter.fail(key, ip_key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "mật khẩu hiện tại không đúng")
+    limiter.reset(key)
     if user.must_change_password and body.new_password == body.current_password:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "mật khẩu mới phải khác mật khẩu tạm")

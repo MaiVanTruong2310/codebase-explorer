@@ -16,11 +16,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..store.models import AuthSession, Membership, Tenant, User
+from ..store.models import AuthSession, Membership, MfaChallenge, Tenant, User
 from .login_ips import normalize_ip, purge_expired
 from .tokens import hash_token, new_token
 
@@ -134,6 +134,10 @@ def revoke_by_token(db: Session, raw: str) -> None:
 
 
 def revoke_all(db: Session, user_id: uuid.UUID, *, keep: uuid.UUID | None = None) -> None:
+    """Thu hồi mọi phiên (trừ `keep`) và huỷ các bước chờ MFA đang mở: bước chờ tạo trước lúc đổi
+    hoặc đặt lại mật khẩu vẫn còn hạn vài phút và nếu giữ lại thì hoàn tất được
+    `/auth/mfa/verify` để mở phiên mới."""
+    db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user_id))
     stmt = (update(AuthSession)
             .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)))
     if keep is not None:

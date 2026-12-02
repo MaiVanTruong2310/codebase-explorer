@@ -49,6 +49,8 @@ interface ExplorerState {
   impactMinConfidence: Confidence;
 
   openRepo: (repoId: string | null) => void;
+  /** Về trạng thái ban đầu (đăng xuất, đổi người dùng hay workspace). */
+  reset: () => void;
   /** Chọn node; `view` đổi luôn tab trong cùng một lần cập nhật (một mục lịch sử). */
   select: (nodeId: string | null, view?: View) => void;
   toggle: (nodeId: string) => void;
@@ -58,19 +60,27 @@ interface ExplorerState {
   setImpact: (o: Partial<Pick<ExplorerState, "impactDepth" | "impactMinConfidence">>) => void;
 }
 
-export const useExplorer = create<ExplorerState>()((set) => ({
-  repoId: null,
-  nodeId: null,
-  view: "graph",
-  expanded: new Set(),
-  navIdx: 0,
-  navTrail: [],
-  graphDepth: 1,
-  graphMinConfidence: "low",
-  graphImports: false,
-  impactDepth: 5,
-  impactMinConfidence: "medium",
+/** Trạng thái ban đầu; hàm để mỗi lần có `Set` mới (không dùng chung giữa các lần reset). */
+function initialState() {
+  return {
+    repoId: null,
+    nodeId: null,
+    view: "graph" as View,
+    expanded: new Set<string>(),
+    navIdx: 0,
+    navTrail: [] as (NavEntry | null)[],
+    graphDepth: 1,
+    graphMinConfidence: "low" as Confidence,
+    graphImports: false,
+    impactDepth: 5,
+    impactMinConfidence: "medium" as Confidence,
+  };
+}
 
+export const useExplorer = create<ExplorerState>()((set) => ({
+  ...initialState(),
+
+  reset: () => set(initialState()),
   openRepo: (repoId) => set({ repoId, nodeId: null, expanded: new Set(), view: "graph" }),
   select: (nodeId, view) =>
     set((s) => {

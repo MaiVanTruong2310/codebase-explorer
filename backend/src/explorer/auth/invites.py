@@ -100,12 +100,23 @@ def find_pending(db: Session, raw_token: str) -> tuple[Invite, Tenant] | None:
     return row[0], row[1]
 
 
+def _lock_still_pending(db: Session, inv: Invite) -> None:
+    """Khoá dòng lời mời rồi kiểm lại còn hiệu lực. `find_pending` đọc không khoá, nên admin có
+    thể thu hồi giữa lúc đó và lúc nhận; không kiểm lại thì người được mời vẫn vào được. Khoá
+    cũng khiến `revoke_invite` đồng thời phải chờ rồi thấy `accepted_at` đã có và không thu hồi
+    được (trả False)."""
+    db.refresh(inv, with_for_update=True)
+    if invite_status(inv) != "pending":
+        raise AccountError("lời mời không còn hiệu lực")
+
+
 def accept_invite(db: Session, inv: Invite, *, name: str | None,
                   password: str | None) -> User:
     """Tạo tài khoản mới cho email của lời mời và thêm vào workspace. `password=None` khi
     chấp nhận qua GitHub/Google. Email đã có tài khoản thì phải đăng nhập rồi `join_invite`.
     `PlanLimitError` khi workspace đã hết seat (hạ gói sau khi mời)."""
     ensure_seat_available(db, inv.tenant_id, accepting=inv.id)
+    _lock_still_pending(db, inv)
     user = create_account(db, email=inv.email, name=name or inv.name, password=password)
     user.job_title = inv.job_title
     add_member(db, inv.tenant_id, user, inv.role)
@@ -131,6 +142,7 @@ def join_invite(db: Session, inv: Invite, user: User) -> None:
     if user.email_verified_at is None:
         raise AccountError(EMAIL_UNVERIFIED)
     ensure_seat_available(db, inv.tenant_id, accepting=inv.id)
+    _lock_still_pending(db, inv)
     add_member(db, inv.tenant_id, user, inv.role)
     _mark_accepted(db, inv, user, new_account=False)
 

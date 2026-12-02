@@ -270,3 +270,48 @@ def test_claim_strips_squatters_mfa_and_linked_identities(
     left = session.scalars(select(UserMfa).where(
         UserMfa.user_id == uuid.UUID(squat["id"]))).all()
     assert left == []
+
+
+def test_password_change_cancels_pending_mfa_challenge(
+        app_factory: Callable[[], TestClient], no_fallback: None, mfa_key: None,
+        clock: Clock) -> None:
+    """Bước chờ MFA tạo trước lúc đổi mật khẩu không được hoàn tất để mở phiên mới."""
+    c = app_factory()
+    register(c)
+    secret, _codes = enable_mfa(c, clock)
+    b = app_factory()
+    assert login(b).json()["mfa_required"] is True  # bước chờ đang mở, cookie nằm ở b
+    changed = c.post("/api/me/password", json={"current_password": PASSWORD,
+                                               "new_password": "mat-khau-moi-123"})
+    assert changed.status_code == 204, changed.text
+    res = b.post("/api/auth/mfa/verify", json={"code": clock.code(secret)})
+    assert res.status_code == 401, res.text
+    assert b.get("/api/me").status_code == 401
+
+
+def test_oauth_invite_waits_for_mfa(app_factory: Callable[[], TestClient],
+                                    github: FakeGitHub,  # noqa: F811
+                                    no_fallback: None, mfa_key: None, clock: Clock) -> None:
+    """Tài khoản bật MFA nhận lời mời qua GitHub: chưa thêm vào workspace chỉ với yếu tố thứ
+    nhất; link mời được mở lại sau khi qua bước nhập mã."""
+    admin = app_factory()
+    register(admin)
+    token = admin.post("/api/admin/invites",
+                       json={"email": "dev@acme.vn"}).json()["link"].rsplit("/", 1)[1]
+    github.add("d1", 3001, "dev", [("dev@acme.vn", True)])
+    c = app_factory()
+    _location(github_flow(c, "d1"))  # tạo tài khoản bằng GitHub, chưa nhận lời mời
+    setup = c.post("/api/me/mfa/setup", json={})
+    secret = setup.json()["secret"]
+    assert c.post("/api/me/mfa/enable", json={"code": clock.code(secret)}).status_code == 200
+    clock.tick()
+
+    b = app_factory()
+    loc = _location(github_flow(b, "d1", invite=token))
+    assert loc.path == "/login" and loc.params["mfa"] == "github"
+    assert loc.params["invite"] == "after_mfa"
+    ok = b.post("/api/auth/mfa/verify", json={"code": clock.code(secret)})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["tenant_id"] is None  # chưa vào workspace nào
+    assert b.get(f"/api/invites/{token}").status_code == 200  # lời mời vẫn còn hiệu lực
+

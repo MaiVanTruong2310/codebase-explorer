@@ -743,3 +743,40 @@ def test_missing_profile_info_is_asked_again_on_login(
     again = app_factory()
     res = again.post("/api/auth/login", json={"email": "cu@acme.vn", "password": PASSWORD})
     assert res.json()["onboarding"] is None
+
+
+def test_accepting_a_revoked_invite_is_refused(app_factory: Callable[[], TestClient],
+                                               no_fallback: None, session: Session) -> None:
+    """Admin thu hồi lời mời giữa lúc `find_pending` đọc và lúc nhận: nhận phải khoá dòng và
+    kiểm lại, không thêm người vào workspace."""
+    from explorer.auth.accounts import AccountError
+    from explorer.auth.invites import accept_invite, find_pending
+
+    admin = app_factory()
+    register(admin)
+    created = admin.post("/api/admin/invites", json={"email": "dev@acme.vn"}).json()
+    token = created["link"].rsplit("/", 1)[1]
+    found = find_pending(session, token)
+    assert found is not None
+    inv, _tenant = found  # đã đọc lúc còn hiệu lực
+    assert admin.delete(f"/api/admin/invites/{created['id']}").status_code == 204
+    with pytest.raises(AccountError, match="không còn hiệu lực"):
+        accept_invite(session, inv, name="Dev", password=PASSWORD)
+    session.rollback()
+
+
+
+def test_password_change_is_rate_limited(app_factory: Callable[[], TestClient],
+                                         no_fallback: None,
+                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """Giữ phiên đánh cắp không dò được mật khẩu hiện tại bằng cách gọi đổi mật khẩu liên tục."""
+    c = app_factory()
+    register(c)
+    monkeypatch.setattr(c.app.state.login_limiter, "_max", 3)  # type: ignore[attr-defined]
+    for _ in range(3):
+        bad = c.post("/api/me/password", json={"current_password": "sai-mat-khau-1",
+                                               "new_password": "mat-khau-moi-123"})
+        assert bad.status_code == 400
+    blocked = c.post("/api/me/password", json={"current_password": PASSWORD,
+                                               "new_password": "mat-khau-moi-123"})
+    assert blocked.status_code == 429

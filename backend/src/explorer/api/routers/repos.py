@@ -19,9 +19,9 @@ from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
 from ...github import app_auth
-from ...github.installations import find_repo_access, has_installation
+from ...github.installations import find_repo_access, has_active_installation
 from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
-from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
+from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess, Tenant
 from ...store.queries import children, scan_updates
 from ...store.queries.scan_updates import MAX_ITEMS as MAX_SCAN_CHANGES
 from ...tenancy import (
@@ -92,6 +92,7 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "đường dẫn không phải thư mục")
     path = path.resolve()
     name = body.name or path.name
+    _reserve_repo_slot(session, ctx, plan)
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, str(path))
     repo.access_mode = default_access_mode(admin.tenant.plan)
@@ -129,7 +130,7 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
     installation_id: int | None = None
     github_repo_id: int | None = None
     private = False
-    if get_settings().github_connect_enforced and not has_installation(session, ctx.tenant_id):
+    if get_settings().github_connect_enforced and not has_active_installation(session, ctx.tenant_id):
         raise HTTPException(status.HTTP_409_CONFLICT, GITHUB_NOT_CONNECTED)
     if app is not None:
         found = find_repo_access(session, app, ctx.tenant_id, source.owner, source.name)
@@ -141,6 +142,7 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
                                                     Repo.github_repo_id == info.id)):
                 raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm")
     name = body.name or source.name
+    _reserve_repo_slot(session, ctx, plan)
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref)
     repo.github_installation_id, repo.github_repo_id = installation_id, github_repo_id
@@ -152,6 +154,15 @@ def default_access_mode(plan: str) -> str:
     """Chế độ quyền của repo mới. Enterprise mặc định `manual` (không ai ngoài owner/admin
     thấy cho tới khi được cấp, trực tiếp hoặc qua nhóm); các gói khác `tenant`."""
     return "manual" if plan == "enterprise" else "tenant"
+
+
+def _reserve_repo_slot(session: Session, ctx: TenantContext, plan: PlanLimits) -> None:
+    """Giữ chỗ cho repo mới: khoá dòng `tenants` rồi đếm lại và kiểm hạn mức, trong cùng giao
+    dịch với việc tạo repo (khoá giữ tới commit). Chỉ đếm không khoá thì nhiều request thêm repo
+    song song cùng thấy "còn chỗ" và vượt hạn mức. Gọi SAU các lời gọi mạng (GitHub API) để
+    không giữ khoá trong lúc chờ."""
+    session.scalar(select(Tenant.id).where(Tenant.id == ctx.tenant_id).with_for_update())
+    check_new_repo(plan, count_repos(session, ctx))
 
 
 def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:

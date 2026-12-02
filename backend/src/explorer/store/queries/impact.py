@@ -22,7 +22,7 @@ from ...analysis.resolve.confidence import MEDIUM
 from ...tenancy import RepoScope
 from ..models import Node, Ref
 from ._walk import CALLERS, descendants, walk
-from .rows import NodeInfo, RefInfo, allowed_confidence, check_depth
+from .rows import NodeInfo, RefInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
 
 DEFAULT_DEPTH = 5
@@ -67,7 +67,7 @@ def impact(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
     # Quét lại có thể ghi đồ thị mới giữa hai truy vấn: id có trong cạnh nhưng không còn trong
     # bảng node thì bỏ qua (`if i in nodes`) thay vì làm cả request lỗi 500.
     nodes = {n.id: n for n in s.scalars(select(Node).where(
-        Node.tenant_id == t, Node.repo_id == r, Node.id.in_(affected_ids)))}
+        Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, affected_ids)))}
     affected = sorted((ImpactItem(NodeInfo.of(nodes[i]), distances[i]) for i in affected_ids if i in nodes),
                       key=lambda item: (item.distance, item.node.id))
     refs = s.scalars(select(Ref).where(Ref.tenant_id == t, Ref.repo_id == r,

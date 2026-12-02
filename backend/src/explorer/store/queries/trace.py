@@ -32,7 +32,7 @@ from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
 from ..models import Edge, Node
 from ._walk import CALLEES, CALLERS, descendants, walk
-from .rows import EdgeInfo, NodeInfo, allowed_confidence, check_depth
+from .rows import EdgeInfo, NodeInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
 
 DEFAULT_DEPTH = 5
@@ -96,7 +96,7 @@ def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
     candidates = s.scalars(select(Edge).where(
         Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_(kinds + reverse),
-        Edge.source_id.in_(on_path), Edge.target_id.in_(on_path),
+        in_ids(Edge.source_id, on_path), in_ids(Edge.target_id, on_path),
         or_(Edge.confidence.is_(None), Edge.confidence.in_(confidence)),
     ).order_by(Edge.source_id, Edge.target_id, Edge.kind))
 
@@ -126,7 +126,7 @@ def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT
     steps = {(a, b) for path in found for a, b in pairwise(path)}
     used = sorted({v for path in found for v in path})
     nodes = s.scalars(select(Node).where(Node.tenant_id == t, Node.repo_id == r,
-                                         Node.id.in_(used)).order_by(Node.id))
+                                         in_ids(Node.id, used)).order_by(Node.id))
     return Trace(source, target, length, found, [NodeInfo.of(n) for n in nodes],
                  [EdgeInfo.of(e) for e in forward if step(e) in steps],
                  truncated, depth, min_confidence)
