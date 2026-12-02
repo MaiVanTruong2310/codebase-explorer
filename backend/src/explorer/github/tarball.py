@@ -11,7 +11,7 @@ An toàn khi giải nén:
 - chỉ giải nén file và thư mục thường; bỏ symlink, hardlink, thiết bị;
 - bỏ entry có đường dẫn tuyệt đối hoặc chứa `..` (zip-slip), và dùng thêm `filter="data"`
   của `tarfile` (Python 3.12) làm lớp chặn thứ hai;
-- giới hạn dung lượng tải về và tổng dung lượng sau giải nén (chặn tar bomb);
+- giới hạn dung lượng tải về, tổng dung lượng sau giải nén và số entry (chặn tar bomb);
 - thư mục tạm bị xoá khi ra khỏi `fetch_snapshot`, kể cả khi lỗi.
 """
 
@@ -34,6 +34,9 @@ USER_AGENT = "codebase-explorer"
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 # Tỷ lệ tối đa giữa dung lượng sau giải nén và dung lượng tarball cho phép.
 MAX_EXPANSION = 10
+# Số entry tối đa trong tarball. Tar chứa hàng triệu entry rỗng vẫn qua được giới hạn dung
+# lượng nhưng làm cạn inode/RAM; tính cả entry bị bỏ qua vì vẫn tốn công đọc.
+MAX_MEMBERS = 200_000
 
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 _REF = re.compile(r"[A-Za-z0-9_./-]{1,200}")
@@ -159,7 +162,9 @@ def safe_extract(archive: Path, target: Path, max_extracted_bytes: int) -> Path:
         with tarfile.open(archive, "r:gz") as tar:
             members: list[tarfile.TarInfo] = []
             total = 0
-            for member in tar:
+            for count, member in enumerate(tar, start=1):
+                if count > MAX_MEMBERS:
+                    raise GitHubSourceError("repo có quá nhiều file")
                 if not (member.isfile() or member.isdir()):
                     continue
                 path = PurePosixPath(member.name)
