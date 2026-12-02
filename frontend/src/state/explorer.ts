@@ -94,6 +94,16 @@ export const useExplorer = create<ExplorerState>()((set) => ({
   setImpact: (o) => set(o),
 }));
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function safeDecode(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null; // chuỗi % sai: decodeURIComponent ném URIError
+  }
+}
+
 /** Đồng bộ repo, node, view với URL hash để tải lại trang hay chia sẻ link vẫn giữ chỗ.
  *  Dạng: #/repo/<id>?node=<id>&view=impact */
 export function syncWithHash(): () => void {
@@ -110,7 +120,12 @@ export function syncWithHash(): () => void {
         return;
       }
       const params = new URLSearchParams(match[2] ?? "");
-      const repoId = decodeURIComponent(match[1]);
+      const repoId = safeDecode(match[1]);
+      if (repoId === null || !UUID_RE.test(repoId)) {
+        // Hash không phải id repo hợp lệ (gõ tay, link hỏng hoặc cố ý): bỏ qua, không gọi API.
+        if (state.repoId !== null) state.openRepo(null);
+        return;
+      }
       if (state.repoId !== repoId) state.openRepo(repoId);
       const node = params.get("node");
       const view: View = parseView(params.get("view"));

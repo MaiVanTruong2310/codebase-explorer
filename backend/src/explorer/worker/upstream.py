@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
+
 from ..analysis.discover.git_head import read_head_commit
 from ..github import app_auth
 from ..github.tarball import GitHubSourceError, make_client, parse_github_url, resolve_commit
@@ -45,8 +47,12 @@ def check_upstream(repo: Repo) -> Upstream:
             with make_client() as client:
                 sha = resolve_commit(client, parse_github_url(repo.source_url),
                                      repo.source_ref or "HEAD", token)
-        except GitHubSourceError as exc:
+        except GitHubSourceError as exc:  # gồm GitHubAppError (installation hỏng, hết quyền)
             return Upstream("github", None, now, str(exc))
+        except httpx.HTTPError as exc:
+            # Mất mạng, hết thời gian chờ, GitHub trả 5xx: "không biết" chứ không phải 500 cho
+            # người đang mở repo. Chỉ ghi loại lỗi, không ghi URL (có thể kèm token).
+            return Upstream("github", None, now, f"không hỏi được GitHub ({type(exc).__name__})")
         return Upstream("github", sha, now)
     if repo.source_path:
         return Upstream("local", read_head_commit(Path(repo.source_path)), now)

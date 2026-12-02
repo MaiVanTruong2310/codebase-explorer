@@ -91,7 +91,11 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
                                          settings.email_max_per_ip_hour, 3600)
     app.state.upstream = UpstreamCache()
     app.state.dns = doh_resolver(settings.dns_doh_url)  # test thay bằng bản giả
-    if settings.dev_auth_fallback:
+    if settings.dev_auth_fallback and not settings.is_local:
+        log.error("DEV_AUTH_FALLBACK=true nhưng APP_BASE_URL không phải máy cục bộ: tài khoản "
+                  "test bị VÔ HIỆU (mọi request không cookie trả 401). Đặt DEV_AUTH_FALLBACK="
+                  "false để bỏ cảnh báo này.")
+    elif settings.dev_auth_fallback:
         log.warning("DEV_AUTH_FALLBACK đang bật: request không có cookie chạy dưới tài khoản "
                     "test. Tắt khi triển khai.")
 

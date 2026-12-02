@@ -79,7 +79,7 @@ def get_account(request: Request, session: SessionDep) -> Account:
         if active is None:
             raise _unauthorized()
         return Account(active.user, active.session, active.tenant, active.membership)
-    if not get_settings().dev_auth_fallback:
+    if not get_settings().dev_fallback_active:
         raise _unauthorized()
     ctx = dev_context(session)
     user = session.get(User, ctx.user_id)

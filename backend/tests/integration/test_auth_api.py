@@ -159,6 +159,22 @@ def test_without_cookie(app_factory: Callable[[], TestClient],
     assert res.status_code == 401  # cookie sai không lùi về tài khoản test
 
 
+def test_dev_fallback_is_off_on_public_deployment(
+        app_factory: Callable[[], TestClient], monkeypatch: pytest.MonkeyPatch,
+        session: Session) -> None:
+    """Quên tắt DEV_AUTH_FALLBACK trên máy chủ công khai không được mở cửa vào tài khoản test."""
+    from explorer.store.seed import ensure_dev_account
+    ensure_dev_account(session)
+    session.commit()
+    c = app_factory()
+    assert c.get("/api/me").status_code == 200  # máy cục bộ: vẫn dùng được
+    settings = get_settings()
+    monkeypatch.setattr(settings, "app_base_url", "https://app.example.com")
+    monkeypatch.setattr(settings, "dev_auth_fallback", True)
+    assert c.get("/api/me").status_code == 401
+    assert c.get("/api/repos").status_code == 401
+
+
 def test_login_rate_limit(app_factory: Callable[[], TestClient], no_fallback: None,
                           monkeypatch: pytest.MonkeyPatch) -> None:
     c = app_factory()

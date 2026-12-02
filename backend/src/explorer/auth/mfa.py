@@ -170,7 +170,7 @@ def _key() -> bytes | None:
         if len(key) != 32:
             raise ValueError("MFA_ENCRYPTION_KEY phải là 32 byte dạng base64")
         return key
-    return _DEV_KEY if settings.dev_auth_fallback else None
+    return _DEV_KEY if settings.dev_fallback_active else None
 
 
 def is_available() -> bool:
