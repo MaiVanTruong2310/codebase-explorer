@@ -600,6 +600,9 @@ class Repo(Base):
     error: Mapped[str | None] = mapped_column(Text)
     stats: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Lúc một lần quét chiếm repo (worker/scan_orchestrator.py::_claim). Có giá trị khi
+    # status = 'scanning'; quá STALE_AFTER thì coi là tiến trình quét đã chết và cho chiếm lại.
+    scanning_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Đồ thị hiện có được dựng từ commit nào (None nếu thư mục không phải repo git) và bởi
     # phiên bản pipeline nào. Cho biết kết quả truy vấn mô tả mã nguồn ở thời điểm nào.
     commit_sha: Mapped[str | None] = mapped_column(String(64))

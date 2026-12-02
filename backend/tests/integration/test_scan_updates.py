@@ -148,3 +148,34 @@ def test_no_update_blocks_developer(app_factory: Callable[[], TestClient], no_fa
     assert res.status_code == 409 and "chưa có bản mới" in res.json()["detail"]
     # Owner/admin vẫn quét được.
     assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
+
+
+def test_scan_claim_is_atomic_and_expires(app_factory: Callable[[], TestClient],
+                                          no_fallback: None, tmp_path: Path,
+                                          write_repo: RepoWriter, session: Session) -> None:
+    """Repo đang được quét (lượt chiếm còn mới) thì lượt khác bị 409 và không đụng vào trạng
+    thái; lượt chiếm quá hạn (tiến trình chết) thì quét lại được."""
+    from datetime import timedelta
+
+    from explorer.worker.scan_orchestrator import SCANNING, STALE_AFTER
+
+    admin = app_factory()
+    register(admin, email="owner@acme.vn")
+    root = write_repo(tmp_path / "proj", V1)
+    rid = admin.post("/api/repos", json={"path": str(root)}).json()["id"]
+
+    repo = session.get(Repo, uuid.UUID(rid))
+    assert repo is not None
+    started = datetime.now(UTC)
+    repo.status, repo.scanning_started_at = SCANNING, started
+    session.commit()
+    res = admin.post(f"/api/repos/{rid}/scan")
+    assert res.status_code == 409, res.text
+    session.expire_all()
+    assert repo.status == SCANNING and repo.scanning_started_at == started  # lượt kia còn nguyên
+
+    repo.scanning_started_at = started - STALE_AFTER - timedelta(minutes=1)
+    session.commit()
+    assert admin.post(f"/api/repos/{rid}/scan").status_code == 200
+    session.expire_all()
+    assert repo.status == "ready" and repo.scanning_started_at is None

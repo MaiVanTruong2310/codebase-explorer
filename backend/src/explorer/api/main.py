@@ -26,6 +26,7 @@ from ..github.tarball import GitHubSourceError
 from ..mail import make_mailer
 from ..ops.maintenance import MaintenanceCache
 from ..store.db import make_engine, make_session_factory
+from ..worker.scan_orchestrator import ScanInProgressError
 from ..worker.upstream import UpstreamCache
 from .access_gate import BasicAuthGate
 from .hardening import configure_app_logging, install_log_redaction, no_store_headers
@@ -137,6 +138,10 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
                 else status.HTTP_409_CONFLICT if exc.code == "mfa_already_enabled"
                 else status.HTTP_400_BAD_REQUEST)
         return JSONResponse({"detail": str(exc), "code": exc.code}, code)
+
+    @app.exception_handler(ScanInProgressError)
+    async def scan_in_progress(_request: Request, exc: ScanInProgressError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_409_CONFLICT)
 
     @app.exception_handler(RepoTooLargeError)
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:
