@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from test_auth_api import PASSWORD, invite_and_accept, register
@@ -21,7 +22,7 @@ from explorer.billing.contract_reminders import sweep
 from explorer.billing.contracts import GRACE_DAYS, contract_status
 from explorer.core.config import get_settings
 from explorer.ops.keys import hash_key
-from explorer.store.models import AuthSession, TenantContract
+from explorer.store.models import AuthSession, Tenant, TenantContract, TenantPolicy
 
 Factory = Callable[[], TestClient]
 KEY = "khoa-operator-dung-cho-test-1234567890"
@@ -138,6 +139,13 @@ def test_company_can_require_mfa(app_factory: Factory, no_fallback: None, ops: N
     invite_and_accept(owner, dev, "dev@acme.vn")
     assert owner.get("/api/admin/policy").json()["members_without_mfa"] == 2
 
+    # Người bật chính sách phải đã bật MFA, nếu không chính họ bị chặn và không tắt lại được.
+    refused = owner.put("/api/admin/policy", json={"require_mfa": True})
+    assert refused.status_code == 409
+    setup = owner.post("/api/me/mfa/setup", json={"password": NEW_PASSWORD})
+    assert owner.post("/api/me/mfa/enable",
+                      json={"code": clock.code(setup.json()["secret"])}).status_code == 200
+    clock.tick()
     res = owner.put("/api/admin/policy", json={"require_mfa": True})
     assert res.status_code == 200 and res.json()["require_mfa"] is True
     # Chưa bật MFA thì chưa dùng được workspace, nhưng vẫn thấy lý do và tự thiết lập được.
@@ -152,15 +160,41 @@ def test_company_can_require_mfa(app_factory: Factory, no_fallback: None, ops: N
     assert dev.get("/api/repos").status_code == 200
     assert dev.get("/api/me").json()["mfa_setup_required"] is False
 
-    # Owner cũng bị áp dụng: chặn cho tới khi bật MFA.
-    assert owner.get("/api/repos").status_code == 403
-    clock.tick()
-    setup = owner.post("/api/me/mfa/setup", json={"password": NEW_PASSWORD})
-    assert owner.post("/api/me/mfa/enable",
-                      json={"code": clock.code(setup.json()["secret"])}).status_code == 200
     assert owner.get("/api/admin/policy").json()["members_without_mfa"] == 0
     actions = [e["action"] for e in owner.get("/api/admin/audit").json()["items"]]
     assert "workspace.policy_changed" in actions
+
+
+def test_require_mfa_refused_when_server_has_no_mfa(app_factory: Factory, no_fallback: None,
+                                                    ops: None,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """Máy chủ chưa có MFA_ENCRYPTION_KEY: không ai bật được MFA, nên không cho bật bắt buộc
+    (nếu không cả công ty bị khoá, kể cả owner)."""
+    monkeypatch.setattr(get_settings(), "mfa_encryption_key", SecretStr(""))
+    owner = _activate(app_factory, _company(app_factory()))
+    res = owner.put("/api/admin/policy", json={"require_mfa": True})
+    assert res.status_code == 400
+    assert owner.get("/api/repos").status_code == 200
+    # Chính sách đã bật từ lúc máy chủ còn hỗ trợ, rồi khoá bị gỡ: không khoá cả công ty.
+    factory =owner.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as db:
+        tenant = db.scalar(select(Tenant))
+        assert tenant is not None
+        db.add(TenantPolicy(tenant_id=tenant.id, require_mfa=True))
+        db.commit()
+    assert owner.get("/api/repos").status_code == 200
+    assert owner.get("/api/me").json()["mfa_setup_required"] is False
+
+
+def test_owner_cannot_downgrade_enterprise(app_factory: Factory, no_fallback: None,
+                                           ops: None) -> None:
+    """Hạ gói làm mất hợp đồng, khoá hết hạn và chính sách; chỉ Operator đổi được."""
+    owner = _activate(app_factory, _company(app_factory()))
+    for plan in ("teams", "pro", "starter"):
+        res = owner.put("/api/tenant/plan", json={"plan": plan})
+        assert res.status_code == 403, plan
+    assert owner.get("/api/tenant/plan").json()["plan"] == "enterprise"
+    assert owner.put("/api/tenant/plan", json={"plan": "enterprise"}).status_code == 200
 
 
 # --- Hạn phiên ---
