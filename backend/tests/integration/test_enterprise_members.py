@@ -13,13 +13,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_auth_api import register
+from test_auth_api import FakeGitHub, _location, github, github_flow, register  # noqa: F401
 from test_enterprise_company import NEW_PASSWORD, OPS, _activate, _company, _login
 
 from explorer.auth.workspaces import WorkspaceError, add_member
 from explorer.core.config import get_settings
 from explorer.ops.keys import hash_key
-from explorer.store.models import AuditEvent, User
+from explorer.store.models import AuditEvent, User, UserIdentity
 
 Factory = Callable[[], TestClient]
 KEY = "khoa-operator-dung-cho-test-1234567890"
@@ -175,3 +175,20 @@ def test_company_delete_is_operator_only(app_factory: Factory, no_fallback: None
     deleted = session.scalars(select(AuditEvent.action)
                               .where(AuditEvent.action == "platform.tenant_deleted")).all()
     assert len(deleted) == 1
+
+
+def test_managed_account_cannot_be_claimed_through_oauth(
+        app_factory: Factory, github: FakeGitHub, no_fallback: None,  # noqa: F811
+        ops: None, session: Session) -> None:
+    """Tài khoản do công ty cấp chưa xác minh email theo thiết kế, nhưng không được nhận lại
+    qua GitHub/Google như tài khoản cá nhân bị chiếm chỗ: không gắn danh tính cá nhân, không
+    xoá mật khẩu do công ty quản lý."""
+    owner = _activate(app_factory, _company(app_factory()))
+    github.add("m", 7001, "chu-gh", [("owner@acme.vn", True)])
+    loc = _location(github_flow(app_factory(), "m"))
+    assert loc.path == "/login" and loc.params["error"] == "managed_no_link"
+    # Tài khoản còn nguyên: mật khẩu dùng được, chưa có danh tính GitHub nào.
+    assert owner.get("/api/me").json()["github_login"] is None
+    assert _login(app_factory(), "owner@acme.vn", NEW_PASSWORD).status_code == 200
+    session.expire_all()
+    assert session.scalars(select(UserIdentity)).all() == []

@@ -568,6 +568,8 @@ const OAUTH_ERRORS: Record<string, string> = {
   email_exists:
     "Email này đã có tài khoản. Đăng nhập bằng mật khẩu, rồi liên kết trong phần cài đặt tài khoản.",
   account_disabled: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace.",
+  managed_no_link:
+    "Tài khoản do công ty cấp chỉ đăng nhập bằng email và mật khẩu, không dùng GitHub hay Google cá nhân.",
   invite_invalid: "Lời mời không còn hiệu lực.",
   invite_email_mismatch: "Email của tài khoản này không trùng email được mời.",
   invite_seat_limit:
