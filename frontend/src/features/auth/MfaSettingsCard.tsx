@@ -101,7 +101,7 @@ export function MfaSettingsCard() {
       setStatus(st);
       setHasPassword(me.has_password);
       setLoadError(null);
-      if (me.auth === "session") applyRemoteSession(me, session?.remember ?? true);
+      if (me.auth === "session") applyRemoteSession(me);
     } catch (err) {
       setLoadError(errorText(err));
     }

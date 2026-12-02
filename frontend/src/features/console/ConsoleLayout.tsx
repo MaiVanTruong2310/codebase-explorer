@@ -19,7 +19,7 @@ import {
   UsersIcon,
 } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
-import { WORKSPACE_ROLE_LABEL, currentUserOf, useAuthStore } from "../auth/authStore";
+import { WORKSPACE_ROLE_LABEL, isWorkspaceManager, useAuthStore } from "../auth/authStore";
 import { authApi } from "../auth/remoteAuth";
 import { useTenantPlan } from "../plan/plan";
 import { useThemeStore } from "../auth/themeStore";
@@ -167,9 +167,6 @@ export function ConsoleLayout({
   const { pathname, search, navigate } = useRouter();
   const session = useAuthStore((s) => s.session);
   const logout = useAuthStore((s) => s.logout);
-  const refreshSession = useAuthStore((s) => s.refreshSession);
-  // Vai trò và trạng thái lấy từ hồ sơ người dùng: admin có thể vừa đổi ở tab khác.
-  const me = useAuthStore((s) => currentUserOf(s));
   const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const [navOpen, setNavOpen] = useState(false);
@@ -192,39 +189,24 @@ export function ConsoleLayout({
     setNavOpen(false);
   }, [pathname, search]);
 
-  // Đồng bộ phiên với hồ sơ (vai trò mới, hoặc tài khoản đã bị vô hiệu hoá thì đăng xuất).
-  useEffect(() => {
-    refreshSession();
-  }, [refreshSession, me?.role, me?.isActive]);
-
-  // Tài khoản do admin tạo với mật khẩu tạm: bắt đổi mật khẩu trước khi dùng console.
-  const mustChangePassword = me?.mustChangePassword === true;
-  const onSecurityTab =
-    pathname === CONSOLE_PATHS.settings && new URLSearchParams(search).get("tab") === "security";
-  useEffect(() => {
-    if (mustChangePassword && !onSecurityTab) {
-      navigate(`${CONSOLE_PATHS.settings}?tab=security`, { replace: true });
-    }
-  }, [mustChangePassword, onSecurityTab, navigate]);
-
-  // Tài khoản công ty (phiên thật) đang dùng mật khẩu tạm: backend chặn API workspace, nên thay
-  // nội dung bằng màn đặt mật khẩu mới thay vì để các trang báo lỗi 403.
-  const isRemote = session?.source === "api";
+  // Tài khoản công ty đang dùng mật khẩu tạm: backend chặn API workspace, nên thay nội dung
+  // bằng màn đặt mật khẩu mới thay vì để các trang báo lỗi 403.
+  const isAdmin = isWorkspaceManager(session?.workspaceRole);
   const flags = useQuery({
     queryKey: ["me", "flags", session?.userId],
     queryFn: authApi.meFlags,
-    enabled: isRemote,
+    enabled: session !== null,
     staleTime: 0,
     // Màn bắt buộc MFA: kiểm tra lại định kỳ để tự vào workspace ngay khi bật xong.
     refetchInterval: (query) => (query.state.data?.mfa_setup_required ? 4000 : false),
   });
-  const forcePassword = isRemote && flags.data?.must_change_password === true;
-  const contractState = isRemote ? flags.data?.contract_state : null;
+  const forcePassword = flags.data?.must_change_password === true;
+  const contractState = flags.data?.contract_state ?? null;
   const contractEndsAt = flags.data?.contract_ends_at ?? null;
-  const forceMfa = isRemote && flags.data?.mfa_setup_required === true;
+  const forceMfa = flags.data?.mfa_setup_required === true;
   const planId = useTenantPlan().data?.plan;
   // Chưa biết loại tài khoản (đang tải) thì ẩn luôn, tránh chớp banner với tài khoản công ty.
-  const hideVerify = isRemote && (flags.data === undefined || flags.data.account_kind === "managed");
+  const hideVerify = flags.data === undefined || flags.data.account_kind === "managed";
   let content: ReactNode = children;
   if (forcePassword) {
     content = <ForcedPasswordChange onDone={() => void flags.refetch()} />;
@@ -306,11 +288,7 @@ export function ConsoleLayout({
             <span className="ce-console-user-text">
               <strong>{session.name}</strong>
               <span>
-                {session.workspaceRole
-                  ? WORKSPACE_ROLE_LABEL[session.workspaceRole]
-                  : (me?.role ?? session.role) === "admin"
-                    ? "Admin"
-                    : "Developer"}
+                {session.workspaceRole ? WORKSPACE_ROLE_LABEL[session.workspaceRole] : "Chưa có workspace"}
               </span>
             </span>
             <button
@@ -334,7 +312,7 @@ export function ConsoleLayout({
             <div key={group.title} className="ce-console-nav-group">
               <p className="ce-console-nav-title">{group.title}</p>
               {group.items
-                .filter((item) => !item.adminOnly || me?.role === "admin")
+                .filter((item) => !item.adminOnly || isAdmin)
                 .filter((item) => !item.enterpriseOnly || planId === "enterprise")
                 .map((item) => (
                 <Link

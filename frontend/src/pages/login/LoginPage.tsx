@@ -99,9 +99,9 @@ export function LoginPage() {
   const [useRecovery, setUseRecovery] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // Ô chỉ đọc tới khi người dùng bấm vào: trình duyệt không tự điền tài khoản đã lưu lúc mở
-  // trang (Chromium bỏ qua autocomplete="off" ở form đăng nhập), ô trống và hiện placeholder.
-  const [autofillGuard, setAutofillGuard] = useState(true);
+  // Ô email và mật khẩu khai báo autocomplete="username"/"current-password" để trình duyệt
+  // hoặc trình quản lý mật khẩu đề nghị lưu và tự điền. Trang không tự lưu mật khẩu ở đâu cả.
+  // "Ghi nhớ": phiên giữ 3 ngày; bỏ chọn thì cookie mất khi đóng trình duyệt (tối đa 12 giờ).
   const [remember, setRemember] = useState(true);
   const [otp, setOtp] = useState("");
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
@@ -183,7 +183,7 @@ export function LoginPage() {
           focusField("login-otp");
           return;
         }
-        const s = applyRemoteSession(res, remember);
+        const s = applyRemoteSession(res);
         toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
         finishLogin(res);
       })
@@ -218,7 +218,7 @@ export function LoginPage() {
     authApi
       .verifyMfa(useRecovery ? { recovery_code: otp.trim() } : { code: otp.trim() })
       .then((me) => {
-        const s = applyRemoteSession(me, remember);
+        const s = applyRemoteSession(me);
         toast.success("Đăng nhập thành công", `Chào mừng ${s.name}`);
         finishLogin(me);
       })
@@ -313,11 +313,10 @@ export function LoginPage() {
                       <InputField
                         id="login-email"
                         label="Email công việc"
+                        name="username"
                         type="email"
-                        autoComplete="off"
+                        autoComplete="username"
                         placeholder="ten@congty.com"
-                        readOnly={autofillGuard}
-                        onFocus={() => setAutofillGuard(false)}
                         required
                         leftIcon={<MailIcon size={16} />}
                         value={email}
@@ -338,11 +337,10 @@ export function LoginPage() {
                       <InputField
                         id="login-password"
                         label="Mật khẩu"
+                        name="password"
                         type="password"
-                        autoComplete="off"
+                        autoComplete="current-password"
                         placeholder="Nhập mật khẩu"
-                        readOnly={autofillGuard}
-                        onFocus={() => setAutofillGuard(false)}
                         required
                         leftIcon={<LockIcon size={16} />}
                         value={password}
@@ -371,7 +369,7 @@ export function LoginPage() {
                             checked={remember}
                             onChange={(e) => setRemember(e.target.checked)}
                           />
-                          <span>Ghi nhớ phiên đăng nhập</span>
+                          <span>Ghi nhớ đăng nhập trong 3 ngày</span>
                         </label>
                         <Link to="/forgot-password" className="ce-link-accent">
                           Quên mật khẩu?

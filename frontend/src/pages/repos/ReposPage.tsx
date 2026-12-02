@@ -6,7 +6,7 @@ import { filesByLanguage } from "../../api/languages";
 import type { Repo } from "../../api/types";
 import { ErrorBox, Spinner } from "../../components/common";
 import { TopBar } from "../../components/TopBar";
-import { canViewRepo, currentUserOf, useAuthStore } from "../../features/auth/authStore";
+import { isWorkspaceManager, useAuthStore } from "../../features/auth/authStore";
 import {
   ConnectSourceCard,
   GitHubRepoPicker,
@@ -16,8 +16,8 @@ import {
 import { useExplorer } from "../../state/explorer";
 
 /**
- * Danh sách repo trong console. Admin thấy mọi repo và thêm được repo mới; developer chỉ
- * thấy repo admin đã cấp quyền (repoAccess) và không thêm hay quét repo.
+ * Danh sách repo trong console. Admin thấy mọi repo và thêm được repo mới; người khác chỉ
+ * thấy repo được cấp quyền (máy chủ lọc) và không thêm repo.
  *
  * Bắt buộc liên kết GitHub (docs/design/github-private-repos-plan.md), theo `GET /github/status`:
  * - `connect_required`: thay ô thêm repo bằng bước "Kết nối nguồn code" (GitHub, hoặc tải thư
@@ -29,11 +29,9 @@ import { useExplorer } from "../../state/explorer";
 export function ReposPage() {
   const repos = useQuery({ queryKey: ["repos"], queryFn: api.repos });
   const openRepo = useExplorer((s) => s.openRepo);
-  const session = useAuthStore((s) => s.session);
-  const users = useAuthStore((s) => s.users);
-  const repoAccess = useAuthStore((s) => s.repoAccess);
-  const isAdmin = currentUserOf({ session, users })?.role === "admin";
-  const visible = (repos.data ?? []).filter((r) => canViewRepo({ session, users, repoAccess }, r.id));
+  const isAdmin = useAuthStore((s) => isWorkspaceManager(s.session?.workspaceRole));
+  // Máy chủ chỉ trả repo người này được xem (auth/rbac.py).
+  const visible = repos.data ?? [];
   const github = useGitHubStatus();
   const notice = useGitHubReturnNotice();
   const gh = github.data;

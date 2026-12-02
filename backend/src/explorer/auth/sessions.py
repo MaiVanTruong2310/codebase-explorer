@@ -2,6 +2,12 @@
 
 Cookie chứa token gốc; bảng `sessions` chỉ lưu SHA-256 của token. Thu hồi phiên (đăng xuất,
 đổi mật khẩu, admin vô hiệu hoá user) có hiệu lực ngay ở request kế tiếp.
+
+Hạn phiên tính tuyệt đối từ lúc đăng nhập, không gia hạn theo hoạt động: tối đa
+`session_ttl_days` (mặc định 3 ngày) khi chọn ghi nhớ, `session_short_ttl_hours` khi không.
+Quá hạn phải đăng nhập lại, và tài khoản bật xác thực 2 lớp phải nhập mã lại. Giới hạn theo
+`created_at` áp cả cho phiên tạo khi hạn còn dài hơn (trước đây 30 ngày). Workspace Enterprise
+có thể đặt hạn ngắn hơn (auth/policy.py).
 """
 
 from __future__ import annotations
@@ -36,6 +42,11 @@ class ActiveSession:
 
 def now() -> datetime:
     return datetime.now(UTC)
+
+
+def _oldest_allowed(at: datetime) -> datetime:
+    """Phiên tạo trước mốc này đã quá thời hạn tối đa, dù `expires_at` còn xa hơn."""
+    return at - timedelta(days=get_settings().session_ttl_days)
 
 
 def create_session(db: Session, user: User, *, remember: bool, user_agent: str | None,
@@ -80,7 +91,8 @@ def resolve_session(db: Session, raw: str, ip: str | None = None) -> ActiveSessi
         select(AuthSession, User)
         .join(User, User.id == AuthSession.user_id)
         .where(AuthSession.token_hash == hash_token(raw), AuthSession.revoked_at.is_(None),
-               AuthSession.expires_at > t, User.is_active.is_(True))
+               AuthSession.expires_at > t, AuthSession.created_at > _oldest_allowed(t),
+               User.is_active.is_(True))
     ).first()
     if row is None:
         return None
@@ -130,8 +142,10 @@ def revoke_all(db: Session, user_id: uuid.UUID, *, keep: uuid.UUID | None = None
 
 
 def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:
+    t = now()
     return list(db.scalars(select(AuthSession)
                            .where(AuthSession.user_id == user_id,
                                   AuthSession.revoked_at.is_(None),
-                                  AuthSession.expires_at > now())
+                                  AuthSession.expires_at > t,
+                                  AuthSession.created_at > _oldest_allowed(t))
                            .order_by(AuthSession.last_seen_at.desc())))

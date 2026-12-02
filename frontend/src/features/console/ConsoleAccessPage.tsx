@@ -198,7 +198,7 @@ function GroupCard({
 }
 
 export function ConsoleAccessPage() {
-  const isRemote = useAuthStore((s) => s.session?.source === "api");
+  const isRemote = useAuthStore((s) => s.session !== null);
   const plan = useTenantPlan();
   const isEnterprise = plan.data?.plan === "enterprise";
   const client = useQueryClient();

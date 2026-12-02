@@ -66,7 +66,9 @@ class Settings(BaseSettings):
     # Trang tài liệu API (/docs, /openapi.json). Để trống: chỉ bật khi app_base_url là máy
     # cục bộ, nên bản triển khai tự tắt (không lộ danh sách endpoint). Đặt true/false để ép.
     api_docs_enabled: bool | None = None
-    session_ttl_days: int = 30
+    # Thời hạn tối đa của phiên "ghi nhớ đăng nhập", tính từ lúc đăng nhập (không gia hạn).
+    # Quá hạn phải đăng nhập lại và nhập mã xác thực 2 lớp nếu tài khoản đã bật.
+    session_ttl_days: int = 3
     # Phiên khi người dùng bỏ chọn "ghi nhớ đăng nhập": cookie mất khi đóng trình duyệt.
     session_short_ttl_hours: int = 12
     invite_ttl_days: int = 7

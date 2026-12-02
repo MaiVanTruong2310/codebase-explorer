@@ -69,7 +69,7 @@ export function WelcomePage() {
           navigate("/login?returnTo=%2Fwelcome", { replace: true });
           return;
         }
-        applyRemoteSession(data, useAuthStore.getState().session?.remember ?? true);
+        applyRemoteSession(data);
         if (!data.onboarding) {
           // Đã hoàn tất từ trước (hoặc tài khoản không cần bước này): vào thẳng console,
           // hoặc tới bước kết nối GitHub nếu workspace chưa kết nối.
@@ -135,7 +135,7 @@ export function WelcomePage() {
         acceptTerms: agreed,
       })
       .then((data) => {
-        const s = applyRemoteSession(data, useAuthStore.getState().session?.remember ?? true);
+        const s = applyRemoteSession(data);
         toast.success("Đã lưu hồ sơ", `${s.tenantName} (@${s.tenantSlug})`);
         navigate(withGitHubConnectStep(data, target), { replace: true });
       })
@@ -143,7 +143,7 @@ export function WelcomePage() {
         if (err instanceof ApiError && err.status === 409) {
           // Đã hoàn tất ở tab khác: nạp lại hồ sơ rồi vào console.
           void authApi.me().then((data) => {
-            applyRemoteSession(data, true);
+            applyRemoteSession(data);
             navigate(withGitHubConnectStep(data, target), { replace: true });
           });
           return;

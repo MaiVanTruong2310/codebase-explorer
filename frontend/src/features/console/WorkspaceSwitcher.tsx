@@ -13,7 +13,6 @@ import { CONSOLE_PATHS } from "./consolePaths";
  * workspace mới. Chuyển workspace đổi `sessions.tenant_id` ở backend rồi nạp lại hồ sơ;
  * App xoá bộ đệm dữ liệu khi tenantId đổi.
  *
- * Phiên demo (không qua backend) chỉ hiện tên workspace, không có danh sách.
  */
 export function WorkspaceSwitcher() {
   const session = useAuthStore((s) => s.session);
@@ -23,12 +22,11 @@ export function WorkspaceSwitcher() {
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const isRemote = session?.source === "api";
 
   const list = useQuery({
     queryKey: ["workspaces", session?.userId],
     queryFn: authApi.workspaces,
-    enabled: isRemote && open,
+    enabled: open,
     staleTime: 10_000,
   });
 
@@ -58,14 +56,6 @@ export function WorkspaceSwitcher() {
     </>
   );
 
-  if (!isRemote) {
-    return (
-      <span className="ce-console-workspace" title={`Workspace @${session.tenantSlug}`}>
-        {label}
-      </span>
-    );
-  }
-
   function choose(id: string, current: boolean) {
     if (current) {
       setOpen(false);
@@ -75,7 +65,7 @@ export function WorkspaceSwitcher() {
     authApi
       .switchWorkspace(id)
       .then((me) => {
-        const s = applyRemoteSession(me, useAuthStore.getState().session?.remember ?? true);
+        const s = applyRemoteSession(me);
         void client.invalidateQueries({ queryKey: ["workspaces"] });
         toast.success("Đã chuyển workspace", s.tenantName);
         setOpen(false);
