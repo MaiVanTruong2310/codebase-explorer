@@ -23,6 +23,7 @@ import { Link } from "../../app/router";
 import { TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 import { CONSOLE_PATHS } from "./consolePaths";
 import { CredentialList, ProvisionMembersCard } from "./ProvisionMembersCard";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /**
  * Thành viên của workspace đang chọn, dữ liệu thật từ backend (/api/admin/users, /invites),
@@ -181,7 +182,7 @@ export function RemoteMembersPage() {
         <ProvisionMembersCard seatsFull={seatsFull} onChanged={refresh} />
       ) : null}
       {/* Chưa biết gói thì chưa vẽ form mời, tránh chớp form lời mời ở workspace Enterprise. */}
-      {plan.data === undefined ? <p className="ce-text-muted-sm">Đang tải...</p> : null}
+      {plan.data === undefined ? <p className="ce-text-muted-sm"><SnowflakeLoader size={16} /> Đang tải...</p> : null}
       {reissued ? (
         <CredentialList items={[reissued]} onClose={() => setReissued(null)} />
       ) : null}
@@ -311,7 +312,7 @@ export function RemoteMembersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {members.isLoading ? <p className="ce-text-muted-sm">Đang tải...</p> : null}
+          {members.isLoading ? <p className="ce-text-muted-sm"><SnowflakeLoader size={16} /> Đang tải...</p> : null}
           {members.isError ? (
             <p className="ce-field-error" role="alert">
               {apiErrorMessage(members.error)}

@@ -11,6 +11,7 @@ import {
   baseName,
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /** Hai danh sách file lân cận: phụ thuộc vào (outgoing) và được phụ thuộc bởi (incoming). */
 export function FileNeighborsView({ repoId, node }: { repoId: string; node: NodeInfo }) {
@@ -35,7 +36,7 @@ export function FileNeighborsView({ repoId, node }: { repoId: string; node: Node
           onChange={setMinConfidence}
         />
         <span className="spacer" />
-        {isFetching && <span className="spinner-dot" aria-label="Đang tải" />}
+        {isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
 
       {error ? (

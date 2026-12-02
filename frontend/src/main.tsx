@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/site.css";
 import "./styles/scrollbars.css";
+import "./styles/loader.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -632,7 +632,13 @@ export function useAuthProviders(): AuthProviders | null {
  * Chỉ gọi khi trình duyệt đang giữ phiên "api" hoặc vừa quay về từ OAuth (`?login=`), để
  * khách xem trang công khai hay Demo Sandbox không phát sinh request /api nào.
  */
-export function useRemoteSessionSync(): void {
+export function useRemoteSessionSync(): boolean {
+  // true trong lúc đang hỏi máy chủ về phiên: để App hiện màn chờ thay vì chớp trang đăng nhập.
+  const [syncing, setSyncing] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const fromOAuth = new URLSearchParams(window.location.search).has("login");
+    return useAuthStore.getState().session?.source === "api" || fromOAuth;
+  });
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const fromOAuth = params.has("login");
@@ -654,6 +660,11 @@ export function useRemoteSessionSync(): void {
         if (err instanceof ApiError && err.status === 401) {
           useAuthStore.getState().clearRemoteSession();
         }
-      });
+      })
+      .finally(() => setSyncing(false));
+    // Máy chủ không trả lời thì không giữ màn chờ mãi.
+    const giveUp = window.setTimeout(() => setSyncing(false), 8000);
+    return () => window.clearTimeout(giveUp);
   }, []);
+  return syncing;
 }

@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { EyeIcon, EyeOffIcon } from "../../components/ui/Icons";
 import { toast } from "../../components/ui/Toast";
 import { type LoginIps, apiErrorMessage, authApi } from "./remoteAuth";
+import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /**
  * Thẻ "Phiên đăng nhập và IP" cho phiên thật (session.source = "api"), dữ liệu từ
@@ -103,7 +104,7 @@ export function LoginIpsCard() {
             Không tải được danh sách phiên: {error}
           </p>
         ) : !data ? (
-          <p className="ce-text-muted-sm">Đang tải...</p>
+          <p className="ce-text-muted-sm"><SnowflakeLoader size={16} /> Đang tải...</p>
         ) : (
           <div className="site-stack site-stack--sm">
             {data.can_toggle ? (
