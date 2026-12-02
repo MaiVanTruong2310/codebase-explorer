@@ -18,6 +18,7 @@ from ...auth.rbac import can_rescan, is_admin, repo_role_of
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...core.plans import PlanLimits, check_new_repo
+from ...github import app_auth
 from ...github.installations import find_repo_access, has_installation
 from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
 from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
@@ -228,6 +229,9 @@ def rescan(request: Request, scope: ScopeDep, session: SessionDep, principal: Pr
             status.HTTP_403_FORBIDDEN,
             "cần vai trò developer, hoặc quyền maintainer trên repo này"
             if plan.members_can_rescan else "cần quyền maintainer trên repo này")
+    # Workspace đã ngắt kết nối GitHub thì không quét lại được, và báo trước khi đổi trạng thái
+    # repo hay gọi GitHub (kể cả khi kết quả kiểm commit đang nằm trong bộ đệm).
+    app_auth.ensure_repo_access(session, scope.repo)
     if not is_admin(ctx):
         _check_member_rescan(scope.repo, upstream.get(scope.repo))
     scan_repo(session, scope, _scan_limits(plan))
@@ -260,10 +264,11 @@ def _check_member_rescan(repo: Repo, up: Upstream) -> None:
 
 
 @router.get("/{repo_id}/updates")
-def updates(scope: ScopeDep, upstream: UpstreamDep) -> RepoUpdatesOut:
+def updates(scope: ScopeDep, session: SessionDep, upstream: UpstreamDep) -> RepoUpdatesOut:
     """Nguồn của repo có commit mới hơn đồ thị đang có không. Kết quả được giữ vài phút cho
     mỗi repo (worker/upstream.py), nên gọi khi mở repo không tốn lượt gọi GitHub mỗi lần."""
     repo = scope.repo
+    app_auth.ensure_repo_access(session, repo)
     up = upstream.get(repo)
     has_update = None if up.latest is None else up.latest != repo.commit_sha
     return RepoUpdatesOut(source=up.source, current_commit=repo.commit_sha,

@@ -224,4 +224,4 @@ def code(scope: ScopeDep, node: str = NodeParam) -> CodeOut:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "node MCP là node ảo, không có code")
     start = info.line or 1
     end = None if info.qualname is None else info.end_line
-    return CodeOut.model_validate(read_code(scope.repo, info.path, start, end))
+    return CodeOut.model_validate(read_code(scope.session, scope.repo, info.path, start, end))

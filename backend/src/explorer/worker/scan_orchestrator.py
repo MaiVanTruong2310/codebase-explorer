@@ -29,12 +29,13 @@ FAILED = "failed"
 SCANNING = "scanning"
 
 
-def _analyze_source(repo: Repo, limits: ScanLimits | None) -> tuple[Graph, str | None]:
+def _analyze_source(session: Session, repo: Repo,
+                    limits: ScanLimits | None) -> tuple[Graph, str | None]:
     """(đồ thị, commit đã quét) của nguồn của `repo`."""
     if repo.source_url:
         with fetch_snapshot(repo.source_url, repo.source_ref,
                             get_settings().github_max_tarball_bytes,
-                            token=app_auth.token_for_repo(repo)) as snapshot:
+                            token=app_auth.token_for_repo(session, repo)) as snapshot:
             return analyze(snapshot.root, repo.name, limits), snapshot.commit_sha
     if not repo.source_path:
         raise NotADirectoryError("repo chưa có nguồn")
@@ -54,7 +55,7 @@ def scan_repo(session: Session, scope: RepoScope, limits: ScanLimits | None = No
     repo.status, repo.error = SCANNING, None
     session.commit()
     try:
-        graph, commit = _analyze_source(repo, limits)
+        graph, commit = _analyze_source(session, repo, limits)
         # Chụp đồ thị cũ trước khi ghi đè để biết node nào thêm, sửa, xoá (scan_changes.py).
         previous = snapshot(scope)
         write_graph(scope, graph)

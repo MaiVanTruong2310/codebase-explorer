@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
 from ..analysis.discover.code_reader import CodeSlice, read_lines, slice_lines
 from ..core.errors import NotFoundError
 from ..github import app_auth
@@ -16,12 +18,12 @@ from ..github.contents import fetch_file
 from ..store.models import Repo
 
 
-def read_code(repo: Repo, rel_path: str, start: int, end: int | None) -> CodeSlice:
+def read_code(db: Session, repo: Repo, rel_path: str, start: int, end: int | None) -> CodeSlice:
     if repo.source_url:
         if not repo.commit_sha:
             raise NotFoundError("file")  # chưa quét xong lần nào
         data = fetch_file(repo.source_url, repo.commit_sha, rel_path,
-                          token=app_auth.token_for_repo(repo))
+                          token=app_auth.token_for_repo(db, repo))
         return slice_lines(data, rel_path, start, end)
     if not repo.source_path:
         raise NotFoundError("file")

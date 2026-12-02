@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from test_auth_api import FakeGitHub, github_flow, invite_and_accept, register
 
+from explorer.api import code_source
 from explorer.api.routers import auth as auth_router
 from explorer.auth.github import GitHubOAuth
 from explorer.core.config import Settings, get_settings
@@ -32,6 +34,7 @@ from explorer.github.app_auth import (
 from explorer.github.tarball import Snapshot
 from explorer.github.webhook_verify import signature
 from explorer.worker import scan_orchestrator
+from explorer.worker.upstream import Upstream, UpstreamCache
 
 RepoWriter = Callable[[Path, dict[str, str]], Path]
 SHA = "c" * 40
@@ -182,6 +185,70 @@ def test_private_repo_listed_added_and_scanned_with_token(
     assert [r["added_repo_id"] for r in listed["repos"]] == [None, repo["id"]]
 
 
+def test_disconnect_revokes_private_repo_access(
+        app_factory: Callable[[], TestClient], gh: tuple[FakeGitHub, FakeApp],
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, write_repo: RepoWriter) -> None:
+    """Ngắt kết nối GitHub thì không đọc code, không kiểm commit, không quét lại repo private
+    nữa, dù App vẫn cài trên GitHub và xin được token. Kết nối lại thì dùng được ngay."""
+    oauth, app = gh
+    c = app_factory()
+    register(c)
+    oauth.add("k3", 88, "me", [("me@example.com", True)])
+    app.by_user["tok-k3"] = [_user_inst(81, 88, "me")]
+    app.repos[81] = [InstallationRepo(id=601, owner="me", name="secret", private=True,
+                                      default_branch="main")]
+    assert connect(c, "k3", step="authorize").params["github"] == "connected"
+
+    src = write_repo(tmp_path / "src", {"a.py": "def f():\n    return 1\n"})
+    scans: list[str | None] = []
+
+    @contextmanager
+    def fake_snapshot(url: str, ref: str | None, max_bytes: int, client: Any = None,
+                      token: str | None = None) -> Iterator[Snapshot]:
+        scans.append(token)
+        yield Snapshot(src, SHA)
+
+    monkeypatch.setattr(scan_orchestrator, "fetch_snapshot", fake_snapshot)
+    monkeypatch.setattr(code_source, "fetch_file",
+                        lambda url, sha, path, token=None: b"def f():\n    return 1\n")
+    c.app.state.upstream = UpstreamCache(  # type: ignore[attr-defined]
+        checker=lambda repo: Upstream("github", SHA, datetime.now(UTC)))
+    repo = c.post("/api/repos/github", json={"url": "https://github.com/me/secret"}).json()
+    rid = repo["id"]
+    assert scans == ["inst-81"]
+    assert c.get(f"/api/repos/{rid}/code", params={"node": "a.py"}).status_code == 200
+    assert c.get(f"/api/repos/{rid}/updates").status_code == 200
+
+    assert c.delete("/api/github/installations/81").status_code == 204
+    assert app.forgotten == [81]  # không còn workspace nào dùng: bỏ token đang cache
+    for res in (c.get(f"/api/repos/{rid}/code", params={"node": "a.py"}),
+                c.get(f"/api/repos/{rid}/updates"), c.post(f"/api/repos/{rid}/scan")):
+        assert res.status_code == 409, res.text
+        assert "ngắt kết nối GitHub" in res.json()["detail"]
+    assert scans == ["inst-81"]  # không xin token hay tải mã nguồn thêm lần nào
+    # Đồ thị đã quét vẫn xem được, và trạng thái repo không bị đổi sang failed.
+    assert c.get(f"/api/repos/{rid}/tree").status_code == 200
+    assert c.get(f"/api/repos/{rid}").json()["status"] == "ready"
+
+    # Kết nối lại: dùng được ngay (repo vẫn giữ liên kết tới installation).
+    assert connect(c, "k3", step="authorize").params["github"] == "connected"
+    assert c.get(f"/api/repos/{rid}/code", params={"node": "a.py"}).status_code == 200
+    assert c.post(f"/api/repos/{rid}/scan").status_code == 200
+
+    # Installation bị tạm ngưng (webhook) cũng chặn như vậy, bỏ tạm ngưng thì mở lại.
+    def hook(action: str) -> None:
+        body = json.dumps({"action": action, "installation": {"id": 81}}).encode()
+        res = c.post("/api/github/webhook", content=body, headers={
+            "X-GitHub-Event": "installation",
+            "X-Hub-Signature-256": signature(WEBHOOK_SECRET.encode(), body)})
+        assert res.status_code == 204
+
+    hook("suspend")
+    assert c.get(f"/api/repos/{rid}/code", params={"node": "a.py"}).status_code == 409
+    hook("unsuspend")
+    assert c.get(f"/api/repos/{rid}/code", params={"node": "a.py"}).status_code == 200
+
+
 def test_install_rejects_github_account_of_someone_else(
         app_factory: Callable[[], TestClient], gh: tuple[FakeGitHub, FakeApp]) -> None:
     oauth, app = gh
@@ -222,7 +289,7 @@ def test_disconnect_and_webhook_uninstall(app_factory: Callable[[], TestClient],
                 headers={"X-GitHub-Event": "installation",
                          "X-Hub-Signature-256": signature(WEBHOOK_SECRET.encode(), body)})
     assert ok.status_code == 204
-    assert app.forgotten == [91]
+    assert app.forgotten == [90, 91]  # ngắt kết nối (90) và webhook gỡ App (91) đều bỏ token cache
     status = c.get("/api/github/status").json()
     assert status["installations"] == [] and status["connect_required"]
     actions = [e["action"] for e in c.get("/api/admin/audit").json()["items"]]

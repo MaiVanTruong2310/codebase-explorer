@@ -21,6 +21,7 @@ from ..billing.plan_requests import PlanRequestError
 from ..billing.pricing import PricingError
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
+from ..github.app_auth import InstallationNotLinkedError
 from ..github.tarball import GitHubSourceError
 from ..mail import make_mailer
 from ..ops.maintenance import MaintenanceCache
@@ -136,6 +137,11 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     @app.exception_handler(RepoTooLargeError)
     async def too_large(_request: Request, exc: RepoTooLargeError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+    @app.exception_handler(InstallationNotLinkedError)
+    async def github_not_linked(_request: Request,
+                                exc: InstallationNotLinkedError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status.HTTP_409_CONFLICT)
 
     @app.exception_handler(GitHubSourceError)
     async def github_source(_request: Request, exc: GitHubSourceError) -> JSONResponse:

@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
+from sqlalchemy import select
 
 from ...auth.audit import record
 from ...auth.rbac import is_admin
@@ -24,6 +25,7 @@ from ...github.installations import (
     tenant_installations,
 )
 from ...github.webhook_verify import verify_signature
+from ...store.models import GitHubInstallation
 from ..deps import AdminDep, PrincipalDep, SessionDep, client_ip
 from ..schemas import GitHubInstallationOut, GitHubRepoOut, GitHubReposOut, GitHubStatusOut
 from .auth import GitHubAppDep
@@ -87,9 +89,10 @@ def github_repos(session: SessionDep, admin: AdminDep, app: GitHubAppDep) -> Git
 @router.delete("/github/installations/{installation_id}",
                status_code=status.HTTP_204_NO_CONTENT)
 def disconnect(installation_id: int, request: Request, session: SessionDep,
-               admin: AdminDep) -> Response:
-    """Gỡ installation khỏi workspace (không gỡ App trên GitHub). Repo đã quét vẫn xem được
-    nhưng không quét lại được cho tới khi kết nối lại."""
+               admin: AdminDep, app: GitHubAppDep) -> Response:
+    """Gỡ installation khỏi workspace (không gỡ App trên GitHub). Đồ thị của repo đã quét vẫn
+    xem được; đọc code, kiểm commit mới và quét lại trả 409 cho tới khi kết nối lại
+    (`app_auth.ensure_repo_access`)."""
     rows = remove_installation(session, installation_id, admin.tenant.id)
     if not rows:
         raise NotFoundError("installation")
@@ -97,6 +100,10 @@ def disconnect(installation_id: int, request: Request, session: SessionDep,
            details={"account": rows[0].account_login, "installation": installation_id,
                     "reason": "workspace"}, ip=client_ip(request))
     session.commit()
+    if app is not None and not session.scalar(
+            select(GitHubInstallation.installation_id)
+            .where(GitHubInstallation.installation_id == installation_id).limit(1)):
+        app.forget(installation_id)  # không còn workspace nào dùng: bỏ token đang cache
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
