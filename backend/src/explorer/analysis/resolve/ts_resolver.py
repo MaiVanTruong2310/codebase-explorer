@@ -246,9 +246,11 @@ class TsIndex:
         if f is None or depth > MAX_REEXPORT_DEPTH or key in seen:
             return Target(_NONE, reason=UNKNOWN_EXPORT)
         seen = seen | {key}
-        for e in f.exports:
-            if e.exported != name or e.exported == NAMESPACE:
-                continue
+        # Export value trước export chỉ là kiểu cùng tên (`export type { Foo } from "./types"`
+        # rồi `export { Foo } from "./impl"`); không có value thì mới theo export kiểu.
+        named = sorted((e for e in f.exports if e.exported == name and e.exported != NAMESPACE),
+                       key=lambda e: e.type_only)
+        for e in named:
             if e.specifier is None:
                 if e.local is None:
                     return Target(_VALUE, reason=VALUE_EXPORT)
@@ -268,18 +270,22 @@ class TsIndex:
             return whole if name == DEFAULT else self.member(whole, name, depth + 1, seen)
         if name == DEFAULT:  # `export *` không mang theo default
             return Target(_NONE, reason=UNKNOWN_EXPORT)
-        external: Target | None = None
+        # `export *`: định nghĩa trong repo thắng. Nhánh chỉ dẫn ra ngoài (`a.ts` có
+        # `export * from "npm-pkg"`) chỉ là dự phòng, không chặn các `export *` đứng sau.
+        fallback: Target | None = None
         for e in f.exports:
             if e.exported != NAMESPACE or e.specifier is None:
                 continue
             mod = self.modules.resolve(rel_path, e.specifier)
             if mod.kind == IN_REPO:
                 found = self.export_target(mod.path, name, depth + 1, seen)
-                if found.kind not in (_NONE,):
+                if found.kind in (_EXT, _MISSING):
+                    fallback = fallback or found
+                elif found.kind != _NONE:
                     return found
-            elif mod.kind != MISSING and external is None:
-                external = Target(_EXT, package=mod.package)
-        return external or Target(_NONE, reason=UNKNOWN_EXPORT)
+            elif mod.kind != MISSING and fallback is None:
+                fallback = Target(_EXT, package=mod.package)
+        return fallback or Target(_NONE, reason=UNKNOWN_EXPORT)
 
     def local_target(self, rel_path: str, local: str, depth: int = 0,
                      seen: frozenset[tuple[str, str]] = frozenset()) -> Target:
@@ -297,6 +303,10 @@ class TsIndex:
             if imp.imported == NAMESPACE:
                 return self.module_value(mod.path, depth + 1, seen)
             return self.export_target(mod.path, imp.imported or DEFAULT, depth + 1, seen)
+        timp = f.type_bindings.get(local)
+        if timp is not None and timp.type_only:
+            # `import type { Repo } from "./a"; export type { Repo }`: re-export kiểu.
+            return self.import_target(rel_path, timp)
         return Target(_VALUE, reason=VALUE_EXPORT)
 
     # --- thành viên và kế thừa -------------------------------------------------------------
@@ -402,16 +412,23 @@ class TsIndex:
 
     def implementers(self, interface: Target) -> list[tuple[str, str]]:
         """Class trong repo ghi `implements` interface này, hoặc một interface con của nó
-        (`interface B extends A` + `class C implements B` là cài đặt của A)."""
+        (`interface B extends A` + `class C implements B` là cài đặt của A), cùng mọi lớp con
+        của các class đó (`abstract class BaseRepo implements Repo` + `class PgRepo extends
+        BaseRepo`: PgRepo cũng là cài đặt của Repo)."""
         if self._implementers is None:
             direct: dict[tuple[str, str], list[tuple[str, str]]] = {}
             children: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            subclasses: dict[tuple[str, str], list[tuple[str, str]]] = {}
             for (rel_path, qual), d in self.defs.items():
                 if d.form == F_CLASS:
                     for name in d.implements:
                         t = self.type_target(rel_path, d, name)
                         if t.kind == _DEF:
                             direct.setdefault((t.file, t.qual), []).append((rel_path, qual))
+                    for name in d.extends:
+                        t = self.type_target(rel_path, d, name)
+                        if t.kind == _DEF and (t.file, t.qual) != (rel_path, qual):
+                            subclasses.setdefault((t.file, t.qual), []).append((rel_path, qual))
                 elif d.form == F_INTERFACE:
                     for name in d.extends:
                         t = self.type_target(rel_path, d, name)
@@ -429,6 +446,10 @@ class TsIndex:
                         if child not in seen:
                             seen.add(child)
                             todo.append(child)
+                i = 0
+                while i < len(out):  # lớp con của các class cài đặt, theo chiều rộng
+                    out.extend(c for c in subclasses.get(out[i], []) if c not in out)
+                    i += 1
                 found[key] = out
             self._implementers = found
         return self._implementers.get((interface.file, interface.qual), [])

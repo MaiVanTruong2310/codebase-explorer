@@ -46,6 +46,22 @@ _FIXTURE_DECORATORS = frozenset({
 CONFTEST = "conftest.py"
 
 
+def _short(decorator: str) -> str:
+    return decorator.rsplit(".", 1)[-1]
+
+
+def _starts_chain(decorators: list[str]) -> bool:
+    """Bản đầu của một hàm có thể được định nghĩa tiếp: `@property`, `@overload`."""
+    return any(_short(d) in ("property", "cached_property", "overload") for d in decorators)
+
+
+def _continues_chain(decorators: list[str]) -> bool:
+    """Bản định nghĩa lại là phần tiếp của cùng một hàm: setter/deleter của property,
+    `@overload` khác, hoặc thân thật (không decorator) sau chuỗi `@overload`."""
+    return not decorators or any(
+        _short(d) in ("setter", "deleter", "getter", "overload") for d in decorators)
+
+
 class PythonLanguage:
     name = PYTHON
     extensions = frozenset({".py"})
@@ -93,14 +109,25 @@ class _PythonGraph:
         self.module_file.setdefault(fr.module_id, fr.rel_path)
         local = self.local_defs.setdefault(fr.rel_path, {})
         prefix = len(fr.module_id) + 1
+        # Định nghĩa lại cùng tên trong cùng phạm vi (`@property` + setter, `@overload` + thân
+        # thật) là một node: giữ thông tin của bản đầu, nhưng khoảng dòng phủ mọi bản để đoạn
+        # code hiển thị và hash thân hàm gồm cả setter và thân thật.
+        last_end: dict[str, int] = {}
+        chain: dict[str, bool] = {}  # bản đầu là property hoặc @overload
+        for d in fr.definitions:
+            if d.id not in last_end:
+                last_end[d.id] = d.end_line
+                chain[d.id] = _starts_chain(d.decorators)
+            elif chain[d.id] and _continues_chain(d.decorators):
+                last_end[d.id] = max(last_end[d.id], d.end_line)
         for d in fr.definitions:
             if d.id in local:
-                continue  # định nghĩa lại cùng tên trong cùng phạm vi: giữ cái đầu
+                continue
             qualname = d.id[prefix:]
             node_id = def_node_id(fr.rel_path, qualname)
             parent_id = fr.rel_path if d.parent_id == fr.module_id else local[d.parent_id]
             self.b.add_node(Node(node_id, d.kind, d.name, fr.rel_path, parent_id,
-                                 qualname=qualname, line=d.line, end_line=d.end_line,
+                                 qualname=qualname, line=d.line, end_line=last_end[d.id],
                                  decorators=list(d.decorators)))
             local[d.id] = node_id
             self.def_node.setdefault(d.id, node_id)

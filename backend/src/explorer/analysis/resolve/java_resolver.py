@@ -141,6 +141,11 @@ def type_node_id(file: JavaFile, jt: JavaType) -> str:
 _NO_LOCALS: dict[str, Local] = {}
 
 
+def signature(params: list[str]) -> tuple[str, ...]:
+    """Chữ ký để so ghi đè: `String...` và `String[]` là cùng kiểu tham số."""
+    return tuple(p[:-3] + "[]" if p.endswith("...") else p for p in params)
+
+
 def _arity_ok(m: JavaMethod, argc: int) -> bool:
     n = len(m.params)
     if m.varargs:
@@ -160,9 +165,18 @@ _WIDENING = {
     "long": {"float", "double"},
     "float": {"double"},
 }
-# Kiểu final của JDK (không có lớp con), và các kiểu cha của chúng.
-_FINAL_SUPERS = frozenset({"Object", "Serializable", "Comparable", "CharSequence", "Number",
-                           "Constable", "ConstantDesc"})
+# Kiểu final của JDK (không có lớp con) và các kiểu cha của từng kiểu: `String` không truyền
+# được cho `Number`, `Integer` không truyền được cho `CharSequence`.
+_COMMON_SUPERS = frozenset({"Object", "Serializable", "Comparable", "Constable"})
+_NUMBER_SUPERS = _COMMON_SUPERS | {"Number", "ConstantDesc"}
+_FINAL_SUPERS: dict[str, frozenset[str]] = {
+    "String": _COMMON_SUPERS | {"CharSequence", "ConstantDesc"},
+    "Class": frozenset({"Object", "Serializable", "Type", "GenericDeclaration",
+                        "AnnotatedElement", "Constable"}),
+    "Boolean": _COMMON_SUPERS,
+    "Character": _COMMON_SUPERS,
+    **{b: _NUMBER_SUPERS for b in ("Byte", "Short", "Integer", "Long", "Float", "Double")},
+}
 _FINAL = frozenset({"String", "Class", *_BOXED, *_BOXED.values()})
 
 
@@ -173,6 +187,23 @@ class ArgType:
     simple: str
     info: TypeInfo | None = None
     has_external_ancestor: bool = True
+
+
+def _exact(param: str, arg: ArgType | None, type_params: frozenset[str],
+           ancestors: set[str]) -> bool:
+    """Đối số chắc chắn truyền được cho tham số (không chỉ "có thể"): cùng tên kiểu, đóng/mở
+    hộp hoặc nới kiểu nguyên thủy, hoặc tham số là tổ tiên trong repo của kiểu đối số."""
+    if arg is None:
+        return False
+    p = param.removesuffix("...")
+    a = arg.simple
+    if a == p or p in type_params or p == "Object":
+        return True
+    if a in _FINAL:
+        if _BOXED.get(a) == p or _UNBOXED.get(a) == p or p in _WIDENING.get(a, ()):
+            return True
+        return p in _FINAL_SUPERS.get(_BOXED.get(a, a), frozenset())
+    return arg.info is not None and p in ancestors
 
 
 def _compatible(param: str, arg: ArgType | None, type_params: frozenset[str],
@@ -195,9 +226,12 @@ def _compatible(param: str, arg: ArgType | None, type_params: frozenset[str],
         unboxed = _UNBOXED.get(a)
         if unboxed is not None and p in _WIDENING.get(unboxed, ()):
             return True
-        return p in _FINAL_SUPERS
+        return p in _FINAL_SUPERS.get(_BOXED.get(a, a), frozenset())
     if arg.info is not None:
-        return p in ancestors or arg.has_external_ancestor
+        if p in ancestors:
+            return True
+        # Class trong repo không bao giờ là kiểu nguyên thủy, kiểu đóng hộp, String hay Class.
+        return arg.has_external_ancestor and p not in _FINAL and p not in _BOXED
     # Kiểu ngoài repo không final: không thể là String, kiểu nguyên thủy hay kiểu đóng hộp.
     return p not in _FINAL and p not in _BOXED
 
@@ -409,7 +443,9 @@ class JavaIndex:
         seen: set[tuple[str, ...]] = set()
         for a in self.ancestors(t):
             for mi in a.methods.get(name, []):
-                sig = tuple(mi.method.params)
+                if a is not t and mi.method.is_private:
+                    continue  # method private của lớp cha không được kế thừa
+                sig = signature(mi.method.params)
                 if sig not in seen:
                     seen.add(sig)
                     out.append(mi)
@@ -757,11 +793,29 @@ class JavaResolver:
                 typed.append(mi)
         return typed or fit
 
+    def _surely_applies(self, mi: MethodInfo) -> bool:
+        """Mọi đối số của lời gọi đang resolve chắc chắn khớp tham số của `mi`."""
+        arg_types = self._arg_types()
+        m = mi.method
+        if arg_types is None:
+            return not m.params  # `f()`: bản không tham số áp dụng được
+        for i, a in enumerate(arg_types):
+            anc = ({t.type.name for t in self.index.ancestors(a.info)}
+                   if a is not None and a.info is not None else set())
+            if i >= len(m.params) or not _exact(m.params[i], a, m.type_params, anc):
+                return False
+        return True
+
     def _pick(self, methods: list[MethodInfo], argc: int, via: str,
               owner: TypeInfo) -> Resolution:
         fit = [mi for mi in methods if _arity_ok(mi.method, argc)]
         if len(fit) > 1:
             fit = self._by_arg_types(fit)
+        if len(fit) > 1 and any(mi.method.varargs for mi in fit):
+            # JLS 15.12.2: overload số tham số cố định được xét trước overload varargs, nhưng
+            # chỉ khi biết chắc nó áp dụng được; kiểu đối số không rõ thì giữ cả hai.
+            fixed = [mi for mi in fit if not mi.method.varargs and self._surely_applies(mi)]
+            fit = fixed or fit
         if len(fit) == 1:
             return Resolution(RESOLVED, via, fit[0].node_id, [fit[0].node_id])
         if len(fit) > 1:
@@ -769,11 +823,16 @@ class JavaResolver:
         if owner.type.kind == "record" and methods and methods[0].method.is_constructor \
                 and argc == len(owner.type.record_components):
             return Resolution(RESOLVED, via, owner.node_id, [owner.node_id])
-        # Không overload nào khớp số đối số: có thể là overload của lớp cha ngoài repo.
+        # Không overload nào khớp số đối số: overload của lớp cha ngoài repo, hoặc của
+        # `Object` (`toString()` khi class chỉ có `toString(boolean)`). Không nối vào overload
+        # sai số đối số.
+        name = methods[0].method.name if methods else ""
+        if not (methods and methods[0].method.is_constructor) and name in OBJECT_METHODS:
+            return Resolution(EXTERNAL, "inherited_external", external_root="java.lang.Object")
         external = self.index.external_ancestor(owner)
         if external is not None:
             return Resolution(EXTERNAL, "inherited_external", external_root=external.fqn)
-        return Resolution(AMBIGUOUS, via, candidates=sorted(mi.node_id for mi in methods))
+        return Resolution(UNRESOLVED, via, reason=UNKNOWN_METHOD)
 
     def _method_call(self, name: str, receiver: Expr | None, argc: int, file: JavaFile,
                      owner: TypeInfo, method: JavaMethod | None) -> Resolution:
@@ -848,10 +907,14 @@ class JavaResolver:
     # --- tham chiếu method `X::m` ---
 
     def resolve_reference(self, receiver: Expr, name: str, file: JavaFile,
-                          scope: str) -> str | None:
+                          scope: str, init_block: bool = False) -> str | None:
         """Node method được tham chiếu, chỉ khi type có đúng một method tên đó."""
-        with self.index.near(file):
-            return self._reference(receiver, name, file, scope)
+        self._in_init_block = init_block
+        try:
+            with self.index.near(file):
+                return self._reference(receiver, name, file, scope)
+        finally:
+            self._in_init_block = False
 
     def _reference(self, receiver: Expr, name: str, file: JavaFile,
                    scope: str) -> str | None:

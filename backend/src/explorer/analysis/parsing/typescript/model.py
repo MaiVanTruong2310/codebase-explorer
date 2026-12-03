@@ -139,6 +139,9 @@ class TsExport:
     local: str | None = None
     specifier: str | None = None
     imported: str | None = None
+    # Chỉ là kiểu: `export type { Foo }`, `export { type Foo }`, `export interface Foo`,
+    # `export type Foo = ...`. Value cùng tên (`export { Foo } from "./impl"`) được ưu tiên.
+    type_only: bool = False
 
 
 @dataclass(slots=True)

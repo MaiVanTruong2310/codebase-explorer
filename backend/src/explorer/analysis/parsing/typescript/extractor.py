@@ -1086,8 +1086,10 @@ class _Extractor:
         source = node.child_by_field_name("source")
         spec = literal_string(source) if source is not None else None
         if declaration is not None:
+            decl_type = declaration.type in ("interface_declaration", "type_alias_declaration")
             for name in self._declared(declaration, ctx, decorators):
-                exports.append(TsExport(DEFAULT if is_default else name, local=name))
+                exports.append(TsExport(DEFAULT if is_default else name, local=name,
+                                        type_only=decl_type))
         elif value is not None and is_default:
             exports.append(TsExport(DEFAULT, local=self._default_value(value, ctx,
                                                                          decorators)))
@@ -1102,7 +1104,8 @@ class _Extractor:
                         alias = s.child_by_field_name("alias")
                         exported = _member_name(alias) if alias is not None else name
                         if name and exported:
-                            exports.append(TsExport(exported, specifier=spec, imported=name))
+                            exports.append(TsExport(exported, specifier=spec, imported=name,
+                                                    type_only=_type_only(node, s)))
             elif ns is not None:
                 ident = next((x for x in ns.named_children if x.type in ("identifier",
                                                                           "string")), None)
@@ -1120,7 +1123,8 @@ class _Extractor:
                         alias = s.child_by_field_name("alias")
                         exported = _member_name(alias) if alias is not None else name
                         if name and exported:
-                            exports.append(TsExport(exported, local=name))
+                            exports.append(TsExport(exported, local=name,
+                                                    type_only=_type_only(node, s)))
             elif any(c.type == "=" for c in node.children) and node.named_children:
                 # `export = X` của TS: giống `module.exports = X` (T11), kể cả object
                 # (`export = { parse, format }`) và `export = require("./core")`.
@@ -1309,6 +1313,11 @@ class _Extractor:
         while f"{qual} #{n}" in self.quals:
             n += 1
         return f"{qual} #{n}"
+
+
+def _type_only(statement: ts.Node, specifier: ts.Node) -> bool:
+    """`export type { Foo }` hoặc `export { type Foo }`."""
+    return any(c.type == "type" for c in (*statement.children, *specifier.children))
 
 
 def _clean(title: str) -> str:

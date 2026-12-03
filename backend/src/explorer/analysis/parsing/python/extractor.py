@@ -147,7 +147,10 @@ class _Extractor:
 
         for fs in function_scopes:
             local_vars = fs.locals - fs.params - fs.declared_global
-            self.r.function_locals[fs.id] = frozenset(fs.params | local_vars)
+            # Hàm định nghĩa lại cùng id (`@property` + `@x.setter`, chuỗi `@overload`) dùng chung
+            # một node: gộp biến cục bộ của mọi bản, không để bản sau ghi đè bản trước.
+            prev = self.r.function_locals.get(fs.id, frozenset())
+            self.r.function_locals[fs.id] = prev | fs.params | local_vars
 
     def _definition(self, node: Node, scope: _Scope,
                     stack: list[tuple[Node, _Scope]]) -> _Scope:
