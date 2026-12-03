@@ -86,6 +86,7 @@ class JavaMethod:
     return_args: tuple[str, ...] = ()  # tham số generic của kiểu trả về
     is_constructor: bool = False
     is_static: bool = False
+    is_private: bool = False  # method private không ghi đè và không bị ghi đè
     annotations: list[str] = field(default_factory=list)
     locals: dict[str, Local] = field(default_factory=dict)
     type_params: frozenset[str] = frozenset()  # của method và các type bao ngoài

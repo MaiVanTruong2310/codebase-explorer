@@ -410,6 +410,10 @@ class RepoIndex:
                         if external and not self._is_repo_class_attr(candidate, rest[0], depth):
                             return Resolution(EXTERNAL, "inherited_external")
                 return Resolution(UNRESOLVED, "scope", reason="unknown_attribute")
+            imported = fr.scoped_imports.get(scope, {}).get(root)
+            if imported is not None:
+                return self.resolve_dotted(".".join([imported, *rest]), fr.module_id,
+                                           "import", depth)
             if scope != fr.module_id and self._is_local_variable(root, scope, fr):
                 return Resolution(UNRESOLVED, "local_variable", reason="local_variable")
         if root in fr.imports:

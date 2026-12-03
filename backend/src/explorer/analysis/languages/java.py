@@ -124,15 +124,21 @@ def _add_inherits(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
         b.edge(info.node_id, sup.node_id, INHERITS)
 
 
+def _signature(params: list[str]) -> tuple[str, ...]:
+    return tuple(p[:-3] + "[]" if p.endswith("...") else p for p in params)
+
+
 def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
-    """Mỗi method (không phải constructor, không static) nối tới method cùng chữ ký gần nhất
-    trên từng nhánh tổ tiên; nhánh đã gặp method khớp thì không đi tiếp."""
+    """Mỗi method (không phải constructor, không static, không private) nối tới method cùng
+    chữ ký gần nhất trên từng nhánh tổ tiên; nhánh đã gặp method khớp thì không đi tiếp. Method
+    private của lớp cha không bị ghi đè nên được bỏ qua (tìm tiếp lên trên). `T...` và `T[]`
+    là cùng chữ ký."""
     for overloads in info.methods.values():
         for mi in overloads:
             m = mi.method
-            if m.is_constructor or m.is_static or m.name == CONSTRUCTOR_NAME:
+            if m.is_constructor or m.is_static or m.is_private or m.name == CONSTRUCTOR_NAME:
                 continue
-            sig = tuple(m.params)
+            sig = _signature(m.params)
             seen = {info.fqn}
             queue = list(index.supertypes(info)[0])
             while queue:
@@ -141,7 +147,8 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
                     continue
                 seen.add(sup.fqn)
                 match = next((o for o in sup.methods.get(m.name, [])
-                              if tuple(o.method.params) == sig and not o.method.is_static),
+                              if _signature(o.method.params) == sig
+                              and not o.method.is_static and not o.method.is_private),
                              None)
                 if match is not None:
                     b.edge(mi.node_id, match.node_id, OVERRIDES)
