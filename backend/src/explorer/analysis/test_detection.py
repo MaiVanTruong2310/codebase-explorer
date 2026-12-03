@@ -37,6 +37,11 @@ TEST_LIMITATIONS = (
      "hay Playwright. Tiêu đề không phải chuỗi cố định được đặt tên test@<thứ tự>, nên ID đổi "
      "khi chèn bài test mới. Lời gọi trong beforeEach/afterEach... được nối vào bài test qua "
      "cạnh USES_FIXTURE; test.step không tách thành node riêng."),
+    ("C#: bài test là method có attribute [Fact], [Theory] (xUnit), [Test], [TestCase], "
+     "[TestCaseSource] (NUnit), [TestMethod], [DataTestMethod] (MSTest). Constructor của "
+     "class test và method [SetUp], [OneTimeSetUp], [TestInitialize], [ClassInitialize] được "
+     "nối vào bài test qua cạnh USES_FIXTURE. Attribute test tự định nghĩa (kế thừa "
+     "FactAttribute) và IClassFixture<T> chưa được nhận ra."),
 )
 
 UNITTEST_BASE_SUFFIX = "TestCase"
@@ -65,6 +70,28 @@ def java_test_annotations(annotation_types: dict[str, list[str]]) -> frozenset[s
                 found.add(name)
                 changed = True
     return frozenset(found)
+
+
+CSHARP_TEST_ATTRIBUTES = frozenset({"Fact", "Theory", "Test", "TestCase", "TestCaseSource",
+                                    "TestMethod", "DataTestMethod"})
+CSHARP_SETUP_ATTRIBUTES = frozenset({"SetUp", "OneTimeSetUp", "TestInitialize",
+                                     "ClassInitialize"})
+
+
+def attribute_name(name: str) -> str:
+    """`Xunit.FactAttribute` -> `Fact`: bỏ namespace và hậu tố `Attribute`."""
+    short = name.rsplit(".", 1)[-1]
+    if short.endswith("Attribute") and short != "Attribute":
+        return short[:-len("Attribute")]
+    return short
+
+
+def is_csharp_test(attributes: list[str]) -> bool:
+    return any(attribute_name(a) in CSHARP_TEST_ATTRIBUTES for a in attributes)
+
+
+def is_csharp_setup(attributes: list[str]) -> bool:
+    return any(attribute_name(a) in CSHARP_SETUP_ATTRIBUTES for a in attributes)
 
 
 _TS_TEST_SUFFIXES = (".test", ".spec", "-spec", "_test", ".cy")

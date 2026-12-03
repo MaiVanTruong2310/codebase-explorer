@@ -89,12 +89,15 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     IMPORTS của `import static X.*`; TS không tự kế thừa, cài đặt qua interface con,
 #     `export default memo(...)`, `extends` mảng, REFERENCES trong bảng route; hash tách dòng
 #     như tree-sitter.
-PIPELINE_VERSION = "17"
+#   18: thêm họ ngôn ngữ C# (`.cs`); resolver Java tham số hoá bằng `Platform` (đồ thị Java
+#     không đổi).
+PIPELINE_VERSION = "18"
 
 PYTHON = "python"
 JAVA = "java"
 TYPESCRIPT = "typescript"  # .ts .tsx .mts .cts
 JAVASCRIPT = "javascript"  # .js .jsx .mjs .cjs; cùng họ ngôn ngữ với TYPESCRIPT
+CSHARP = "csharp"  # .cs
 
 
 def mcp_node_id(kind: str, key: str) -> str:

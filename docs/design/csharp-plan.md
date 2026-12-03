@@ -1,8 +1,8 @@
 # C# (plan)
 
-Trạng thái: **C1–C10 đã duyệt theo đề xuất (03/12/2026)**; giai đoạn 0 xong phần thử grammar
-và chạy trên tập tinh chỉnh (xem "Kết quả giai đoạn 0"), còn chờ tập kiểm tra. Ngày viết:
-03/12/2026.
+Trạng thái: **C1–C10 đã duyệt theo đề xuất (03/12/2026)**. Giai đoạn 0 xong phần thử grammar
+và chạy trên tập tinh chỉnh; **giai đoạn 1 và phần lớn giai đoạn 2 đã có code** (xem "Kết quả
+giai đoạn 1 và 2"). Còn chờ tập kiểm tra để đóng băng tool và chấm. Ngày viết: 03/12/2026.
 
 Mục tiêu: thêm họ ngôn ngữ `csharp`. Họ này nhận `.cs`, cài `Language` trong
 `analysis/languages/base.py` giống `python.py`, `java.py`, `typescript.py`, rồi ghi vào
@@ -273,6 +273,89 @@ resolver ở giai đoạn sau, so sánh đồ thị trước/sau trên tập tin
     vào giới hạn: ở file phải tiền xử lý, code trong nhánh `#elif`/`#else` không được phân tích.
 - **Chưa làm**: chốt tập kiểm tra `cs-testset.md`, chờ danh sách từ nguồn độc lập (câu hỏi 3).
 
+## Kết quả giai đoạn 1 và 2 (03/12/2026)
+
+Viết trước khi có tập kiểm tra (ngược thứ tự ở mục "Đánh giá"), vì tập kiểm tra do một nguồn
+độc lập đề cử và Claude chưa xem repo nào trong đó; tool sẽ được đóng băng trước khi chấm.
+
+### Khác kế hoạch
+
+- **Không có model `CsFile/CsType/...` riêng**: extractor C# sinh ra model của Java
+  (`JavaType`, `JavaMethod`, `JavaCall`, `Expr`, `Local`), mỗi namespace là một "unit"
+  (`JavaFile` cùng `rel_path`). `CsFile` chỉ giữ phần riêng của C# (cha của local function,
+  `override`/`new`, `partial`, extension, property, truy cập thành viên).
+- **Resolver dùng chung thay vì `cs_resolver.py` viết lại**: `java_resolver.py` được tham số hoá
+  bằng `Platform` (kiểu dùng không cần import, method của `Object`/`Enum`, lớp cha ngầm của
+  record, bảng kiểu trả về, Spring Data, Lombok). Java dùng `JAVA_PLATFORM`; C# dùng
+  `CSHARP_PLATFORM` (`resolve/cs_library.py`). `cs_resolver.py` chỉ là lớp con thêm extension
+  method. Đồ thị của 11 repo tinh chỉnh Python/Java/TS (gồm jsoup, py4j, django) không đổi một
+  cạnh hay node nào so với `main`.
+- Thêm vào model chung, không ảnh hưởng Java: `Local.value` (biểu thức gán cho `var`, để suy
+  kiểu lúc cần) và `JavaMethod.min_params` (tham số có giá trị mặc định).
+- **Top-level statements**: class `Program` và method `Program.<Main>$()` (đúng tên compiler
+  sinh), không phải FUNCTION `<Main>$`; local function ở đó là method static của `Program`, nên
+  `app.MapPost("/x", CreateOrder)` thành REFERENCES tới `Program.CreateOrder()`.
+- Đọc thêm `Directory.Build.props` (gần nhất phía trên project), vì cả hai repo tinh chỉnh bật
+  `ImplicitUsings` ở đó chứ không ở `.csproj`.
+- partial: chỉ gộp các phần khai báo `partial` (cùng tên đầy đủ, cùng project); nhiều class
+  `Program` của các project ví dụ không có `.csproj` không bị gộp.
+
+### Đã làm
+
+- Giai đoạn 1: discover (`skip_dirs`, bỏ file sinh ra), node theo bảng "Node và ID", index type
+  theo namespace (namespace cha trước `using`), `using`/alias/`using static`/`global using`,
+  implicit usings (C6), lời gọi bước 1–5 và 9, chọn overload (số đối số có tính tham số mặc định,
+  kiểu đối số, ưu tiên overload không phải điền giá trị mặc định), chọn lớp cha trong `: B, I`,
+  INHERITS, OVERRIDES (`override` với lớp cha, cài đặt interface; `new` không ghi đè), IMPORTS
+  (C5), nhận diện test xUnit/NUnit/MSTest và USES_FIXTURE tới constructor/`[SetUp]`, điểm vào
+  (attribute ASP.NET Core, Azure Functions, setup test, `Main`/`<Main>$`), nhãn ngôn ngữ ở
+  frontend, `#if` (parse lại nhánh đầu khi file có lỗi).
+- Giai đoạn 2: suy kiểu `var x = <lời gọi>` qua kiểu trả về; `await` bỏ `Task<T>`/`ValueTask<T>`;
+  `x.ToString()` là string; extension method (C8: namespace nhìn thấy, khớp kiểu `this` và kiểu
+  đối số, kiểu nguyên thủy chỉ khớp đúng kiểu, `Enum`; đoán theo tên khi không biết kiểu
+  receiver thì cạnh low); property có thân là node và truy cập `x.Name` thành CALLS (C2, C3);
+  REFERENCES cho method group (đối số, `+=`/`-=`).
+
+### Chưa làm (giai đoạn 2 và 3)
+
+- Gọi qua interface tới các class cài đặt (C9): như Java, lời gọi trên kiểu interface nối tới
+  method của interface, và method cài đặt nối tới nó qua OVERRIDES; impact/trace hiện không đi
+  theo OVERRIDES nên chưa tới class cài đặt. Đổi cho cả Java và C# cùng lúc nếu làm.
+- `cs_library` (kiểu trả về của BCL: LINQ, `List<T>`, `Dictionary`...) còn trống.
+- `IClassFixture<T>`, đăng ký DI, `ProjectReference` (ưu tiên bản cùng project khi trùng tên đầy
+  đủ: hiện dùng "nhiều thư mục đầu chung nhất" của `_TypeTable`), operator/event chưa thành cạnh
+  khi dùng, truy cập property không qualifier (`Name` trong chính class).
+- Đo hiệu năng trên một solution vài nghìn file `.cs`.
+
+### Số đo trên tập tinh chỉnh (chỉ phần C#, Claude tự đo, chưa gán nhãn)
+
+| | CleanArchitecture | Humanizer |
+|---|---|---|
+| File `.cs` | 110 | 735 |
+| Thời gian (chỉ C#) | 0,2 s | 10,9 s |
+| Node class / method / function | 122 / 259 / 0 | 1286 / 6807 / 27 |
+| Lời gọi | 862 | 27 678 |
+| resolved / ambiguous | 203 / 32 | 11 108 / 657 |
+| external / unresolved_internal | 544 / 83 | 14 505 / 1 408 |
+| CALLS high / medium / low | 125 / 41 / 72 | 5 082 / 2 387 / 1 516 |
+| INHERITS / OVERRIDES / REFERENCES / IMPORTS | 24 / 6 / 22 / 72 | 140 / 303 / 95 / 235 |
+| Bài test / USES_FIXTURE | 32 / 4 | 2 449 / 0 |
+
+- Trên CleanArchitecture, trước khi có suy kiểu `var`, extension method và
+  `Directory.Build.props`, unresolved là 178/862; sau là 83/862. Phần còn lại chủ yếu là receiver
+  là tham số lambda, kiểu trả về generic (`FindAsync<TodoItem>()` trả `T`), và extension của thư
+  viện ngoài trên receiver không biết kiểu (Shouldly `ShouldBe`, EF Core `UseSqlServer`).
+- Ambiguous của CleanArchitecture chủ yếu là `TestApp.SendAsync(IRequest<T>)` với
+  `SendAsync(IBaseRequest)`: đối số là class trong repo cài interface của MediatR, không phân biệt
+  được. Của Humanizer chủ yếu là overload extension khác nhau ở tham số sau (`ToWords(int, ...)`)
+  khi đối số không biết kiểu.
+- External lớn vì gần như mọi file có `using System...` (implicit usings): tên kiểu không tìm
+  thấy trong repo được coi là của namespace ngoài đó, như Java với `import x.*`.
+- Kiểm tay vài chục cạnh resolved theo từng `via` (`star_import`, `extension`, `assigned`,
+  `annotation`) đều đúng đích; đã sửa một ca sai trước khi đo (`builder.MapPut(pattern, handler)`
+  trong chính extension `MapPut` từng nối vào chính nó; nay lọc theo kiểu đối số). Đây không phải
+  số precision: chưa gán nhãn, chưa đo recall.
+
 ## Giới hạn đã biết (dự kiến)
 
 - Không chạy compiler hay MSBuild: không thấy code do source generator sinh, không biết symbol
@@ -284,6 +367,11 @@ resolver ở giai đoạn sau, so sánh đồ thị trước/sau trên tập tin
   method group).
 - Extension method của NuGet và BCL là external.
 - Razor, `.csx`, Unity (C10).
+- `async Task<T>`: kiểu trả về ghi là `T` vì lời gọi hầu như luôn được `await`; `var t = M();`
+  không `await` cũng bị coi là `T`.
+- Extension method trên receiver không biết kiểu là đoán theo tên (cạnh low); extension của
+  thư viện ngoài không có trong repo nên không bao giờ thành cạnh.
+- Ở file phải tiền xử lý `#if`, code trong nhánh `#elif`/`#else` không được phân tích.
 
 ## Câu hỏi cho người dùng
 

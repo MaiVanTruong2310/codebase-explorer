@@ -7,6 +7,7 @@ không có nghĩa là không dùng. Chỉ là gợi ý: không biết annotation
 from __future__ import annotations
 
 from .parsing.python import entry_decorator as python_entry_decorator
+from .test_detection import attribute_name
 
 _TS_JS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 
@@ -86,11 +87,38 @@ def is_alembic_migration(path: str, name: str) -> bool:
     return any(seg in p for seg in _ALEMBIC_DIRS)
 
 
+# Attribute C# làm framework gọi method hoặc class (ASP.NET Core, Azure Functions, SignalR,
+# NUnit/MSTest setup, BenchmarkDotNet). Danh sách cho phép như TS: attribute lạ thường chỉ gắn
+# thông tin. So theo phần cuối tên, bỏ hậu tố `Attribute`.
+_CSHARP_ENTRY_ATTRIBUTES = frozenset({
+    "ApiController", "Route", "HttpGet", "HttpPost", "HttpPut", "HttpDelete", "HttpPatch",
+    "HttpHead", "HttpOptions", "AcceptVerbs", "Function", "FunctionName", "HubMethodName",
+    "ModuleInitializer", "SetUp", "OneTimeSetUp", "TearDown", "OneTimeTearDown",
+    "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup", "AssemblyInitialize",
+    "AssemblyCleanup", "GlobalSetup", "Benchmark",
+})
+# Method runtime gọi theo tên: `Main`, và `<Main>$` của top-level statements.
+CSHARP_MAIN = "csharp:main"
+_CSHARP_ENTRY_NAMES = frozenset({"Main", "<Main>$"})
+
+
+def csharp_entry_attribute(attributes: list[str], name: str | None = None) -> str | None:
+    """Attribute đầu tiên làm framework gọi method, hoặc `csharp:main` cho `Main`."""
+    for attr in attributes:
+        if attribute_name(attr) in _CSHARP_ENTRY_ATTRIBUTES:
+            return attr
+    if name in _CSHARP_ENTRY_NAMES:
+        return CSHARP_MAIN
+    return None
+
+
 def entry_decorator_for(path: str, decorators: list[str], name: str | None = None) -> str | None:
     """Điểm vào theo ngôn ngữ của file chứa node. `name` (tên hàm) để nhận ra hàm được framework
     gọi theo tên mà không có decorator, ví dụ `upgrade`/`downgrade` của Alembic."""
     if path.endswith(".java"):
         return java_entry_annotation(decorators)
+    if path.endswith(".cs"):
+        return csharp_entry_attribute(decorators, name)
     if path.endswith(_TS_JS_EXTENSIONS):
         return ts_entry_decorator(decorators)
     if name is not None and is_alembic_migration(path, name):
