@@ -138,7 +138,7 @@ export function OpsLayout({ children }: { children: ReactNode }) {
         </Link>
         <span className="ce-ops-badge">Chỉ số liệu tổng hợp</span>
         <span className="ce-console-spacer" />
-        <ThemeMenu className="ce-console-iconbtn" size={16} />
+        <ThemeMenu className="ce-console-iconbtn" size={16} showLabel />
         <div className="ce-console-user">
           <span className="ce-console-user-text">
             <strong>Operator</strong>

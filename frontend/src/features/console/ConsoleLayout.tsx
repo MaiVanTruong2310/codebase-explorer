@@ -290,7 +290,7 @@ export function ConsoleLayout({
             <span>Tài liệu</span>
           </Link>
           <NotificationBell />
-          <ThemeMenu className="ce-console-iconbtn" size={16} />
+          <ThemeMenu className="ce-console-iconbtn" size={16} showLabel />
 
           <div className="ce-console-user">
             <span className="ce-console-user-text">

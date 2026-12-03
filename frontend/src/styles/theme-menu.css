@@ -234,3 +234,26 @@
     animation-delay: 0ms;
   }
 }
+
+/* Nút có chữ "Giao diện": rộng theo nội dung, thu về nút vuông khi màn hẹp. */
+button.ce-tm-trigger.ce-tm-trigger--label {
+  width: auto;
+  min-width: 34px;
+  gap: 8px;
+  padding: 0 12px 0 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  button.ce-tm-trigger.ce-tm-trigger--label {
+    padding: 0;
+    gap: 0;
+  }
+
+  .ce-tm-trigger-text {
+    display: none;
+  }
+}
