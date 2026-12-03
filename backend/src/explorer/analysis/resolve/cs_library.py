@@ -28,6 +28,7 @@ CSHARP_PLATFORM = Platform(
     primitives=CSHARP_PRIMITIVES, lowercase_packages=False, object_fqn="System.Object",
     object_methods=CSHARP_OBJECT_METHODS, enum_fqn="System.Enum",
     enum_methods=CSHARP_ENUM_METHODS, record_fqn=None, returns={},
-    returns_first_arg=frozenset(), spring_data=False, lombok=False)
+    returns_first_arg=frozenset(), spring_data=False, lombok=False,
+    nested_namespaces=True, namespace_roots=frozenset({"System", "Microsoft", "Windows"}))
 
 __all__ = ["CSHARP_PLATFORM"]

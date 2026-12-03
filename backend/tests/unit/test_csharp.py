@@ -241,7 +241,9 @@ def test_top_level_program_and_local_function(tmp_path: Path) -> None:
     main = "Program.cs::Program.<Main>$()"
     assert (main, "Program.cs::Program.Seed()") in calls
     assert (main, "Program.cs::Program.CreateOrder()") in refs
-    assert entry_decorator_for("Program.cs", [], "<Main>$") == CSHARP_MAIN
+    main_node = next(n for n in g.nodes if n.id == main)
+    assert CSHARP_MAIN in main_node.decorators
+    assert entry_decorator_for("Program.cs", main_node.decorators, "<Main>$") == CSHARP_MAIN
 
 
 def test_tests_and_fixtures(tmp_path: Path) -> None:

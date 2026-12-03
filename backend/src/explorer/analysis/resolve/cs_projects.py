@@ -57,6 +57,18 @@ class CsProject:
         return [u for u in out if u not in self.removed]
 
 
+def _items(value: str) -> list[str]:
+    """`A;B` của MSBuild -> ["A", "B"] (giữ thứ tự)."""
+    return [v.strip() for v in value.split(";") if v.strip()]
+
+
+def _pick_sdk(value: str) -> str:
+    """`Sdk="Microsoft.NET.Sdk.Web;Aspire.AppHost.Sdk/9.0"`: SDK đầu tiên có trong bảng
+    implicit usings, không thì SDK đầu tiên (bỏ phiên bản `/x.y`)."""
+    names = [v.split("/", 1)[0].strip() for v in value.split(";") if v.strip()]
+    return next((n for n in names if n in IMPLICIT_USINGS), names[0] if names else "")
+
+
 def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]  # bỏ namespace XML nếu có
 
@@ -70,23 +82,26 @@ def parse_csproj(rel_path: str, data: bytes) -> CsProject:
         root = ET.fromstring(data)
     except ET.ParseError:
         return project
-    project.sdk = (root.get("Sdk") or "").split("/", 1)[0].strip()
+    project.sdk = _pick_sdk(root.get("Sdk") or "")
     for el in root.iter():
         tag = _local(el.tag)
         if tag == "Sdk" and not project.sdk:
-            project.sdk = (el.get("Name") or "").strip()
+            project.sdk = _pick_sdk(el.get("Name") or "")
         elif tag == "ImplicitUsings":
             project.implicit_usings = (el.text or "").strip().lower() in ("enable", "true")
         elif tag == "Using":
             include, remove = el.get("Include"), el.get("Remove")
+            # Metadata viết dạng thuộc tính hoặc thẻ con: `<Using Include="X" Static="true" />`
+            # hay `<Using Include="X"><Static>true</Static></Using>`.
+            meta = {_local(c.tag): (c.text or "").strip() for c in el}
+            alias = (el.get("Alias") or meta.get("Alias") or "").strip()
+            static = (el.get("Static") or meta.get("Static") or "").strip().lower() == "true"
             if remove:
-                project.removed.add(remove.strip())
-            elif include:
-                name = include.strip()
-                alias = el.get("Alias")
+                project.removed |= set(_items(remove))
+            for name in _items(include or ""):
                 if alias:
-                    project.aliases[alias.strip()] = name
-                elif (el.get("Static") or "").strip().lower() == "true":
+                    project.aliases[alias] = name
+                elif static:
                     project.static_usings.append(name)
                 else:
                     project.usings.append(name)
@@ -116,11 +131,13 @@ def _inherit(project: CsProject, props: CsProject) -> None:
     """Áp `Directory.Build.props` vào project: giá trị project tự khai báo được giữ."""
     if project.implicit_usings is None:
         project.implicit_usings = props.implicit_usings
+    # MSBuild đọc props trước: `Remove` trong props không gỡ `Include` mà `.csproj` thêm sau.
+    removed = (props.removed - set(project.usings)) | project.removed
     project.usings = props.usings + [u for u in project.usings if u not in props.usings]
     project.static_usings = props.static_usings + [
         u for u in project.static_usings if u not in props.static_usings]
     project.aliases = {**props.aliases, **project.aliases}
-    project.removed = props.removed | project.removed
+    project.removed = removed
     project.is_test = project.is_test or props.is_test
 
 

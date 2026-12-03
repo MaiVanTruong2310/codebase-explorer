@@ -97,18 +97,18 @@ _CSHARP_ENTRY_ATTRIBUTES = frozenset({
     "TestInitialize", "TestCleanup", "ClassInitialize", "ClassCleanup", "AssemblyInitialize",
     "AssemblyCleanup", "GlobalSetup", "Benchmark",
 })
-# Method runtime gọi theo tên: `Main`, và `<Main>$` của top-level statements.
+# Attribute giả `languages/csharp.py` gắn cho method runtime gọi theo tên: `static Main` và
+# `<Main>$` của top-level statements (không gắn cho property hay instance method tên `Main`).
 CSHARP_MAIN = "csharp:main"
-_CSHARP_ENTRY_NAMES = frozenset({"Main", "<Main>$"})
 
 
 def csharp_entry_attribute(attributes: list[str], name: str | None = None) -> str | None:
-    """Attribute đầu tiên làm framework gọi method, hoặc `csharp:main` cho `Main`."""
+    """Attribute đầu tiên làm framework gọi method, hoặc `csharp:main` cho điểm vào chương
+    trình."""
+    del name  # điểm vào theo tên đã được glue đánh dấu bằng attribute giả
     for attr in attributes:
-        if attribute_name(attr) in _CSHARP_ENTRY_ATTRIBUTES:
+        if attr == CSHARP_MAIN or attribute_name(attr) in _CSHARP_ENTRY_ATTRIBUTES:
             return attr
-    if name in _CSHARP_ENTRY_NAMES:
-        return CSHARP_MAIN
     return None
 
 

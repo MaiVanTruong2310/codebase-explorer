@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import tree_sitter as ts
 
@@ -53,8 +54,16 @@ _TYPE_DECLS = {
     "interface_declaration": "interface",
     "enum_declaration": "enum",
 }
-# Kiểu từ khoá -> tên dùng khi chọn overload (khớp bảng kiểu final/đóng hộp của resolver).
-_KEYWORD_TYPES = {"string": "String", "object": "Object", "bool": "boolean"}
+# Kiểu từ khoá và tên BCL tương đương -> tên dùng khi resolve và chọn overload (khớp bảng kiểu
+# final/đóng hộp của resolver): `string`/`String`/`System.String` -> `String`, `Int32` -> `int`.
+_KEYWORD_TYPES = {
+    "string": "String", "object": "Object", "bool": "boolean",
+    "Int32": "int", "Int64": "long", "Int16": "short", "Byte": "byte", "SByte": "sbyte",
+    "UInt32": "uint", "UInt64": "ulong", "UInt16": "ushort", "Single": "float",
+    "Double": "double", "Decimal": "decimal", "Char": "char", "Boolean": "boolean",
+    "IntPtr": "nint", "UIntPtr": "nuint",
+}
+_PREPROC = frozenset({"preproc_if", "preproc_elif", "preproc_else", "preproc_region"})
 _COMMENTS = frozenset({"comment"})
 _GENERIC = re.compile(r"<[^<>]*>")
 _LITERALS = {
@@ -80,10 +89,36 @@ def erase(type_text: str) -> str:
         if stripped == text:
             break
         text = stripped
-    text = re.sub(r"\s+", "", text).replace("?", "")
-    if not text or text.startswith("(") or "*" in text or "delegate" in text:
+    text = re.sub(r"\s+", "", text).replace("?", "").replace("!", "")
+    # Tuple, con trỏ, con trỏ hàm `delegate*<...>`: không phải tên kiểu. Chỉ so `delegate` ở
+    # đầu, để tên chứa chữ đó (`custom_delegate`, `MyApp.delegates`) không bị xoá.
+    if not text or text.startswith("(") or "*" in text or re.match(r"delegate\b", text):
         return ""
     return text
+
+
+def type_key(type_text: str) -> str:
+    """Tên kiểu dùng để tra index: như `erase` nhưng giữ số tham số generic theo quy ước
+    metadata .NET, để `Result` và `Result<T>` là hai kiểu: `List<Order>` -> ``List`1``,
+    `Dictionary<string, List<int>>` -> ``Dictionary`2``. Đã chuẩn hoá tên từ khoá."""
+    text = type_text.replace("global::", "")
+    out: list[str] = []
+    depth = 0
+    commas = 0
+    for ch in text:
+        if ch == "<":
+            if depth == 0:
+                commas = 0
+            depth += 1
+        elif ch == ">":
+            depth -= 1
+            if depth == 0:
+                out.append(f"`{commas + 1}")
+        elif depth == 0:
+            out.append(ch)
+        elif ch == "," and depth == 1:
+            commas += 1
+    return normalize(erase("".join(out)))
 
 
 def type_arguments(type_text: str) -> tuple[str, ...]:
@@ -108,13 +143,17 @@ def type_arguments(type_text: str) -> tuple[str, ...]:
             continue
         current.append(ch)
     parts.append("".join(current))
-    return tuple(normalize(erase(p)) for p in parts)
+    return tuple(type_key(p) for p in parts)
 
 
 def normalize(type_name: str) -> str:
-    """Tên kiểu dùng để resolve và chọn overload: từ khoá được đổi (`string` -> `String`)."""
+    """Tên kiểu dùng để resolve và chọn overload: từ khoá và tên BCL tương đương được đổi
+    (`string` -> `String`, `System.Int32` -> `int`)."""
     base, sep, dims = type_name.partition("[")
-    return _KEYWORD_TYPES.get(base, base) + (sep + dims if sep else "")
+    short = base.removeprefix("System.")
+    if short in _KEYWORD_TYPES and (short == base or "." not in short):
+        base = _KEYWORD_TYPES[short]
+    return base + (sep + dims if sep else "")
 
 
 def short_type(type_text: str) -> str:
@@ -143,15 +182,31 @@ def _attributes(node: ts.Node, data: bytes) -> list[str]:
 
 
 def _value_of(declarator: ts.Node) -> ts.Node | None:
-    """Giá trị khởi tạo của `variable_declarator` (con có tên sau dấu `=`)."""
+    """Giá trị khởi tạo của `variable_declarator` (con có tên sau dấu `=`). Bỏ chú thích:
+    `var x /* a */ = F();`."""
     name = declarator.child_by_field_name("name")
     for c in declarator.named_children:
         if name is not None and c.id == name.id:
             continue
-        if c.type in ("bracketed_argument_list", "tuple_pattern"):
+        if c.type in ("bracketed_argument_list", "tuple_pattern") or c.type in _COMMENTS:
             continue
         return c
     return None
+
+
+def _flat(node: ts.Node) -> list[ts.Node]:
+    """Con của node, trải phẳng các khối `#if`/`#elif`/`#else`/`#region`: chỉ thị tiền xử lý
+    không tạo phạm vi mới, nên `using` hay top-level statement trong đó vẫn thuộc phạm vi
+    ngoài."""
+    out: list[ts.Node] = []
+    stack = list(reversed(node.named_children))
+    while stack:
+        c = stack.pop()
+        if c.type in _PREPROC:
+            stack.extend(reversed(c.named_children))
+        else:
+            out.append(c)
+    return out
 
 
 def _arg_exprs(args: ts.Node | None) -> list[ts.Node | None]:
@@ -203,7 +258,50 @@ class _Extractor:
 
     def run(self, root: ts.Node) -> CsFile:
         self._members(root, "", [], {}, [])
+        self._separate_namespaces()
         return self.out  # unit rỗng (không type) vô hại; giữ để chỉ số trong `accesses` đúng
+
+    def _separate_namespaces(self) -> None:
+        """Hai namespace trong cùng một file có type trùng tên (`namespace V1 { class User }`,
+        `namespace V2 { class User }`): ID node `<file>::<qualname>` sẽ trùng. Với unit sau,
+        đưa đoạn cuối của namespace vào qualname (`V2.User`) và bớt nó khỏi `package`, nên
+        tên đầy đủ (`package.qualname`) không đổi còn ID thì khác."""
+        used: set[str] = set()
+        for index, unit in enumerate(self.out.units):
+            names = {t.qualname for t in unit.types}
+            if not names & used or not unit.package:
+                used |= names
+                continue
+            parent, _, last = unit.package.rpartition(".")
+            old = unit.package
+            unit.package = parent
+            unit.star_imports.insert(0, old)
+
+            def shift(q: str, last: str = last) -> str:
+                return f"{last}.{q}"
+
+            for t in unit.types:
+                t.qualname = shift(t.qualname)
+                t.outer = shift(t.outer) if t.outer else None
+            mine = {m.qualname for m in unit.methods}
+            for m in unit.methods:
+                m.qualname, m.owner = shift(m.qualname), shift(m.owner)
+            unit.calls = [replace(c, scope=shift(c.scope)) for c in unit.calls]
+            unit.refs = [replace(r, scope=shift(r.scope)) for r in unit.refs]
+            self.out.accesses = [(i, replace(c, scope=shift(c.scope)) if i == index else c)
+                                 for i, c in self.out.accesses]
+            out = self.out
+            for attr in ("function_nodes", "overrides", "hides", "properties", "partials"):
+                values: set[str] = getattr(out, attr)
+                setattr(out, attr, {shift(v) if v in mine or v in names else v
+                                    for v in values})
+            for attr in ("parents", "extensions", "explicit"):
+                mapping: dict[str, str] = getattr(out, attr)
+                setattr(out, attr, {
+                    (shift(k) if k in mine else k):
+                    (shift(v) if attr == "parents" and v in mine else v)
+                    for k, v in mapping.items()})
+            used |= {t.qualname for t in unit.types}
 
     def _members(self, node: ts.Node, namespace: str, usings: list[str],
                  aliases: dict[str, str], static_usings: list[str]) -> None:
@@ -212,7 +310,7 @@ class _Extractor:
         usings, aliases, static_usings = list(usings), dict(aliases), list(static_usings)
         unit = self.unit
         globals_: list[ts.Node] = []
-        for child in node.named_children:
+        for child in _flat(node):
             kind = child.type
             if kind == "using_directive":
                 self._using(child, usings, aliases, static_usings)
@@ -237,13 +335,11 @@ class _Extractor:
                 self.unit = saved
             elif kind in _TYPE_DECLS:
                 self._type(child, None, frozenset())
-            elif kind == "global_statement":
+            elif kind == "global_statement" or (kind.endswith("_statement") and not namespace):
+                # Trong `#if` ở cấp file, câu lệnh top-level không được bọc `global_statement`.
                 globals_.append(child)
-            elif kind in ("preproc_if", "preproc_elif", "preproc_else", "preproc_region",
-                          "declaration_list"):
+            elif kind == "declaration_list":
                 self._members(child, namespace, usings, aliases, static_usings)
-            elif kind == "delegate_declaration":
-                continue
         if globals_:
             self._top_level(globals_)
 
@@ -283,8 +379,8 @@ class _Extractor:
         main.locals["args"] = Local("String[]", ANNOTATION)
         unit.methods.append(main)
         for st in statements:
-            fn = next((c for c in st.named_children if c.type == "local_function_statement"),
-                      None)
+            fn = st if st.type == "local_function_statement" else next(
+                (c for c in st.named_children if c.type == "local_function_statement"), None)
             if fn is not None:
                 self._method(fn, jt, is_static=True)
             else:
@@ -296,8 +392,11 @@ class _Extractor:
         name = _text(node.child_by_field_name("name"), self.data)
         if not name:
             return
+        own_params = self._type_param_list(node)
+        if own_params:  # `Result<T>` là kiểu khác `Result`: ``Result`1`` (metadata .NET)
+            name = f"{name}`{len(own_params)}"
         qualname = f"{outer}.{name}" if outer else name
-        type_params = outer_params | self._type_params(node)
+        type_params = outer_params | frozenset(own_params)
         kind = _TYPE_DECLS[node.type]
         if node.type == "record_declaration" and any(c.type == "struct" for c in node.children):
             kind = "record"
@@ -307,6 +406,27 @@ class _Extractor:
                       type_params=type_params)
         if "partial" in _modifiers(node, self.data):
             self.out.partials.add(qualname)
+        self.unit.types.append(jt)
+        # Primary constructor (`class S(IRepo repo)`, record vị trí): tham số dùng được trong
+        # mọi thành viên, nên ghi như field (với record chúng còn là property); constructor là
+        # một node, để `new S(r)` và `: this(r)` của constructor khác nối được tới nó.
+        params = node.child_by_field_name("parameters") or next(
+            (c for c in node.named_children if c.type == "parameter_list"), None)
+        primary: JavaMethod | None = None
+        if params is not None:
+            shown, keys, named = self._params(params, type_params)
+            for pname, local in named:
+                jt.fields.setdefault(pname, local.type)
+                jt.field_args.setdefault(pname, local.args)
+            primary = JavaMethod(
+                qualname=f"{qualname}.{CONSTRUCTOR_NAME}({','.join(shown)})",
+                name=CONSTRUCTOR_NAME, owner=qualname, line=node.start_point[0] + 1,
+                end_line=params.end_point[0] + 1, params=keys,
+                varargs=bool(keys) and keys[-1].endswith("..."), is_constructor=True,
+                locals=dict(named), type_params=type_params)
+            if self._defaults:
+                primary.min_params = len(keys) - self._defaults
+            self.unit.methods.append(primary)
         # `class A : B, I`: chưa biết B là class hay interface; mọi tên vào `interfaces`,
         # `languages/csharp.py` chọn lớp cha sau khi có index (C# không có `extends`).
         for child in node.children:
@@ -317,36 +437,45 @@ class _Extractor:
                     target = t
                     if t.type == "primary_constructor_base_type":  # `: Base(x)`
                         target = t.named_children[0] if t.named_children else t
-                    base = normalize(erase(_text(target, self.data)))
+                    base = type_key(_text(target, self.data))
                     if base:
                         jt.interfaces.append(base)
                         jt.super_args[base] = self._args(target, type_params)
                     if t.type == "primary_constructor_base_type":
-                        self._walk(t.child_by_field_name("arguments") or t, qualname, {}, jt,
-                                   None)
-        self.unit.types.append(jt)
-        # Primary constructor (`class S(IRepo repo)`, record vị trí): tham số dùng được trong
-        # mọi thành viên, nên ghi như field; với record chúng còn là property.
-        params = node.child_by_field_name("parameters") or next(
-            (c for c in node.named_children if c.type == "parameter_list"), None)
-        for pname, local in self._params(params, type_params)[1]:
-            jt.fields.setdefault(pname, local.type)
-            jt.field_args.setdefault(pname, local.args)
+                        self._primary_base(t.child_by_field_name("arguments") or next(
+                            (c for c in t.named_children if c.type == "argument_list"), None),
+                            t, qualname, primary, jt)
+                    elif t.type == "argument_list":  # `: Base(x)` khi grammar không bọc nút
+                        self._primary_base(t, t, qualname, primary, jt)
         body = node.child_by_field_name("body")
         if body is not None:
             self._type_body(body, jt)
 
-    def _type_params(self, node: ts.Node) -> frozenset[str]:
+    def _primary_base(self, args: ts.Node | None, t: ts.Node, qualname: str,
+                      primary: JavaMethod | None, jt: JavaType) -> None:
+        """`class D(int x) : Base(x)`: lời gọi constructor lớp cha từ primary constructor."""
+        exprs = _arg_exprs(args)
+        scope = primary.qualname if primary is not None else qualname
+        locals_ = primary.locals if primary is not None else {}
+        self.unit.calls.append(JavaCall(
+            scope, t.start_point[0] + 1, SUPER_CONSTRUCTOR, CONSTRUCTOR_NAME, None, len(exprs),
+            tuple(self._expr(a) for a in exprs)))
+        self._walk(args, scope, locals_, jt, primary)
+
+    def _type_param_list(self, node: ts.Node) -> list[str]:
         params = next((c for c in node.named_children if c.type == "type_parameter_list"), None)
         if params is None:
-            return frozenset()
-        names = set()
+            return []
+        names: list[str] = []
         for p in params.named_children:
             ident = p.child_by_field_name("name") or next(
                 (c for c in p.named_children if c.type == "identifier"), None)
             if ident is not None:
-                names.add(_text(ident, self.data))
-        return frozenset(names)
+                names.append(_text(ident, self.data))
+        return names
+
+    def _type_params(self, node: ts.Node) -> frozenset[str]:
+        return frozenset(self._type_param_list(node))
 
     def _type_body(self, body: ts.Node, jt: JavaType) -> None:
         for member in body.named_children:
@@ -369,7 +498,7 @@ class _Extractor:
                 if cname:
                     jt.fields[cname] = jt.name
                     jt.field_args[cname] = ()
-            elif kind in ("preproc_if", "preproc_elif", "preproc_else", "preproc_region"):
+            elif kind in _PREPROC:
                 self._type_body(member, jt)
 
     def _field(self, decl: ts.Node, jt: JavaType) -> None:
@@ -395,7 +524,10 @@ class _Extractor:
         name = "this" if is_indexer else _text(node.child_by_field_name("name"), self.data)
         if not name:
             return
-        if not is_indexer:
+        iface = self._explicit_interface(node)
+        if iface:  # `int IFoo.Count { get ... }`: không gọi được qua kiểu của class
+            name = f"{iface}.{name}"
+        elif not is_indexer:
             jt.fields[name] = ptype.type
             jt.field_args[name] = ptype.args
         accessors = node.child_by_field_name("accessors")
@@ -410,23 +542,24 @@ class _Extractor:
             self._initializer(arrow, tnode, jt.qualname, {}, jt, None)
         if not bodies:
             return
-        params: list[str] = []
+        keys: list[str] = []
         locals_: dict[str, Local] = {"value": ptype}
         if is_indexer:
             plist = node.child_by_field_name("parameters")
-            shown, named = self._params(plist, jt.type_params)
-            params = shown
+            shown, keys, named = self._params(plist, jt.type_params)
             locals_.update(dict(named))
-            qualname = f"{jt.qualname}.this[{','.join(params)}]"
+            qualname = f"{jt.qualname}.{name}[{','.join(shown)}]"
         else:
             qualname = f"{jt.qualname}.{name}"
         mods = _modifiers(node, self.data)
+        if iface:
+            self.out.explicit[qualname] = iface
         method = JavaMethod(qualname=qualname, name=name, owner=jt.qualname,
                             line=node.start_point[0] + 1, end_line=node.end_point[0] + 1,
-                            params=[normalize(p) for p in params],
+                            params=keys,
                             return_type=ptype.type, return_args=ptype.args,
                             is_static="static" in mods,
-                            is_private=self._is_private(mods, jt),
+                            is_private=self._is_private(mods, jt) and not iface,
                             annotations=_attributes(node, self.data), locals=locals_,
                             type_params=jt.type_params)
         self._flags(method, mods)
@@ -453,13 +586,15 @@ class _Extractor:
     # --- method ---
 
     def _params(self, plist: ts.Node | None, type_params: frozenset[str]
-                ) -> tuple[list[str], list[tuple[str, Local]]]:
-        """(kiểu tham số như viết, [(tên, Local)]). `params T[] x` thành `T...`."""
+                ) -> tuple[list[str], list[str], list[tuple[str, Local]]]:
+        """(kiểu tham số như viết cho qualname, khoá kiểu để chọn overload, [(tên, Local)]).
+        `params T[] x` thành `T...`."""
         shown: list[str] = []
+        keys: list[str] = []
         named: list[tuple[str, Local]] = []
         self._defaults = 0
         if plist is None:
-            return shown, named
+            return shown, keys, named
         is_params = False
         pending_type: ts.Node | None = None
         for i, c in enumerate(plist.children):
@@ -472,16 +607,20 @@ class _Extractor:
                 if self._has_default(c):
                     self._defaults += 1
                 shown.append(short_type(_text(tnode, self.data)) if tnode is not None else "?")
+                keys.append(type_key(_text(tnode, self.data)) or "?" if tnode is not None
+                            else "?")
                 if pname:
                     named.append((pname, self._local(tnode, type_params)))
             elif fname == "type":  # `params string[] b`: con trực tiếp của parameter_list
                 pending_type = c
             elif fname == "name" and pending_type is not None:
                 base = short_type(_text(pending_type, self.data))
+                key = type_key(_text(pending_type, self.data)) or "?"
                 shown.append(base.removesuffix("[]") + "..." if is_params else base)
+                keys.append(key.removesuffix("[]") + "..." if is_params else key)
                 named.append((_text(c, self.data), self._local(pending_type, type_params)))
                 pending_type = None
-        return shown, named
+        return shown, keys, named
 
     def _has_default(self, param: ts.Node) -> bool:
         """`int c = 1`: con có tên ngoài kiểu, tên, attribute và modifier là giá trị mặc
@@ -504,22 +643,28 @@ class _Extractor:
         elif kind == "conversion_operator_declaration":
             word = next((c.type for c in node.children if c.type in ("implicit", "explicit")),
                         "")
-            name = f"{word} operator"
+            # Kiểu đích là một phần của chữ ký: `explicit operator decimal` khác `double`.
+            target = short_type(_text(node.child_by_field_name("type"), self.data))
+            name = f"{word} operator {target}"
         else:
             name = _text(node.child_by_field_name("name"), self.data)
         if not name:
             return
-        type_params = jt.type_params | self._type_params(node)
-        shown, named = self._params(node.child_by_field_name("parameters"), type_params)
+        iface = self._explicit_interface(node)
+        if iface:  # `IEnumerator IEnumerable.GetEnumerator()`: chỉ gọi được qua interface
+            name = f"{iface}.{name}"
+        own_params = self._type_param_list(node)
+        type_params = jt.type_params | frozenset(own_params)
+        shown, keys, named = self._params(node.child_by_field_name("parameters"), type_params)
         defaults = self._defaults
         method = JavaMethod(qualname="", name=name, owner=jt.qualname,
                             line=node.start_point[0] + 1, end_line=node.end_point[0] + 1,
-                            params=[normalize(p.replace("...", "")) + (
-                                "..." if p.endswith("...") else "") for p in shown],
+                            params=keys,
                             varargs=bool(shown) and shown[-1].endswith("..."),
                             is_constructor=name == CONSTRUCTOR_NAME,
                             is_static=is_static or "static" in mods,
-                            is_private=self._is_private(mods, jt) and parent is None,
+                            is_private=self._is_private(mods, jt) and parent is None
+                            and not iface,
                             annotations=_attributes(node, self.data), type_params=type_params)
         if defaults:
             method.min_params = len(shown) - defaults - (1 if method.varargs else 0)
@@ -539,7 +684,17 @@ class _Extractor:
             ret = self._local(node.child_by_field_name("type"), type_params)
             method.return_type, method.return_args = ret.type, ret.args
         prefix = parent.qualname if parent is not None else jt.qualname
-        method.qualname = f"{prefix}.{name}({','.join(shown)})"
+        generic = f"<{','.join(own_params)}>" if own_params else ""
+        method.qualname = f"{prefix}.{name}{generic}({','.join(shown)})"
+        if parent is not None:
+            # Local function cùng tên ở hai nhánh (`if`/`else`) là hai hàm khác nhau.
+            n = 2
+            base = method.qualname
+            while any(m.qualname == method.qualname for m in self.unit.methods):
+                method.qualname = f"{base}#{n}"
+                n += 1
+        if iface:
+            self.out.explicit[method.qualname] = iface
         if method.params and self._is_extension(node.child_by_field_name("parameters")):
             self.out.extensions[method.qualname] = method.params[0].removesuffix("...")
         self._flags(method, mods)
@@ -555,6 +710,16 @@ class _Extractor:
             body = next((c for c in node.named_children if c.type in (
                 "block", "arrow_expression_clause")), None)
         self._walk(body, method.qualname, method.locals, jt, method)
+
+    def _explicit_interface(self, node: ts.Node) -> str:
+        """Interface của cài đặt tường minh `R IFoo.M()`, `int IFoo.P { get; }`; "" nếu
+        không."""
+        spec = next((c for c in node.named_children if c.type == "explicit_interface_specifier"),
+                    None)
+        if spec is None:
+            return ""
+        target = next((c for c in spec.named_children if c.type not in _COMMENTS), None)
+        return type_key(_text(target, self.data)) if target is not None else ""
 
     def _is_extension(self, plist: ts.Node | None) -> bool:
         """Tham số đầu có `this`: `static string Slug(this string s)`."""
@@ -578,7 +743,7 @@ class _Extractor:
     def _local_type(self, type_node: ts.Node | None, type_params: frozenset[str]) -> str | None:
         if type_node is None or type_node.type == "implicit_type":
             return None
-        t = normalize(erase(_text(type_node, self.data)))
+        t = type_key(_text(type_node, self.data))
         if not t or t in ("var", "dynamic") or t.split("[", 1)[0] in type_params:
             return None
         return t
@@ -609,7 +774,7 @@ class _Extractor:
                      locals_: dict[str, Local], jt: JavaType, method: JavaMethod | None) -> None:
         """Giá trị khởi tạo có kiểu đích đã biết: `Foo x = new();` là `new Foo()`."""
         if value.type == "implicit_object_creation_expression" and type_node is not None:
-            tname = normalize(erase(_text(type_node, self.data)))
+            tname = type_key(_text(type_node, self.data))
             args = next((c for c in value.named_children if c.type == "argument_list"), None)
             exprs = _arg_exprs(args)
             if tname:
@@ -673,7 +838,7 @@ class _Extractor:
                 if params is not None and params.type == "identifier":
                     self._declare(locals_, _text(params, self.data), Local(None, ANNOTATION))
                 elif params is not None:
-                    for pname, local in self._params(params, tp)[1]:
+                    for pname, local in self._params(params, tp)[2]:
                         self._declare(locals_, pname, local)
                     for c in params.named_children:  # `(x, y) => ...` không có kiểu
                         if c.type == "parameter" and c.child_by_field_name("type") is None:
@@ -685,10 +850,10 @@ class _Extractor:
                 continue
             elif kind == "invocation_expression":
                 self._invocation(n, scope, locals_)
-            elif kind == "member_access_expression":
+            elif kind in ("member_access_expression", "conditional_access_expression"):
                 self._access(n, scope)
             elif kind == "object_creation_expression":
-                tname = normalize(erase(_text(n.child_by_field_name("type"), self.data)))
+                tname = type_key(_text(n.child_by_field_name("type"), self.data))
                 exprs = _arg_exprs(n.child_by_field_name("arguments"))
                 if tname:
                     self.unit.calls.append(JavaCall(
@@ -713,14 +878,21 @@ class _Extractor:
             stack.extend(reversed(n.named_children))
 
     def _access(self, n: ts.Node, scope: str) -> None:
-        """`x.Name` không phải phần được gọi của một lời gọi: có thể là property có thân."""
+        """`x.Name`, `x?.Name` không phải phần được gọi của một lời gọi: có thể là property có
+        thân."""
         parent = n.parent
         if parent is not None and parent.type == "invocation_expression":
             fn = parent.child_by_field_name("function")
             if fn is not None and fn.id == n.id:
                 return
-        name = n.child_by_field_name("name")
-        expr = n.child_by_field_name("expression")
+        if n.type == "conditional_access_expression":
+            binding = next((c for c in n.named_children
+                            if c.type == "member_binding_expression"), None)
+            name = binding.child_by_field_name("name") if binding is not None else None
+            expr = n.child_by_field_name("condition")
+        else:
+            name = n.child_by_field_name("name")
+            expr = n.child_by_field_name("expression")
         if name is None or expr is None or name.type != "identifier":
             return
         self.out.accesses.append((self.out.units.index(self.unit), JavaCall(
@@ -827,12 +999,23 @@ class _Extractor:
             return Expr(SUPER)
         if kind == "identifier":
             return Expr(NAME, _text(n, self.data))
-        if kind == "generic_name":
-            return Expr(NAME, self._simple_name(n))
+        if kind == "generic_name":  # `Result<int>.Ok()`: kiểu ``Result`1``
+            return Expr(NAME, type_key(_text(n, self.data)) or self._simple_name(n))
         if kind == "predefined_type":
             return Expr(NAME, normalize(_text(n, self.data)))
+        if kind == "postfix_unary_expression" and any(c.type == "!" for c in n.children):
+            inner = [c for c in n.named_children if c.type not in _COMMENTS]
+            return self._expr(inner[0]) if inner else Expr(OTHER)  # `x!`: bỏ qua null
+        if kind == "conditional_access_expression":  # `x?.Name`
+            binding = next((c for c in n.named_children
+                            if c.type == "member_binding_expression"), None)
+            name = binding.child_by_field_name("name") if binding is not None else None
+            if name is None:
+                return Expr(OTHER)
+            return Expr(FIELD, self._simple_name(name),
+                        self._expr(n.child_by_field_name("condition")))
         if kind in ("qualified_name", "alias_qualified_name"):
-            parts = [p for p in erase(_text(n, self.data)).split(".") if p]
+            parts = [p for p in type_key(_text(n, self.data)).split(".") if p]
             if not parts:
                 return Expr(OTHER)
             expr = Expr(NAME, parts[0])
@@ -851,16 +1034,16 @@ class _Extractor:
             return Expr(CALL, target[0], target[1], len(exprs),
                         tuple(self._expr(a) for a in exprs))
         if kind == "object_creation_expression":
-            t = normalize(erase(_text(n.child_by_field_name("type"), self.data)))
+            t = type_key(_text(n.child_by_field_name("type"), self.data))
             return Expr(NEW, t) if t else Expr(OTHER)
         if kind in ("parenthesized_expression", "await_expression", "checked_expression"):
             inner = [c for c in n.named_children if c.type not in _COMMENTS]
             return self._expr(inner[0]) if inner else Expr(OTHER)
         if kind == "cast_expression":
-            t = normalize(erase(_text(n.child_by_field_name("type"), self.data)))
+            t = type_key(_text(n.child_by_field_name("type"), self.data))
             return Expr(TYPED, t) if t else Expr(OTHER)
         if kind == "as_expression":
-            t = normalize(erase(_text(n.child_by_field_name("right"), self.data)))
+            t = type_key(_text(n.child_by_field_name("right"), self.data))
             return Expr(TYPED, t) if t else Expr(OTHER)
         if kind in _LITERALS:
             return Expr(TYPED, _LITERALS[kind])
