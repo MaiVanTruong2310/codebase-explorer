@@ -9,68 +9,83 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useThemeStore } from "../../features/auth/themeStore";
-import { THEMES, type ThemeDef, quickThemes } from "../../features/auth/themes";
+import { THEMES, type ThemeDef } from "../../features/auth/themes";
 import "../../styles/theme-menu.css";
 
 /**
- * Nút chọn giao diện ở thanh trên (thay nút Sáng/Tối). Bấm thì các giao diện xoè ra quanh nút
- * như cánh bông tuyết; rê chuột hoặc dùng phím mũi tên lên một ô để xem thử, bấm để chọn. Ô cuối
- * ("···") mở danh sách đầy đủ. Mọi nơi có nút giao diện dùng chung component này.
+ * Nút chọn giao diện ở thanh trên (thay nút Sáng/Tối). Bấm thì một bông tuyết 6 cánh nở ra từ
+ * nút: các cánh vươn dài dần, rẽ nhánh chữ V, và mỗi giao diện nằm trên một cánh (vòng trong rồi
+ * vòng ngoài). Rê chuột hoặc dùng phím mũi tên lên một ô để xem thử, bấm để chọn; tên giao diện
+ * đang trỏ hiện ở tâm bông tuyết. Mọi nơi có nút giao diện dùng chung component này.
  *
  * - Xem thử chỉ đổi thuộc tính trên <html> (previewTheme), không lưu; đóng menu mà chưa chọn
  *   thì khôi phục giao diện cũ. Chỉ xem thử bằng chuột và bàn phím, cảm ứng thì bấm là chọn.
- * - Hướng xoè được chọn để mọi ô nằm trong màn hình (nút thường sát góc phải trên).
+ * - Bông tuyết nằm giữa màn hình (thu nhỏ nếu màn nhỏ); hoạt ảnh nở ra từ chính nút.
  */
 
-const RADIUS = 86;
-const ITEM_R = 18;
-const SPAN_DEG = 160;
+const ARMS = 6;
+const RING0 = 84; // bán kính vòng trong
+const RING_GAP = 72; // khoảng cách giữa các vòng
+const NODE_R = 21; // bán kính ô giao diện
+const HUB_R = 36; // cánh bắt đầu ngoài chữ ở tâm
+const TWIG = 30; // chiều dài nhánh chữ V
 const EDGE = 8;
 const PREVIEW_DELAY_MS = 150;
 
-interface Slot {
+interface FlakeNode {
+  def: ThemeDef;
   x: number;
   y: number;
+  ring: number;
 }
 
-/** Chọn góc xoè: hợp lệ là mọi ô cách mép ≥ EDGE; trong các góc hợp lệ lấy góc gần hướng tâm màn hình nhất. */
-function fanSlots(cx: number, cy: number, n: number): Slot[] {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const step = n > 1 ? SPAN_DEG / (n - 1) : 0;
-  const toCenter = Math.atan2(vh / 2 - cy, vw / 2 - cx);
-  const layout = (centerDeg: number) =>
-    Array.from({ length: n }, (_, i) => {
-      const a = ((centerDeg - SPAN_DEG / 2 + i * step) * Math.PI) / 180;
-      return { x: RADIUS * Math.cos(a), y: RADIUS * Math.sin(a) };
-    });
-  const clearance = (slots: Slot[]) =>
-    Math.min(
-      ...slots.map((s) => {
-        const x = cx + s.x;
-        const y = cy + s.y;
-        return Math.min(x - ITEM_R, vw - x - ITEM_R, y - ITEM_R, vh - y - ITEM_R);
-      }),
-    );
-  let best: { slots: Slot[]; score: number; diff: number } | null = null;
-  for (let c = 0; c < 360; c += 10) {
-    const slots = layout(c);
-    const score = clearance(slots);
-    const rad = (c * Math.PI) / 180;
-    let diff = Math.abs(rad - toCenter) % (2 * Math.PI);
-    if (diff > Math.PI) diff = 2 * Math.PI - diff;
-    const valid = score >= EDGE;
-    const bestValid = best !== null && best.score >= EDGE;
-    if (
-      best === null ||
-      (valid && (!bestValid || diff < best.diff)) ||
-      (!valid && !bestValid && score > best.score)
-    ) {
-      best = { slots, score, diff };
+const polar = (r: number, deg: number) => {
+  const a = (deg * Math.PI) / 180;
+  return { x: r * Math.cos(a), y: r * Math.sin(a) };
+};
+const armDeg = (arm: number) => -90 + (360 / ARMS) * arm;
+
+/** Hình học cố định của bông tuyết: toạ độ tính từ tâm, cánh đầu tiên chỉ lên trên. */
+function buildGeometry(themes: readonly ThemeDef[]) {
+  const rings = Math.max(1, Math.ceil(themes.length / ARMS));
+  const nodes: FlakeNode[] = themes.map((def, i) => {
+    const ring = Math.floor(i / ARMS);
+    const p = polar(RING0 + ring * RING_GAP, armDeg(i % ARMS));
+    return { def, ring, ...p };
+  });
+  const outer = RING0 + (rings - 1) * RING_GAP;
+  const arms = Array.from({ length: ARMS }, (_, k) => {
+    const a = polar(HUB_R, armDeg(k));
+    const b = polar(outer, armDeg(k));
+    return `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`;
+  });
+  // Nhánh chữ V ở giữa mỗi khoảng giữa hai vòng, mở 60° so với cánh như tinh thể tuyết thật.
+  const twigs: { d: string; ring: number }[] = [];
+  for (let k = 0; k < ARMS; k++) {
+    for (let j = 0; j < rings; j++) {
+      const base = polar(RING0 + j * RING_GAP + RING_GAP / 2, armDeg(k));
+      for (const side of [-60, 60]) {
+        const e = polar(TWIG - j * 3, armDeg(k) + side);
+        twigs.push({
+          d: `M${base.x.toFixed(1)} ${base.y.toFixed(1)}l${e.x.toFixed(1)} ${e.y.toFixed(1)}`,
+          ring: j,
+        });
+      }
     }
   }
-  return best ? best.slots : layout(90);
+  // Lục giác nối các ô cùng vòng.
+  const hexes = Array.from({ length: rings }, (_, j) =>
+    Array.from({ length: ARMS }, (_, k) => {
+      const p = polar(RING0 + j * RING_GAP, armDeg(k));
+      return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+    }).join(" "),
+  );
+  return { nodes, arms, twigs, hexes, radius: outer + NODE_R + 8 };
 }
+
+const GEO = buildGeometry(THEMES);
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
 
 /** Chấm hai màu (nền + màu nhấn) của một giao diện, đọc từ biến màu thật của giao diện đó. */
 export function ThemeDot({
@@ -112,15 +127,14 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
   const previewTheme = useThemeStore((s) => s.previewTheme);
 
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<"fan" | "all">("fan");
-  const [slots, setSlots] = useState<Slot[]>([]);
-  const [anchor, setAnchor] = useState({ cx: 0, cy: 0, right: 0, bottom: 0 });
+  const [hot, setHot] = useState<string | null>(null);
+  // Tâm bông tuyết (đã kéo vào màn hình) và độ lệch từ tâm tới nút để hoạt ảnh nở ra từ nút.
+  const [place, setPlace] = useState({ x: 0, y: 0, fx: 0, fy: 0, s: 1 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const timer = useRef<number | null>(null);
-
-  const quick = quickThemes(theme);
-  const slotCount = quick.length + 1; // + ô "···"
+  // Con trỏ đang nằm yên trên chỗ một ô vừa nảy ra (thường là ngay trên nút) không được tính là rê chuột.
+  const armed = useRef(false);
 
   const clearTimer = () => {
     if (timer.current !== null) {
@@ -134,7 +148,7 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
       clearTimer();
       previewTheme(null);
       setOpen(false);
-      setMode("fan");
+      setHot(null);
       if (restoreFocus) triggerRef.current?.focus();
     },
     [previewTheme],
@@ -144,7 +158,7 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
     clearTimer();
     setTheme(def.id);
     setOpen(false);
-    setMode("fan");
+    setHot(null);
     triggerRef.current?.focus();
   };
 
@@ -153,21 +167,28 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
     timer.current = window.setTimeout(() => previewTheme(def ? def.id : null), PREVIEW_DELAY_MS);
   };
 
-  // Tính vị trí các ô khi mở (và khi đổi sang danh sách đầy đủ thì chỉ cần neo của nút).
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
+    armed.current = false;
+    const t = window.setTimeout(() => {
+      armed.current = true;
+    }, 450);
     const r = triggerRef.current.getBoundingClientRect();
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
-    setAnchor({ cx, cy, right: window.innerWidth - r.right, bottom: r.bottom });
-    setSlots(fanSlots(cx, cy, slotCount));
-  }, [open, slotCount]);
+    // Bông tuyết luôn ở giữa màn hình; màn nhỏ thì thu nhỏ cho vừa.
+    const x = window.innerWidth / 2;
+    const y = window.innerHeight / 2;
+    const s = Math.min(1, (Math.min(x, y) - EDGE) / GEO.radius);
+    setPlace({ x, y, fx: (cx - x) / s, fy: (cy - y) / s, s });
+    return () => window.clearTimeout(t);
+  }, [open]);
 
   // Đóng khi bấm ra ngoài, cuộn hoặc đổi cỡ cửa sổ.
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
+      const t = e.target as Element;
       if (rootRef.current?.contains(t) || triggerRef.current?.contains(t)) return;
       close(false);
     };
@@ -185,11 +206,11 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
   // Mở: đưa focus vào ô giao diện đang dùng.
   useEffect(() => {
     if (!open) return;
-    const items = rootRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']");
+    const items = rootRef.current?.querySelectorAll<HTMLElement>("[role='menuitemradio']");
     if (!items || items.length === 0) return;
     const checked = rootRef.current?.querySelector<HTMLElement>("[aria-checked='true']");
     (checked ?? items[0]).focus({ preventScroll: true });
-  }, [open, mode]);
+  }, [open]);
 
   useEffect(() => () => clearTimer(), []);
 
@@ -204,7 +225,7 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
       return;
     }
     const items = Array.from(
-      rootRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [],
+      rootRef.current?.querySelectorAll<HTMLElement>("[role='menuitemradio']") ?? [],
     );
     const i = items.indexOf(document.activeElement as HTMLElement);
     let next = -1;
@@ -219,97 +240,98 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
   };
 
   const current = THEMES.find((t) => t.id === theme);
-  const label = `Giao diện: ${theme === "system" ? "Theo hệ thống" : (current?.label ?? "Tối")}. Bấm để đổi.`;
-
-  const itemProps = (def: ThemeDef) => ({
-    role: "menuitemradio" as const,
-    "aria-checked": theme === def.id,
-    "aria-label": def.label,
-    onClick: () => choose(def),
-    onPointerEnter: (e: React.PointerEvent) => {
-      if (e.pointerType === "mouse") schedulePreview(def);
-    },
-    onPointerLeave: (e: React.PointerEvent) => {
-      if (e.pointerType === "mouse") schedulePreview(null);
-    },
-    onFocus: () => schedulePreview(def),
-  });
+  const currentLabel = theme === "system" ? "Theo hệ thống" : (current?.label ?? "Tối");
+  const label = `Giao diện: ${currentLabel}. Bấm để đổi.`;
 
   const popup =
     open && typeof document !== "undefined"
       ? createPortal(
           <div ref={rootRef} role="menu" aria-label="Chọn giao diện" onKeyDown={onMenuKey}>
-            {mode === "fan" ? (
-              <div className="ce-tm-fan" style={{ left: anchor.cx, top: anchor.cy }}>
-                <svg className="ce-tm-arms" width="1" height="1" overflow="visible" aria-hidden="true">
-                  {slots.map((s, i) => (
-                    <line
+            <span className="ce-tm-veil" />
+            <div
+              className="ce-tm-flake"
+              style={{ left: place.x, top: place.y, "--s": place.s } as CSSProperties}
+            >
+              <div
+                className="ce-tm-bloom"
+                style={{ "--fx": `${place.fx}px`, "--fy": `${place.fy}px` } as CSSProperties}
+              >
+                <span
+                  className="ce-tm-halo"
+                  style={{ width: GEO.radius * 2 + 24, height: GEO.radius * 2 + 24 }}
+                />
+                <svg
+                  className="ce-tm-crystal"
+                  width={GEO.radius * 2}
+                  height={GEO.radius * 2}
+                  viewBox={`${-GEO.radius} ${-GEO.radius} ${GEO.radius * 2} ${GEO.radius * 2}`}
+                  aria-hidden="true"
+                >
+                  {GEO.hexes.map((pts, j) => (
+                    <polygon
+                      key={j}
+                      className="ce-tm-hex"
+                      points={pts}
+                      style={{ "--r": j } as CSSProperties}
+                    />
+                  ))}
+                  {GEO.twigs.map((t, i) => (
+                    <path
                       key={i}
-                      x1="0"
-                      y1="0"
-                      x2={s.x}
-                      y2={s.y}
-                      style={{ "--i": i } as CSSProperties}
+                      className="ce-tm-twig"
+                      d={t.d}
+                      pathLength={1}
+                      style={{ "--r": t.ring } as CSSProperties}
+                    />
+                  ))}
+                  {GEO.arms.map((d, i) => (
+                    <path
+                      key={i}
+                      className="ce-tm-arm"
+                      d={d}
+                      pathLength={1}
+                      style={{ "--k": i } as CSSProperties}
                     />
                   ))}
                 </svg>
-                {quick.map((def, i) => {
-                  const s = slots[i];
-                  if (!s) return null;
-                  return (
-                    <button
-                      key={def.id}
-                      type="button"
-                      className="ce-tm-item"
-                      style={{ "--dx": `${s.x}px`, "--dy": `${s.y}px`, "--i": i } as CSSProperties}
-                      {...itemProps(def)}
-                    >
-                      <ThemeDot base={def.base} palette={def.palette} size={30} />
-                      <span className="ce-tm-label">{def.label}</span>
-                    </button>
-                  );
-                })}
-                {slots[quick.length] ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    aria-label="Tất cả giao diện"
-                    className="ce-tm-item ce-tm-item--more"
-                    style={
-                      {
-                        "--dx": `${slots[quick.length].x}px`,
-                        "--dy": `${slots[quick.length].y}px`,
-                        "--i": quick.length,
-                      } as CSSProperties
-                    }
-                    onClick={() => {
-                      clearTimer();
-                      previewTheme(null);
-                      setMode("all");
-                    }}
-                  >
-                    <span className="ce-tm-more" aria-hidden="true">
-                      ···
-                    </span>
-                    <span className="ce-tm-label">Tất cả</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : (
-              <div className="ce-tm-all" style={{ top: anchor.bottom + 8, right: anchor.right }}>
-                {THEMES.map((def) => (
+
+                <div className={`ce-tm-hub${hot ? " is-hot" : ""}`} aria-hidden="true">
+                  {hot ?? currentLabel}
+                </div>
+
+                {GEO.nodes.map(({ def, x, y, ring }, i) => (
                   <button
                     key={def.id}
                     type="button"
-                    className="ce-tm-row"
-                    {...itemProps(def)}
+                    role="menuitemradio"
+                    aria-checked={theme === def.id}
+                    aria-label={def.label}
+                    className="ce-tm-item"
+                    style={
+                      { "--dx": `${x}px`, "--dy": `${y}px`, "--r": ring, "--k": i % ARMS } as CSSProperties
+                    }
+                    onClick={() => choose(def)}
+                    onPointerMove={(e) => {
+                      if (e.pointerType !== "mouse" || !armed.current || hot === def.label) return;
+                      setHot(def.label);
+                      schedulePreview(def);
+                    }}
+                    onPointerLeave={(e) => {
+                      if (e.pointerType !== "mouse") return;
+                      setHot(null);
+                      schedulePreview(null);
+                    }}
+                    onFocus={() => {
+                      setHot(def.label);
+                      schedulePreview(def);
+                    }}
+                    onBlur={() => setHot(null)}
                   >
-                    <ThemeDot base={def.base} palette={def.palette} size={22} />
-                    <span>{def.label}</span>
+                    <ThemeDot base={def.base} palette={def.palette} size={32} />
                   </button>
                 ))}
               </div>
-            )}
+            </div>
           </div>,
           document.body,
         )
