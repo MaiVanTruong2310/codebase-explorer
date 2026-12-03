@@ -71,6 +71,16 @@ interface Props {
 
 export function UpdatesBar({ repoId, repo, canRescan, rescanning, onRescan, onPick }: Props) {
   const [open, setOpen] = useState(false);
+  // Người dùng đã đóng thông báo thay đổi của lần quét nào (theo commit đích), nhớ theo trình
+  // duyệt. Quét lại ra commit khác thì thông báo hiện lại.
+  const dismissKey = `ce.dismissed-scan.${repoId}`;
+  const [dismissed, setDismissed] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem(dismissKey);
+    } catch {
+      return null;
+    }
+  });
   const updates = useQuery({
     queryKey: ["repo-updates", repoId],
     queryFn: () => api.repoUpdates(repoId),
@@ -80,7 +90,19 @@ export function UpdatesBar({ repoId, repo, canRescan, rescanning, onRescan, onPi
   });
   const summary = repo?.changes_summary ?? null;
   const changes = useScanChanges(repoId, open);
-  const counts = summary && !summary.baseline ? summary.counts : null;
+  const scanKey = `${summary?.from_commit ?? ""}>${summary?.to_commit ?? ""}`;
+  const counts =
+    summary && !summary.baseline && dismissed !== scanKey ? summary.counts : null;
+
+  function dismissScan() {
+    setOpen(false);
+    setDismissed(scanKey);
+    try {
+      window.localStorage.setItem(dismissKey, scanKey);
+    } catch {
+      // Không ghi được thì chỉ đóng trong phiên này.
+    }
+  }
   const changed = counts ? counts.added + counts.modified + counts.removed : 0;
   const hasUpdate = updates.data?.has_update === true;
 
@@ -115,7 +137,10 @@ export function UpdatesBar({ repoId, repo, canRescan, rescanning, onRescan, onPi
                 {open ? "Ẩn danh sách" : "Xem danh sách"}
               </button>
             </>
-          )}
+          )}{" "}
+          <button type="button" onClick={dismissScan} aria-label="Đóng thông báo lần quét">
+            Đóng
+          </button>
         </div>
       ) : null}
       {open && changes.data ? (
