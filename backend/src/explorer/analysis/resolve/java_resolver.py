@@ -189,6 +189,11 @@ class ArgType:
     has_external_ancestor: bool = True
 
 
+def _array_to_varargs(param: str, arg: str) -> bool:
+    """Truyền mảng cho tham số varargs cùng kiểu phần tử: `String[]` vào `String...`."""
+    return param.endswith("...") and arg == param[:-3] + "[]"
+
+
 def _exact(param: str, arg: ArgType | None, type_params: frozenset[str],
            ancestors: set[str]) -> bool:
     """Đối số chắc chắn truyền được cho tham số (không chỉ "có thể"): cùng tên kiểu, đóng/mở
@@ -197,6 +202,8 @@ def _exact(param: str, arg: ArgType | None, type_params: frozenset[str],
         return False
     p = param.removesuffix("...")
     a = arg.simple
+    if _array_to_varargs(param, a):
+        return True
     if a == p or p in type_params or p == "Object":
         return True
     if a in _FINAL:
@@ -211,6 +218,8 @@ def _compatible(param: str, arg: ArgType | None, type_params: frozenset[str],
     """Đối số có thể truyền cho tham số không. Chỉ trả False khi chắc chắn không khớp; kiểu
     không biết thì coi là khớp."""
     if arg is None:
+        return True
+    if _array_to_varargs(param, arg.simple):
         return True
     p = param.removesuffix("...")
     if p in type_params or p == "Object":
@@ -330,6 +339,10 @@ class JavaIndex:
             return None
         if "." in name:
             first, rest = name.split(".", 1)
+            if first[:1].islower() and first not in PRIMITIVES:
+                # Đoạn đầu viết thường là tên package (quy ước Java): `java.time.Instant` là tên
+                # đầy đủ, không ghép với `import java.util.*` thành `java.util.java.time...`.
+                return TypeRef(name, name in self.types, "import")
             head = self.resolve_type(first, file, context)
             if head is not None and head.in_repo:
                 fqn = f"{head.fqn}.{rest}"
@@ -793,6 +806,16 @@ class JavaResolver:
                 typed.append(mi)
         return typed or fit
 
+    def _same_types(self, mi: MethodInfo) -> bool:
+        """Mọi đối số đã biết kiểu và trùng tên kiểu tham số (mảng vào varargs cùng phần tử
+        cũng tính); số đối số bằng số tham số."""
+        arg_types = self._arg_types()
+        params = mi.method.params
+        if not arg_types or len(arg_types) != len(params):
+            return False
+        return all(a is not None and (a.simple == p or _array_to_varargs(p, a.simple))
+                   for p, a in zip(params, arg_types, strict=True))
+
     def _surely_applies(self, mi: MethodInfo) -> bool:
         """Mọi đối số của lời gọi đang resolve chắc chắn khớp tham số của `mi`."""
         arg_types = self._arg_types()
@@ -811,6 +834,12 @@ class JavaResolver:
         fit = [mi for mi in methods if _arity_ok(mi.method, argc)]
         if len(fit) > 1:
             fit = self._by_arg_types(fit)
+        if len(fit) > 1:
+            # Overload có kiểu tham số trùng đúng kiểu đối số là cụ thể nhất (JLS 15.12.2.5):
+            # `log(arr)` với `String[] arr` chọn `log(String...)` chứ không phải `log(Object)`.
+            same = [mi for mi in fit if self._same_types(mi)]
+            if len(same) == 1:
+                fit = same
         if len(fit) > 1 and any(mi.method.varargs for mi in fit):
             # JLS 15.12.2: overload số tham số cố định được xét trước overload varargs, nhưng
             # chỉ khi biết chắc nó áp dụng được; kiểu đối số không rõ thì giữ cả hai.
