@@ -1146,7 +1146,9 @@ class _Extractor:
             return
         if self.out.is_test_file:
             tc = classify(node)
-            # Hook không đăng ký được bên trong bài test: `before()` trong `it` là hàm thường.
+            # Trong bài test, `before()`/`after()` không thành node hook: có thể là hàm thường
+            # cùng tên, hoặc hook của riêng bài test đó (node:test `after(() => ...)`). Cả hai
+            # trường hợp, lời gọi trong callback được tính cho chính bài test.
             if tc is not None and not (tc.kind == HOOK and ctx.in_test):
                 self._chained_args(fn, ctx)
                 self._test_call(node, tc, ctx)
