@@ -425,14 +425,15 @@ function CytoscapeGraph({
     const observer =
       typeof MutationObserver !== "undefined"
         ? new MutationObserver((mutations) => {
-            if (mutations.some((m) => m.attributeName === "data-theme")) {
+            // data-palette đổi (Dracula, Nord...) cũng đổi màu mà data-theme không đổi.
+            if (mutations.some((m) => m.attributeName === "data-theme" || m.attributeName === "data-palette")) {
               onChange();
             }
           })
         : null;
     observer?.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      attributeFilter: ["data-theme", "data-palette"],
     });
 
     return () => {
