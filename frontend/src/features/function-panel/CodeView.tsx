@@ -1,8 +1,25 @@
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
+import { tags as t } from "@lezer/highlight";
 import { EditorView, basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
+
+/**
+ * Màu tô cú pháp lấy từ biến --syn-* (styles/themes.css) nên đổi theo giao diện đang chọn.
+ * Không có bảng này, CodeMirror dùng bảng màu dành cho nền sáng và chữ khoá chìm trên nền tối.
+ */
+const highlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword], color: "var(--syn-keyword)" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--syn-string)" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "var(--syn-number)" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.function(t.variableName))], color: "var(--syn-function)" },
+  { tag: [t.typeName, t.className, t.namespace], color: "var(--syn-type)" },
+  { tag: [t.operator, t.derefOperator], color: "var(--syn-operator)" },
+  { tag: [t.self, t.standard(t.variableName)], color: "var(--syn-keyword)" },
+]);
 
 const theme = EditorView.theme({
   "&": { backgroundColor: "var(--surface-2)", color: "var(--text)", fontSize: "12.5px", height: "100%" },
@@ -45,7 +62,13 @@ export function CodeView({
     if (!ref.current) return;
     const view = new EditorView({
       doc: text,
-      extensions: [basicSetup, ...languageFor(path), theme, EditorView.editable.of(false)],
+      extensions: [
+        basicSetup,
+        ...languageFor(path),
+        syntaxHighlighting(highlightStyle),
+        theme,
+        EditorView.editable.of(false),
+      ],
       parent: ref.current,
     });
     const lines = view.state.doc.lines;

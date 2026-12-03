@@ -1,16 +1,23 @@
 import { create } from "zustand";
+import { type BaseTheme, DEFAULT_THEME, type ThemeId, themeById } from "./themes";
 
-export type ThemePreference = "dark" | "light" | "system";
-export type ResolvedTheme = "dark" | "light";
+/** "system" theo hệ điều hành (chỉ chọn sáng hoặc tối gốc); còn lại là một giao diện cụ thể. */
+export type ThemePreference = ThemeId | "system";
+export type ResolvedTheme = BaseTheme;
 
-const THEME_STORAGE_KEY = "ce.theme";
+export const THEME_STORAGE_KEY = "ce.theme";
 
 interface ThemeState {
   theme: ThemePreference;
+  /** Nền cơ bản (dark | light) của giao diện đang áp dụng. */
   resolvedTheme: ResolvedTheme;
+  /** Bộ màu chồng lên nền cơ bản, null nếu dùng bộ gốc. */
+  palette: string | null;
   setTheme: (theme: ThemePreference) => void;
   toggleTheme: () => void;
   syncSystemTheme: () => void;
+  /** Xoá giao diện đã lưu trong trình duyệt này và quay về mặc định. */
+  resetTheme: () => void;
 }
 
 function getSystemTheme(): ResolvedTheme {
@@ -24,37 +31,44 @@ function getSystemTheme(): ResolvedTheme {
 }
 
 function readStoredTheme(): ThemePreference {
-  if (typeof window === "undefined") return "dark";
+  if (typeof window === "undefined") return DEFAULT_THEME;
   try {
     const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    // "system" cũ (hoặc giá trị lạ) coi như chưa chọn: mặc định tối, khớp theme-init.js.
-    if (raw === "dark" || raw === "light") {
-      return raw;
+    if (raw === "system" || (raw !== null && themeById(raw))) {
+      return raw as ThemePreference;
     }
   } catch {
     // Bỏ qua lỗi đọc localStorage trong môi trường hạn chế
   }
-  return "dark";
+  // Chưa chọn (hoặc giá trị lạ): mặc định tối, không theo hệ điều hành.
+  return DEFAULT_THEME;
 }
 
-function resolveTheme(pref: ThemePreference): ResolvedTheme {
-  return pref === "system" ? getSystemTheme() : pref;
+function resolve(pref: ThemePreference): { base: ResolvedTheme; palette: string | null } {
+  if (pref === "system") return { base: getSystemTheme(), palette: null };
+  const def = themeById(pref);
+  return def ? { base: def.base, palette: def.palette } : { base: "dark", palette: null };
 }
 
-function applyThemeToDom(pref: ThemePreference): ResolvedTheme {
-  const resolved = resolveTheme(pref);
+function applyThemeToDom(pref: ThemePreference): { base: ResolvedTheme; palette: string | null } {
+  const resolved = resolve(pref);
   if (typeof document !== "undefined") {
-    document.documentElement.setAttribute("data-theme", resolved);
+    const root = document.documentElement;
+    root.setAttribute("data-theme", resolved.base);
+    if (resolved.palette) root.setAttribute("data-palette", resolved.palette);
+    else root.removeAttribute("data-palette");
   }
   return resolved;
 }
 
 const initialPref = readStoredTheme();
+const initial = resolve(initialPref);
 
-/** Kho quản lý giao diện Sáng / Tối / Hệ thống đồng bộ với tokens.css. */
+/** Kho quản lý giao diện đồng bộ với tokens.css và themes.css. */
 export const useThemeStore = create<ThemeState>((set, get) => ({
   theme: initialPref,
-  resolvedTheme: resolveTheme(initialPref),
+  resolvedTheme: initial.base,
+  palette: initial.palette,
   setTheme: (theme) => {
     try {
       if (typeof window !== "undefined") {
@@ -63,17 +77,26 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     } catch {
       // Bỏ qua lỗi ghi localStorage
     }
-    const resolvedTheme = applyThemeToDom(theme);
-    set({ theme, resolvedTheme });
+    const { base, palette } = applyThemeToDom(theme);
+    set({ theme, resolvedTheme: base, palette });
   },
   toggleTheme: () => {
+    // Nút sáng/tối nhanh: lật nền cơ bản và quay về bộ màu gốc của nền đó.
     const next: ThemePreference = get().resolvedTheme === "dark" ? "light" : "dark";
     get().setTheme(next);
   },
   syncSystemTheme: () => {
-    const current = get().theme;
-    const resolvedTheme = applyThemeToDom(current);
-    set({ resolvedTheme });
+    const { base, palette } = applyThemeToDom(get().theme);
+    set({ resolvedTheme: base, palette });
+  },
+  resetTheme: () => {
+    try {
+      if (typeof window !== "undefined") window.localStorage.removeItem(THEME_STORAGE_KEY);
+    } catch {
+      // Bỏ qua lỗi xoá localStorage
+    }
+    const { base, palette } = applyThemeToDom(DEFAULT_THEME);
+    set({ theme: DEFAULT_THEME, resolvedTheme: base, palette });
   },
 }));
 
@@ -82,8 +105,8 @@ let themeInitialized = false;
 /** Khởi tạo giao diện ban đầu và lắng nghe thay đổi prefers-color-scheme từ hệ điều hành. */
 export function initTheme(): void {
   const pref = readStoredTheme();
-  const resolvedTheme = applyThemeToDom(pref);
-  useThemeStore.setState({ theme: pref, resolvedTheme });
+  const { base, palette } = applyThemeToDom(pref);
+  useThemeStore.setState({ theme: pref, resolvedTheme: base, palette });
 
   if (themeInitialized || typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return;

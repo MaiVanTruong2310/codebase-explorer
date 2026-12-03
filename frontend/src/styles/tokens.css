@@ -6,7 +6,8 @@
  * Các biến --vec-* được giữ tên để không phải sửa nơi dùng, nhưng giờ mang màu của theme mới.
  */
 
-:root {
+:root,
+[data-theme="light"] {
   --font: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: "Geist Mono", ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
 
@@ -102,7 +103,7 @@
 }
 
 /* Bộ màu tối, dùng chung cho data-theme="dark" và cho chế độ hệ thống tối. */
-:root[data-theme="dark"] {
+[data-theme="dark"] {
   --brand-1: #b8a8ff;
   --brand-2: #6cb6ff;
   --brand-3: #5ee6c4;

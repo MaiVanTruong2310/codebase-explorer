@@ -1,0 +1,238 @@
+/* ---------- Bộ giao diện (palette) và màu tô cú pháp code ----------
+ * `data-theme` (dark | light) là nền cơ bản, định nghĩa ở tokens.css. `data-palette` chồng lên
+ * để đổi bộ màu (Dracula, Nord, Solarized). Mỗi palette chỉ ghi đè biến màu, không đụng bố cục.
+ * Danh sách palette và thông tin xem trước nằm ở features/auth/themes.ts; thêm palette thì
+ * sửa cả hai nơi.
+ * Biến --syn-* là màu tô cú pháp của CodeView.
+ */
+
+:root,
+[data-theme="light"] {
+  --syn-keyword: #8250df;
+  --syn-string: #0a7a4b;
+  --syn-number: #b35900;
+  --syn-comment: #6a737d;
+  --syn-function: #0b62c4;
+  --syn-type: #a5560b;
+  --syn-operator: #c0392b;
+}
+
+[data-theme="dark"] {
+  --syn-keyword: #cba1fa;
+  --syn-string: #7ee2a8;
+  --syn-number: #f0b45c;
+  --syn-comment: #8a909c;
+  --syn-function: #7cc4ff;
+  --syn-type: #65d0dc;
+  --syn-operator: #f893bc;
+}
+
+/* ---- Dracula (nền tối) ---- */
+[data-theme="dark"][data-palette="dracula"] {
+  --brand-1: #bd93f9;
+  --brand-2: #8be9fd;
+  --brand-3: #50fa7b;
+  --bg: #21222c;
+  --surface: #282a36;
+  --surface-2: #2d2f3d;
+  --surface-elevated: #343746;
+  --hover: #3a3d4d;
+  --border: #3b3e52;
+  --border-strong: #50546e;
+  --text: #f8f8f2;
+  --muted: #a3acd0;
+  --accent: #bd93f9;
+  --accent-hover: #d2b3ff;
+  --accent-soft: #3b3358;
+  --on-accent: #1e1f29;
+  --highlight: #44475a;
+  --success: #50fa7b;
+  --success-soft: #1f3a2b;
+  --danger: #ff6e6e;
+  --danger-soft: #402630;
+  --warn: #ffb86c;
+  --warn-soft: #3d3020;
+  --code-bg: #1e1f29;
+  --code-text: #f8f8f2;
+  --code-border: #3b3e52;
+  --backdrop: rgb(20 21 30 / 72%);
+
+  --vec-gold: #8be9fd;
+  --vec-gold-soft: rgb(139 233 253 / 12%);
+  --vec-glow: rgb(189 147 249 / 18%);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, rgb(189 147 249 / 14%), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, rgb(139 233 253 / 9%), transparent 68%);
+  --vec-gradient-border: linear-gradient(135deg, rgb(189 147 249 / 40%), rgb(139 233 253 / 40%));
+  --text-gradient: linear-gradient(90deg, #bd93f9 0%, #ff79c6 50%, #8be9fd 100%);
+
+  --kind-directory: #f1fa8c;
+  --kind-directory-bg: #3a3a22;
+  --kind-file: #b4bbd6;
+  --kind-file-bg: #353849;
+  --kind-class: #bd93f9;
+  --kind-class-bg: #392f55;
+  --kind-function: #50fa7b;
+  --kind-function-bg: #1f3a2b;
+  --kind-method: #8be9fd;
+  --kind-method-bg: #1f3a45;
+  --kind-mcp: #ff79c6;
+  --kind-mcp-bg: #46283d;
+
+  --conf-high: #50fa7b;
+  --conf-medium: #ffb86c;
+  --conf-low: #ff6e6e;
+  --edge: #7f86a8;
+  --edge-weak: #4d5170;
+  --edge-in: #bd93f9;
+  --edge-out: #50fa7b;
+
+  --syn-keyword: #ff79c6;
+  --syn-string: #f1fa8c;
+  --syn-number: #bd93f9;
+  --syn-comment: #8591bd;
+  --syn-function: #50fa7b;
+  --syn-type: #8be9fd;
+  --syn-operator: #ff79c6;
+}
+
+/* ---- Nord (nền tối) ---- */
+[data-theme="dark"][data-palette="nord"] {
+  --brand-1: #88c0d0;
+  --brand-2: #81a1c1;
+  --brand-3: #a3be8c;
+  --bg: #272c36;
+  --surface: #2e3440;
+  --surface-2: #343b49;
+  --surface-elevated: #3b4252;
+  --hover: #434c5e;
+  --border: #3f4859;
+  --border-strong: #4c566a;
+  --text: #eceff4;
+  --muted: #a8b3c7;
+  --accent: #88c0d0;
+  --accent-hover: #a3d2df;
+  --accent-soft: #34495a;
+  --on-accent: #232831;
+  --highlight: #434c5e;
+  --success: #a3be8c;
+  --success-soft: #2f3d2f;
+  --danger: #d9737d;
+  --danger-soft: #43303a;
+  --warn: #ebcb8b;
+  --warn-soft: #433b2b;
+  --code-bg: #242933;
+  --code-text: #e5e9f0;
+  --code-border: #3f4859;
+  --backdrop: rgb(24 28 36 / 72%);
+
+  --vec-gold: #8fbcbb;
+  --vec-gold-soft: rgb(143 188 187 / 12%);
+  --vec-glow: rgb(136 192 208 / 18%);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, rgb(136 192 208 / 14%), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, rgb(163 190 140 / 9%), transparent 68%);
+  --vec-gradient-border: linear-gradient(135deg, rgb(136 192 208 / 40%), rgb(163 190 140 / 40%));
+  --text-gradient: linear-gradient(90deg, #88c0d0 0%, #81a1c1 50%, #a3be8c 100%);
+
+  --kind-directory: #ebcb8b;
+  --kind-directory-bg: #413a2a;
+  --kind-file: #aab4c8;
+  --kind-file-bg: #3b4252;
+  --kind-class: #b48ead;
+  --kind-class-bg: #3d3446;
+  --kind-function: #a3be8c;
+  --kind-function-bg: #2f3d2f;
+  --kind-method: #88c0d0;
+  --kind-method-bg: #2a3f4a;
+  --kind-mcp: #d08770;
+  --kind-mcp-bg: #43322d;
+
+  --conf-high: #a3be8c;
+  --conf-medium: #ebcb8b;
+  --conf-low: #d9737d;
+  --edge: #7b88a1;
+  --edge-weak: #4c566a;
+  --edge-in: #88c0d0;
+  --edge-out: #a3be8c;
+
+  --syn-keyword: #81a1c1;
+  --syn-string: #a3be8c;
+  --syn-number: #b48ead;
+  --syn-comment: #8794ac;
+  --syn-function: #88c0d0;
+  --syn-type: #8fbcbb;
+  --syn-operator: #81a1c1;
+}
+
+/* ---- Solarized Light (nền sáng) ---- */
+[data-theme="light"][data-palette="solarized"] {
+  --brand-1: #6c71c4;
+  --brand-2: #268bd2;
+  --brand-3: #2aa198;
+  --bg: #fdf6e3;
+  --surface: #fffaeb;
+  --surface-2: #f5eedb;
+  --surface-elevated: #fffdf4;
+  --hover: #eee8d5;
+  --border: #e3dcc5;
+  --border-strong: #cfc7ab;
+  --text: #073642;
+  --muted: #586e75;
+  --accent: #5f64b4;
+  --accent-hover: #4c5199;
+  --accent-soft: #e9e7f5;
+  --on-accent: #fdf6e3;
+  --highlight: #e6e1c6;
+  --success: #5f7300;
+  --success-soft: #e8edc9;
+  --danger: #c4282b;
+  --danger-soft: #fbe3da;
+  --warn: #a06400;
+  --warn-soft: #f7e6b8;
+  --code-bg: #002b36;
+  --code-text: #eee8d5;
+  --code-border: #0b3b47;
+  --backdrop: rgb(7 54 66 / 45%);
+  --shadow: 0 1px 2px rgb(7 54 66 / 8%);
+  --shadow-lg: 0 10px 30px rgb(7 54 66 / 12%), 0 2px 8px rgb(7 54 66 / 8%);
+
+  --vec-gold: #2aa198;
+  --vec-gold-soft: rgb(42 161 152 / 12%);
+  --vec-glow: rgb(108 113 196 / 14%);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, rgb(108 113 196 / 12%), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, rgb(42 161 152 / 9%), transparent 68%);
+  --vec-gradient-border: linear-gradient(135deg, rgb(108 113 196 / 35%), rgb(42 161 152 / 35%));
+  --vec-card-sheen: linear-gradient(180deg, rgb(255 255 255 / 60%) 0%, rgb(255 255 255 / 0%) 100%);
+  --text-gradient: linear-gradient(90deg, #6c71c4 0%, #268bd2 50%, #2aa198 100%);
+
+  --kind-directory: #8f6500;
+  --kind-directory-bg: #f7e9bf;
+  --kind-file: #586e75;
+  --kind-file-bg: #eee8d5;
+  --kind-class: #6c71c4;
+  --kind-class-bg: #e9e7f5;
+  --kind-function: #5f7300;
+  --kind-function-bg: #e8edc9;
+  --kind-method: #1f7f78;
+  --kind-method-bg: #d6efeb;
+  --kind-mcp: #c4306f;
+  --kind-mcp-bg: #fbe0ec;
+
+  --conf-high: #5f7300;
+  --conf-medium: #a06400;
+  --conf-low: #c4282b;
+  --edge: #839496;
+  --edge-weak: #c4c0aa;
+  --edge-in: #6c71c4;
+  --edge-out: #5f7300;
+
+  --syn-keyword: #6b7f00;
+  --syn-string: #1b7f78;
+  --syn-number: #c0306f;
+  --syn-comment: #7d8f93;
+  --syn-function: #1f6fae;
+  --syn-type: #946900;
+  --syn-operator: #bc3d14;
+}

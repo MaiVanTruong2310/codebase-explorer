@@ -10,6 +10,8 @@ export const CONSOLE_PATHS = {
   repos: "/console/repos",
   settings: "/console/settings",
   members: "/console/members",
+  /** Chọn giao diện (bộ màu) và xem trước. */
+  appearance: "/console/appearance",
   /** Nhật ký hoạt động của workspace (owner/admin). */
   audit: "/console/audit",
   /** Nhóm thành viên và ma trận quyền repo (owner/admin, workspace Enterprise). */
