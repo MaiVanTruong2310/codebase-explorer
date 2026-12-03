@@ -14,8 +14,9 @@ node, cạnh CALLS, USES_FIXTURE, IMPORTS, INHERITS.
 - IMPORTS: file -> file cho mỗi import, re-export, `require` và `import()` cố định trỏ tới file
   trong repo. Cạnh chỉ tới file được viết trong mã (file barrel), không nhảy qua re-export.
 - INHERITS: `extends`, `implements` (class và interface) khi kiểu cha nằm trong repo.
-- REFERENCES: tên hàm truyền như giá trị (đối số, thuộc tính JSX) tìm qua scope, import hoặc
-  `this.m` (giai đoạn 2).
+- REFERENCES: mọi lần nhắc tới tên hàm mà không gọi (đối số, thuộc tính JSX, giá trị của
+  object literal, `return f`, phép gán, nhánh `cond ? f : g`...) tìm qua scope, import hoặc
+  `this.m`. Ý tưởng từ cạnh USAGE của codebase-memory-mcp.
 - Lời gọi ambiguous (gọi qua interface có nhiều class implements) có hơn
   MAX_AMBIGUOUS_CANDIDATES ứng viên thành `Ref`, không thành cạnh.
 - Điểm vào Next.js: hàm được export theo quy ước file (`app/**/page.tsx`, `route.ts`,

@@ -218,6 +218,52 @@ export class Timer { start() { setTimeout(this.tick, 1); } tick() {} }
     }
 
 
+def test_references_in_any_value_position(tmp_path: Path) -> None:
+    """Mọi lần nhắc tới hàm mà không gọi thành REFERENCES: giá trị của object literal
+    (`queryFn: api.me`, `{ reset }`), nhánh của `cond ? f : g`, phép gán, phần tử mảng. Giá trị
+    không phải hàm (`count: total`), hàm không được nhắc tới (`api.repos`), tên trong import và
+    thẻ JSX (`<Card>...</Card>` là lời gọi, không phải REFERENCES) thì không."""
+    g = analyze(_write(tmp_path, {
+        "src/api.ts": """
+export const api = {
+  me: () => fetch("/me"),
+  repos: () => fetch("/repos"),
+};
+export function fetchLatest() { return 1; }
+export function spare() { return 2; }
+export function listed() { return 3; }
+export function Card() { return null; }
+""",
+        "src/Page.tsx": """
+import { api, fetchLatest, spare, listed, Card } from "./api";
+export function usePanZoom() {
+  const reset = () => {};
+  const onDown = () => {};
+  return { reset, onDown: onDown };
+}
+export function Page(props: { ok: boolean }) {
+  const renew = () => {};
+  const total = 3;
+  useQuery({ queryKey: ["me"], queryFn: api.me, count: total });
+  useQuery({ queryFn: fetchLatest });
+  const pick = spare;
+  const all = [listed];
+  return <Card onRenew={props.ok ? renew : undefined}></Card>;
+}
+""",
+    }))
+    refs = {(e.source, e.target) for e in g.edges if e.kind == REFERENCES}
+    assert refs == {
+        ("src/Page.tsx::Page", "src/api.ts::api.me"),
+        ("src/Page.tsx::Page", "src/api.ts::fetchLatest"),
+        ("src/Page.tsx::Page", "src/api.ts::spare"),
+        ("src/Page.tsx::Page", "src/api.ts::listed"),
+        ("src/Page.tsx::Page", "src/Page.tsx::Page.renew"),
+        ("src/Page.tsx::usePanZoom", "src/Page.tsx::usePanZoom.reset"),
+        ("src/Page.tsx::usePanZoom", "src/Page.tsx::usePanZoom.onDown"),
+    }
+
+
 def test_next_entries_only_inside_next_projects(tmp_path: Path) -> None:
     g = analyze(_write(tmp_path, {
         "apps/web/next.config.mjs": "export default {};\n",

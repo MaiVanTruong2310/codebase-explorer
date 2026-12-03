@@ -32,8 +32,9 @@ from ..resolve import HIGH, MEDIUM, RESOLVED, RepoIndex, Resolution, confidence,
 from ..test_detection import UNITTEST_BASE_SUFFIX, is_test_case, is_unittest_case
 from .base import SourceText
 
-# Chỉ nhận tham chiếu tìm được qua phạm vi hoặc import; không đoán theo tên toàn repo.
-_REFERENCE_VIA = frozenset({"scope", "import", "star_import"})
+# Chỉ nhận tham chiếu tìm được qua phạm vi, import hoặc `self.m` (method của chính class,
+# ví dụ `callback=self.on_done`); không đoán theo tên toàn repo.
+_REFERENCE_VIA = frozenset({"scope", "import", "star_import", "self"})
 _FIXTURE_DECORATORS = frozenset({
     "pytest.fixture", "fixture", "pytest_asyncio.fixture", "pytest.yield_fixture"})
 CONFTEST = "conftest.py"
@@ -167,7 +168,8 @@ class _PythonGraph:
         """Cạnh tới hàm/method của repo được dùng như giá trị. Class không tính (truyền class
         là chuyện thường và không nói gì về method của nó)."""
         for ref in fr.references:
-            res = index.resolve_chain(ref.chain, fr, ref.scope_id)
+            res = (index.resolve_self_attribute(ref.chain, ref.scope_id)
+                   or index.resolve_chain(ref.chain, fr, ref.scope_id))
             if res.kind != RESOLVED or res.via not in _REFERENCE_VIA or not res.callee_id:
                 continue
             if index.defs[res.callee_id].kind == CLASS:

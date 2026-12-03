@@ -420,13 +420,24 @@ class _Extractor:
         return _Pending(ctx.scope, _line(call), CALL, path, path[-1], ctx.cls, ctx.frames)
 
     def _reference(self, node: ts.Node, ctx: _Ctx) -> None:
-        """Tên hàm truyền như giá trị: `f`, `ns.f`, `this.m`. Biểu thức khác bỏ qua."""
-        if node.type not in ("identifier", "member_expression"):
-            return
+        """Một lần nhắc tới tên mà không gọi: `f`, `ns.f`, `this.m` ở bất kỳ vị trí giá trị nào
+        (đối số, giá trị trong object, `return f`, nhánh `a ? f : g`, phép gán, phần tử mảng,
+        thuộc tính JSX...). Tên đang được gọi không đi qua đây: `_call`, `new`, `_jsx` ghi riêng
+        và không duyệt lại callee. Tên cục bộ, tham số và tên ngoài repo được ghi nhưng
+        `resolve_reference` bỏ qua, nên chỉ hàm/method của repo thành cạnh REFERENCES.
+
+        Ý tưởng "mọi lần nhắc tới không phải lời gọi đều là một lần dùng" lấy từ cạnh USAGE của
+        codebase-memory-mcp (`extract_usages.c`, xem docs/reference-codebase-memory-mcp.md);
+        cách cài đặt trên bộ duyệt và resolver là của dự án này."""
         path = _member_path(node)
         if path and path[0] != "super" and (path[0] != "this" or len(path) == 2) and (
                 path != ("this",)):
             self._record(node, REF, path, path[-1], ctx)
+
+    def _reference_name(self, node: ts.Node, ctx: _Ctx) -> None:
+        name = _text(node)
+        if name:
+            self._record(node, REF, (name,), name, ctx)
 
     # --- duyệt -----------------------------------------------------------------------------
 
@@ -485,6 +496,19 @@ class _Extractor:
                 self._children(args, ctx)
         elif t in ("jsx_opening_element", "jsx_self_closing_element"):
             self._jsx(node, ctx)
+        elif t == "identifier":
+            self._reference(node, ctx)
+        elif t == "member_expression":
+            # Cả chuỗi `a.b.c` là một lần dùng; không ghi thêm `a`, `a.b`. Chuỗi có phần không
+            # phải tên (`f().g`, `a[0].b`) thì duyệt vào trong để lấy lời gọi và tên bên trong.
+            if _member_path(node) is not None:
+                self._reference(node, ctx)
+            else:
+                self._children(node, ctx)
+        elif t == "shorthand_property_identifier":  # `{ f }`
+            self._reference_name(node, ctx)
+        elif t == "jsx_closing_element":  # `</Comp>`: thẻ mở đã ghi lời gọi JSX
+            pass
         elif t in _FUNCTIONS:
             self._function(node, ctx, None)
         elif t == "method_definition":  # method của object literal: không thành node
@@ -1117,9 +1141,7 @@ class _Extractor:
                 self._record(node, CALL, None, _text(prop), ctx, recv, root)
                 self._visit(fn, ctx)
         if args is not None:
-            for a in args.named_children:
-                self._reference(a, ctx)
-            self._visit(args, ctx)
+            self._visit(args, ctx)  # tên trong đối số thành REF qua `_visit`
 
     def _jsx(self, node: ts.Node, ctx: _Ctx) -> None:
         name = node.child_by_field_name("name")
@@ -1131,12 +1153,8 @@ class _Extractor:
         for c in node.named_children:
             if name is not None and c.id == name.id:
                 continue
-            if c.type == "jsx_attribute":
-                expr = next((x for x in c.named_children if x.type == "jsx_expression"), None)
-                inner = expr.named_children[0] if expr is not None and expr.named_children \
-                    else None
-                if inner is not None:
-                    self._reference(inner, ctx)
+            # Giá trị `{...}` của thuộc tính: tên trong đó thành REF qua `_visit`. Tên thuộc
+            # tính (`onClick`) là property_identifier nên không bị ghi.
             self._visit(c, ctx)
 
     def _test_call(self, node: ts.Node, tc: TestCall, ctx: _Ctx) -> None:

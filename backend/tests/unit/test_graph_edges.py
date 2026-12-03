@@ -186,6 +186,72 @@ def make():
     # cạnh tới hàm `unused`: trong `setup`, `unused` là tham số che tên import.
 
 
+def test_references_edges_for_any_value_position(tmp_path: Path) -> None:
+    """Mọi lần nhắc tới hàm mà không gọi đều là REFERENCES: giá trị trong dict, list, phép gán,
+    nhánh `a if c else b`, decorator, `self.m`. Tên ở chỗ đặt tên (tham số, đích gán, tên
+    keyword argument, tên thuộc tính sau dấu chấm) và tên đang được gọi thì không."""
+    root = _write(tmp_path / "demo", {
+        "app/__init__.py": "",
+        "app/main.py": '''
+def a():
+    pass
+
+
+def b():
+    pass
+
+
+def c():
+    pass
+
+
+def deco(fn):
+    return fn
+
+
+def called():
+    pass
+
+
+def target():
+    pass
+
+
+def kw():
+    pass
+
+
+ROUTES = {"a": a, "list": [b]}
+
+
+@deco
+def run(flag, target=None):
+    handler = c if flag else None
+    called()
+    obj = Box()
+    obj.target = 1
+    return handler, dict(kw=1)
+
+
+class Box:
+    def start(self):
+        return dict(cb=self.on_done)
+
+    def on_done(self):
+        pass
+''',
+    })
+    assert _edges(root, REFERENCES) == {
+        ("app/main.py", "app/main.py::a"),
+        ("app/main.py", "app/main.py::b"),
+        ("app/main.py", "app/main.py::deco"),  # `@deco`
+        ("app/main.py::run", "app/main.py::c"),
+        ("app/main.py::Box.start", "app/main.py::Box.on_done"),
+    }
+    # `called()` là lời gọi; `target=None` là tên tham số; `obj.target` là tên thuộc tính;
+    # `kw=1` là tên keyword argument: không cái nào là REFERENCES.
+
+
 def test_read_head_commit_searches_parent_directories(tmp_path: Path) -> None:
     repo = _write(tmp_path / "repo", {".git/HEAD": "ref: refs/heads/main\n",
                                       ".git/refs/heads/main": SHA + "\n",
