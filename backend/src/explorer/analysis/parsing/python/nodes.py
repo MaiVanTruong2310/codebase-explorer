@@ -53,6 +53,8 @@ class FileResult:
     # Import đặt trong thân hàm: id hàm -> {tên: tên đầy đủ}. Chỉ nhìn thấy trong hàm đó và hàm
     # lồng bên trong, không che import cùng tên ở cấp file.
     scoped_imports: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Module của `import a.b.c` (không `as`), chỉ dùng cho cạnh IMPORTS; tên gắn vẫn là `a`.
+    imported_modules: list[str] = field(default_factory=list)
     # tên tham số và biến cục bộ theo id hàm, dùng khi resolve
     function_locals: dict[str, frozenset[str]] = field(default_factory=dict)
     # Phép gán đơn giản theo id phạm vi: `x = a.b` (bí danh) hoặc `x = f(...)` (kết quả lời gọi).
