@@ -26,7 +26,7 @@ DEAD_CODE_LIMITATIONS = (
      "giá trị trong dict hay object, list, phép gán, decorator) tìm được qua phạm vi, import "
      "hoặc `self`/`this` đều tính là dùng (cạnh REFERENCES), kể cả khi giá trị đó không bao "
      "giờ được gọi. Hàm chỉ được nhắc tới trong code chết khác vì vậy không bị liệt kê. Java "
-     "chỉ nhận ra hàm dùng như giá trị khi là đối số hoặc `Foo::bar`."),
+     "chỉ nhận ra hàm dùng như giá trị qua tham chiếu method `Foo::bar`, `Foo::new`."),
     ("Hàm được công cụ gọi theo tên quy ước (ví dụ hook của plugin) bị liệt kê. Riêng "
      "`upgrade`/`downgrade` trong thư mục `migrations/versions` hoặc `alembic/versions` được "
      "coi là điểm vào Alembic nên đã được loại."),

@@ -2,7 +2,7 @@
 
 Backend của Codebase Explorer gồm hai tiến trình dùng chung một package Python `explorer`: **API** (FastAPI) và **worker** (quét repo, phân tích, ghi đồ thị). Tài liệu này mô tả cách cài đặt, cấu trúc mã và các quy ước. Thiết kế tổng thể nằm trong tài liệu "Bản Phân Tích Hệ Thống" (xem `../docs/design/`).
 
-> **Trạng thái hiện tại (core):** đã có đường ống phân tích (quét toàn bộ một thư mục cục bộ), lưu đồ thị vào PostgreSQL và API đọc cây, đồ thị, impact, code. **Chưa có auth**: mọi request chạy dưới một tài khoản test. Chưa có GitHub App, hàng đợi, worker riêng, cập nhật gia tăng, mã hóa KMS, SSE. Các mục bên dưới ghi rõ phần nào đã có và phần nào là thiết kế.
+> **Trạng thái hiện tại (core):** đã có đường ống phân tích cho Python, Java và TypeScript/JavaScript (quét toàn bộ một thư mục cục bộ hoặc một repo GitHub tại một commit), lưu đồ thị vào PostgreSQL và API đọc cây, đồ thị, impact, code. Đã có đăng nhập (email và mật khẩu, GitHub, Google), phiên bằng cookie, nhiều workspace, vai trò và quyền xem theo repo. Repo GitHub private đọc qua GitHub App. Chưa có hàng đợi, worker riêng, cập nhật gia tăng, mã hóa KMS, SSE: quét vẫn chạy đồng bộ trong request. Các mục bên dưới ghi rõ phần nào đã có và phần nào là thiết kế.
 
 ## Mục lục
 
@@ -51,7 +51,7 @@ Cấu hình đọc từ biến môi trường. Với máy cục bộ, dùng file
 | `DATABASE_URL` | Chuỗi kết nối PostgreSQL. Cục bộ với Docker: `postgresql://explorer:explorer@localhost:5433/explorer` |
 | `TEST_DATABASE_URL` | DB riêng cho test integration (tên DB phải chứa `test`, vì test xóa sạch bảng). Không đặt thì các test cần DB bị bỏ qua |
 | `LOCAL_SCAN_ENABLED` | Mặc định `true`: cho phép `POST /api/repos` quét một thư mục trên máy chạy backend. Đặt `false` khi triển khai |
-| `DEV_USER_EMAIL`, `DEV_TENANT_SLUG` | Tài khoản test dùng khi chưa có auth (mặc định `test@codebase-explorer.local`, `dev`) |
+| `DEV_USER_EMAIL`, `DEV_TENANT_SLUG` | Tài khoản test dùng khi request không có cookie phiên, chỉ trên máy cục bộ và khi `DEV_AUTH_FALLBACK` bật (mặc định `test@codebase-explorer.local`, `dev`) |
 | `AWS_REGION` | Vùng AWS cho SQS và KMS |
 | `SQS_QUEUE_URL`, `SQS_DLQ_URL` | Hàng đợi job và hàng đợi dead-letter |
 | `GITHUB_APP_ID` | ID của GitHub App |
@@ -84,7 +84,7 @@ Mở `http://localhost:8000/docs` để thử API. Frontend gọi `/api` và Vit
 
 Chạy thử đường ống phân tích mà không cần DB: `.venv\Scripts\python -m explorer.analysis THƯ_MỤC [--json out.json]`.
 
-Worker riêng (`explorer/worker/main.py`) chưa có: hiện quét chạy đồng bộ trong CLI hoặc trong request `POST /api/repos`.
+Worker riêng (`explorer/worker/main.py`) chưa có: hiện quét chạy đồng bộ trong CLI hoặc trong request `POST /api/repos`, `POST /api/repos/github`.
 
 Nếu uvicorn báo `WinError 10013`, cổng 8000 đang bị tiến trình khác giữ (`netstat -ano | findstr :8000`).
 
@@ -133,7 +133,7 @@ Vai trò từng thư mục:
 Nằm trong `src/explorer/analysis/`, chạy theo thứ tự:
 
 1. **`discover/`**: lọc file, giải nén tarball an toàn (chặn zip-slip và symlink), áp giới hạn kích thước và thời gian.
-2. **`parsing/python/`**: dùng tree-sitter trích node (thư mục, file, class, hàm), biến, lời gọi và import.
+2. **`parsing/<ngôn ngữ>/`** (`python`, `java`, `typescript`): dùng tree-sitter trích node (thư mục, file, class, hàm), biến, lời gọi và import. Mỗi họ ngôn ngữ cài `Language` trong `languages/` và tự resolve lời gọi của mình.
 3. **`resolve/`**: resolve lời gọi và import thành cạnh, gắn mức tin cậy cho cạnh suy đoán.
 4. **`incremental/`**: so SHA để chỉ xử lý file đổi, lưu lời gọi thô (`refs`) để resolve lại khi file khác đổi.
 5. **`graph_buffer/`**: gom kết quả rồi ghi một generation mới, sau đó chuyển con trỏ trong một giao dịch.
@@ -142,8 +142,8 @@ Luồng cập nhật: webhook push, API kiểm tra chữ ký và nhánh, đẩy 
 
 **Core hiện có** (`analyze(thư_mục) -> Graph` trong `analysis/pipeline.py`):
 
-- `discover/`: lọc file `.py`, bỏ `.venv`, `node_modules`..., không đi theo symlink, giới hạn 5 MB mỗi file và 20.000 file. `code_reader.py` đọc đoạn code theo dòng cho API (chặn `..` và symlink).
-- `parsing/python/`: node và lời gọi, import. Biến chỉ dùng nội bộ khi resolve, chưa lưu.
+- `discover/`: lọc file theo đuôi của các ngôn ngữ đã đăng ký (`.py`, `.java`, `.ts .tsx .mts .cts .js .jsx .mjs .cjs`), bỏ `.venv`, `node_modules`..., không đi theo symlink, giới hạn 5 MB mỗi file và 20.000 file. `safe_extract.py` giải nén tarball GitHub an toàn. `code_reader.py` đọc đoạn code theo dòng cho API (chặn `..` và symlink).
+- `parsing/python/`, `parsing/java/`, `parsing/typescript/`: node và lời gọi, import. Lời gọi chỉ resolve trong cùng họ ngôn ngữ. Biến chỉ dùng nội bộ khi resolve, chưa lưu.
 - `resolve/`: heuristic theo tên (port từ spike tuần 1, xem `spike/week1-treesitter/README.md`). Mức tin cậy cạnh CALLS:
   - `high`: tìm qua phạm vi, import, self/super.
   - `medium`: suy kiểu nhẹ, hoặc đoán theo tên có một ứng viên.
@@ -154,7 +154,8 @@ Luồng cập nhật: webhook push, API kiểm tra chữ ký và nhánh, đẩy 
   - `MCP_CALLS`, `DISPATCHES`: lời gọi tool MCP theo tên, qua node ảo.
   - `USES_FIXTURE`: hàm `test*` hoặc fixture yêu cầu một fixture pytest qua tên tham số (tìm trong cùng file, rồi `conftest.py` gần nhất). Mức medium. Được tính là cạnh gọi, nên impact, `tests-for` và `trace` đi qua fixture.
   - `INHERITS`: class tới lớp cha trong repo. Không phải cạnh gọi.
-  - `REFERENCES`: nơi dùng tới hàm của repo được truyền như giá trị (đối số của lời gọi như `Depends(f)`, hoặc `return f`). Không phải cạnh gọi; dùng để biết hàm có được dùng.
+  - `OVERRIDES` (Java, TS/JS): method tới method cùng tên của lớp cha trong repo mà nó ghi đè.
+  - `REFERENCES`: nơi nhắc tới hàm của repo mà không gọi. Python và TS/JS: mọi vị trí giá trị (đối số như `Depends(f)`, `return f`, giá trị trong dict hay object, phần tử list, phép gán, decorator, `self.m`/`this.m`), tìm qua phạm vi, import hoặc `self`/`this`. Java: chỉ tham chiếu method `Foo::bar`, `Foo::new`. Không phải cạnh gọi; dùng để biết hàm có được dùng.
 - `discover/git_head.py` đọc commit đang checkout từ `.git` (không chạy lệnh git), kể cả khi thư mục quét là thư mục con của repo.
 - `graph.py`: ID node là đường dẫn tương đối (thư mục, file) hoặc `<file>::<tên trong file>` (`app/core.py::Engine.run`). Quan hệ chứa nằm ở `parent_id`, không thành cạnh.
 - `graph_buffer/writer.py`: xóa đồ thị cũ của repo rồi ghi lại trong một giao dịch. Chưa có generation và `incremental/`.
@@ -173,7 +174,7 @@ PostgreSQL, mọi bảng có `tenant_id`. Các bảng chính:
 | `sessions`, `webhook_deliveries` | Phiên đăng nhập và mã giao hàng webhook |
 | `audit_log` | Nhật ký truy cập code và thao tác quản trị |
 
-**Core hiện có** (migration `0001_core_graph` tới `0004_node_is_test`; `repos` có thêm `commit_sha` và `pipeline_version` của lần quét gần nhất, `nodes` có thêm `is_test`): `tenants`, `users` (chưa có mật khẩu), `repos` (thêm `source_path`, `status`, `stats`), `nodes`, `edges` (CALLS, IMPORTS, kèm `confidence` và `lines`), `refs` (lời gọi ambiguous quá nhiều ứng viên, kèm danh sách ứng viên). Bảng đồ thị dùng khóa ghép `(tenant_id, repo_id, ...)`, nên một cạnh không thể trỏ sang node của tenant khác.
+**Core hiện có** (migration `0001_core_graph` tới `0028_notifications` trong `migrations/versions/`; bảng hiện hành xem `src/explorer/store/models.py`): đồ thị gồm `repos` (kèm `source_path` hoặc nguồn GitHub, `commit_sha` và `pipeline_version` của lần quét gần nhất, `status`, `stats`), `nodes` (kèm `is_test`), `edges` (CALLS, IMPORTS, MCP_CALLS, DISPATCHES, USES_FIXTURE, INHERITS, OVERRIDES, REFERENCES, kèm `confidence` và `lines`), `refs` (lời gọi ambiguous quá nhiều ứng viên, kèm danh sách ứng viên); ngoài ra có tài khoản, workspace (`memberships`), phiên, lời mời, audit, gói giá và thông báo. Chưa có `variables`, `repo_branches` và generation. Bảng đồ thị dùng khóa ghép `(tenant_id, repo_id, ...)`, nên một cạnh không thể trỏ sang node của tenant khác.
 
 Quy tắc dữ liệu:
 
@@ -184,13 +185,14 @@ Quy tắc dữ liệu:
 
 ## API
 
-**Core hiện có**, mọi route dưới `/api`, chạy dưới tài khoản test. ID node có `/` và `::` và chỉ duy nhất trong một repo, nên được truyền qua query `node`:
+**Core hiện có**, mọi route dưới `/api`. Request cần cookie phiên (đăng nhập qua `/api/auth/...`); cookie sai hoặc hết hạn trả 401. Trên máy cục bộ, request không có cookie chạy dưới tài khoản test khi `DEV_AUTH_FALLBACK` bật (mặc định). Bảng dưới chỉ liệt kê API đọc đồ thị; các router khác (auth, me, admin, github, billing, ops...) nằm trong `src/explorer/api/routers/`. ID node có `/` và `::` và chỉ duy nhất trong một repo, nên được truyền qua query `node`:
 
 | Endpoint | Việc |
 |---|---|
-| `GET /health`, `GET /me` | Kiểm tra server; tài khoản hiện tại (`"auth": "test-account"`) |
+| `GET /health`, `GET /me` | Kiểm tra server; tài khoản hiện tại (`"auth"` là `"session"`, hoặc `"test-account"` khi chạy dưới tài khoản test) |
 | `GET /repos`, `GET /repos/{id}` | Danh sách, thông tin repo (kèm `stats`, `commit_sha` là commit mà đồ thị được dựng từ đó, và `pipeline_version`) |
 | `POST /repos` `{path, name?}` | Thêm thư mục trên máy chạy backend và quét đồng bộ (cần `LOCAL_SCAN_ENABLED`) |
+| `POST /repos/github` `{url, ref?, name?}` | Thêm repo GitHub (`https://github.com/<owner>/<repo>`) và quét đồng bộ tại một commit (cần `GITHUB_SCAN_ENABLED`). Repo private đọc qua installation của GitHub App mà workspace đã kết nối |
 | `POST /repos/{id}/scan` | Quét lại |
 | `GET /repos/{id}/tree?parent=` | Con trực tiếp của `parent` (mặc định gốc `.`), kèm `has_children` |
 | `GET /repos/{id}/search?q=&limit=20` | Tìm file, class, hàm theo tên (không phân biệt hoa thường; tên trùng hoặc bắt đầu bằng chuỗi tìm xếp trước) |
@@ -201,7 +203,7 @@ Quy tắc dữ liệu:
 | `GET /repos/{id}/file-neighbors?node=&min_confidence=medium` | `outgoing`: file mà file này phụ thuộc vào; `incoming`: file phụ thuộc vào nó. Gộp cạnh IMPORTS, cạnh gọi giữa hai file và đường qua node MCP (`via_mcp`). `node` không phải file trả 400 |
 | `GET /repos/{id}/trace?source=&target=&depth=5&min_confidence=medium&k_paths=5` | Tối đa `k_paths` (1..20) đường gọi ngắn nhất từ `source` tới `target`; `distance` là `null` nếu không có đường trong `depth` bước. File và class tính cả node bên trong. Thư mục, hoặc nguồn và đích chứa nhau, trả 400 |
 | `GET /repos/{id}/architecture?min_confidence=medium&limit=20` | Tổng quan repo: số node và cạnh theo loại, số bài test, số điểm vào theo decorator, điểm nóng theo fan-in (không gồm code hỗ trợ test), và các vòng import giữa file |
-| `GET /repos/{id}/dead-code?limit=200` | Hàm và method không có cạnh gọi hay cạnh REFERENCES nào tới. **Ứng viên để xem lại, không phải kết luận**: `limitations` liệt kê các trường hợp báo sai đã biết |
+| `GET /repos/{id}/dead-code?limit=200` | Hàm và method không có cạnh gọi hay cạnh REFERENCES nào tới, trừ điểm vào (decorator đã biết, `main`, method vòng đời React trong file TS/JS...) và code hỗ trợ test (file test, thư mục `tests`/`test`/`__tests__`/`e2e`, `conftest.py`). **Ứng viên để xem lại, không phải kết luận**: `limitations` liệt kê các trường hợp báo sai đã biết |
 | `POST /repos/{id}/changes` `{files: [{path, lines?: [[đầu, cuối]]}], depth?, min_confidence?, limit?}` | Từ các dòng đã sửa (ví dụ lấy từ `git diff --unified=0`) tới node bị sửa (`changed`), vùng ảnh hưởng (`affected`), bài test liên quan (`affected_tests`, `changed_tests`) và điểm vào. Số dòng phải khớp với phiên bản đã quét (`commit_sha` của repo). Không truyền `lines` nghĩa là cả file |
 | `GET /repos/{id}/code?node=` | Code của node, đọc từ thư mục nguồn (tối đa 2.000 dòng). Thư mục trả 400 |
 
