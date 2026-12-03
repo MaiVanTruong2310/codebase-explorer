@@ -285,6 +285,22 @@ class RepoIndex:
                                      "assigned", depth + 1)
                 if found is not None:
                     return found
+        # `from other import Outer; Outer.inner.run()`: thuộc tính (hoặc class lồng) của một
+        # class ở module khác. Lấy tiền tố dài nhất là class rồi đi tiếp như `_member`.
+        for m, rest in splits:
+            for i in range(len(rest) - 1, 0, -1):
+                cid = f"{m}.{'.'.join(rest[:i])}"
+                d = self.defs.get(cid)
+                if d is not None and d.kind == CLASS:
+                    # Như `resolve_chain`: class kế thừa lớp ngoài repo (`Node.id.in_()` của
+                    # SQLAlchemy) vẫn là inherited_external, trừ khi thuộc tính là object của
+                    # class trong repo.
+                    if has_inherited_ext and not self._is_repo_class_attr(cid, rest[i], depth):
+                        break
+                    found = self._member(("class", cid, via), rest[i:], via, depth + 1)
+                    if found is not None:
+                        return found
+                    break
         if has_inherited_ext:
             return Resolution(EXTERNAL, "inherited_external")
         return Resolution(UNRESOLVED, via, reason=self._missing_reason(splits))
@@ -489,8 +505,9 @@ class RepoIndex:
         if head in ("int", "float", "str", "bytes", "dict", "list", "set", "frozenset", "tuple",
                     "bool"):
             return "builtin", head
-        if head in fr.imports:
-            target = ".".join([fr.imports[head], *chain[1:]])
+        imported = self._imported_name(head, fr, scope_id)
+        if imported is not None:
+            target = ".".join([imported, *chain[1:]])
             for m, rest in self.split_module(target, fr.module_id):
                 target_fr = self.files.get(m)
                 if (target_fr is not None and len(rest) == 1
@@ -517,6 +534,19 @@ class RepoIndex:
             return "external", res.external_root or res.via
         # Tên không tìm thấy (TypeVar `T`, class trong repo không resolve được...): không biết.
         return None
+
+    def _imported_name(self, name: str, fr: FileResult, scope_id: str) -> str | None:
+        """Đích import của `name` nhìn từ `scope_id`: import trong hàm bao gần nhất
+        (`scoped_imports`) trước import cấp file; định nghĩa cục bộ cùng tên che import."""
+        for scope in self._enclosing_scopes(scope_id, fr.module_id):
+            if scope == fr.module_id:
+                break
+            if f"{scope}.{name}" in self.defs:
+                return None
+            imported = fr.scoped_imports.get(scope, {}).get(name)
+            if imported is not None:
+                return imported
+        return fr.imports.get(name)
 
     def _class_field_type(self, class_id: str, field_name: str,
                           depth: int = 0) -> tuple[str, Any, str] | None:
@@ -672,6 +702,10 @@ class RepoIndex:
                     return Resolution(EXTERNAL, "inherited_external")
                 return None
             # Thuộc tính lồng: len(attrs) > 1 (ví dụ scope.session.execute, pf.path.read_bytes)
+            nested = f"{ref}.{attrs[0]}"
+            if nested in self.defs and self.defs[nested].kind == CLASS:
+                # `Outer.Inner.run()`, `self.Inner.run()`: class lồng, không phải field.
+                return self._member(("class", nested), attrs[1:], via, depth + 1)
             field_typ = self._class_field_type(ref, attrs[0], depth + 1)
             if field_typ is not None:
                 field_via = field_typ[2] if len(field_typ) >= 3 else via

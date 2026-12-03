@@ -157,6 +157,8 @@ class _Extractor:
         self.data = data
         self.out = JavaFile(rel_path=rel_path, package="", lines=_count_lines(data),
                             has_error=root.has_error)
+        # Đang duyệt khối khởi tạo `static {}` / `{}` (xem `JavaCall.init_block`).
+        self._init_block = False
 
     # --- cấp file ---
 
@@ -266,7 +268,11 @@ class _Extractor:
                         jt.field_args[fname] = dlocal.args
                     self._walk(decl.child_by_field_name("value"), jt.qualname, {})
             elif kind in ("static_initializer", "block"):
-                self._walk(member, jt.qualname, jt.init_locals, jt.type_params)
+                self._init_block = True
+                try:
+                    self._walk(member, jt.qualname, jt.init_locals, jt.type_params)
+                finally:
+                    self._init_block = False
             elif kind == "enum_body_declarations":
                 self._type_body(member, jt)
             elif kind == "enum_constant":
@@ -408,13 +414,15 @@ class _Extractor:
                     scope, n.start_point[0] + 1, METHOD_CALL,
                     _text(n.child_by_field_name("name"), self.data),
                     self._expr(obj) if obj is not None else None,
-                    len(args), tuple(self._expr(a) for a in args), anonymous))
+                    len(args), tuple(self._expr(a) for a in args), anonymous,
+                    self._init_block))
             elif kind == "object_creation_expression":
                 tname = erase(_text(n.child_by_field_name("type"), self.data))
                 args = _arg_nodes(n.child_by_field_name("arguments"))
                 self.out.calls.append(JavaCall(
                     scope, n.start_point[0] + 1, CONSTRUCTOR_CALL, tname, None,
-                    len(args), tuple(self._expr(a) for a in args), anonymous))
+                    len(args), tuple(self._expr(a) for a in args), anonymous,
+                    self._init_block))
                 stack.extend((c, tname if c.type == "class_body" else anonymous)
                              for c in reversed(n.named_children))
                 continue
@@ -425,7 +433,8 @@ class _Extractor:
                     args = _arg_nodes(n.child_by_field_name("arguments"))
                     self.out.calls.append(JavaCall(
                         scope, n.start_point[0] + 1, call_kind, CONSTRUCTOR_NAME, None,
-                        len(args), tuple(self._expr(a) for a in args)))
+                        len(args), tuple(self._expr(a) for a in args),
+                        init_block=self._init_block))
             elif kind == "method_reference":
                 self._method_reference(n, scope)
             elif kind in ("formal_parameter", "spread_parameter"):

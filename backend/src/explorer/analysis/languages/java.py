@@ -79,7 +79,7 @@ def add_java_graph(b: GraphBuilder, files: list[JavaFile]) -> None:
             if referenced is not None and referenced != source:
                 b.edge(source, referenced, REFERENCES, None, ref.line)
         _add_imports(b, jf, index)
-    for info in index.types.values():
+    for info in index.types.everything():
         _add_inherits(b, info, index)
         _add_overrides(b, info, index)
 
@@ -115,7 +115,8 @@ def _add_imports(b: GraphBuilder, jf: JavaFile, index: JavaIndex) -> None:
     # `import static p.Util.*` nhắm vào một class cụ thể nên cũng là cạnh file -> file.
     targets = [*jf.imports.values(), *jf.static_imports.values(), *jf.static_star_imports]
     for fqn in targets:
-        info = index.types.get(fqn)
+        with index.near(jf):
+            info = index.types.get(fqn)
         if info is not None and info.file.rel_path != jf.rel_path:
             b.edge(jf.rel_path, info.file.rel_path, IMPORTS)
 
