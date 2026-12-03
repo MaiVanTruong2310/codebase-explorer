@@ -54,7 +54,7 @@ INHERITS = "INHERITS"  # class -> lớp cha trong repo
 # quyết định D3.
 OVERRIDES = "OVERRIDES"
 # Nơi dùng -> hàm của repo được nhắc tới mà không gọi (callback, `Depends(f)`, `return f`,
-# `{"k": f}`, `@deco`). Python và TS/JS; Java chỉ ở đối số và `Foo::bar`.
+# `{"k": f}`, `@deco`). Python và TS/JS; Java chỉ ở `Foo::bar`, `Foo::new`.
 # Không phải lời gọi nên không nằm trong CALL_KINDS; cho biết hàm có được dùng.
 REFERENCES = "REFERENCES"
 # Các loại cạnh "gọi" mà đồ thị gọi và impact đi theo.

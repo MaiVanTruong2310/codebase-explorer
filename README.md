@@ -46,12 +46,13 @@ Dự án đang phát triển. Bảng dưới ghi đúng những gì đã có cod
 |---|---|---|
 | ✅ | **Phân tích Python** | tree-sitter → node, lời gọi, import, kế thừa, bài test |
 | ✅ | **Phân tích Java** (giai đoạn đầu) | class, method, `CALLS`, `INHERITS`, `OVERRIDES`, `IMPORTS`, nhận diện test |
+| ✅ | **Phân tích TypeScript/JavaScript** | `.ts .tsx .js .jsx...`: hàm, class, lời gọi (kể cả JSX), import theo tsconfig, `INHERITS`, `OVERRIDES`, bài test Jest/Vitest/Mocha, điểm vào Next.js và package |
 | ✅ | **Truy vấn đồ thị** | cây, đồ thị gọi hàm, impact, test liên quan, file lân cận, trace, kiến trúc, mã chết, thay đổi |
 | ✅ | **Cách ly tenant** | repo của tenant khác trả 404, như repo không tồn tại |
 | ✅ | **Đăng nhập** | email + mật khẩu, GitHub, Google; xác minh email, lời mời, nhiều workspace; vai trò owner / admin / developer / read-only. Không còn tài khoản demo dựng sẵn |
 | ✅ | **Giao diện web** | React: cây, đồ thị, impact, xem code; trang giới thiệu, bảng giá, tài liệu. Không còn chế độ Demo Sandbox |
 | ✅ | **Triển khai** | Vercel (giao diện) · Railway (API) · Supabase (PostgreSQL) |
-| 🚧 | **Nhận repo qua GitHub App** | chưa có code trên `main`. Bản triển khai tắt quét thư mục cục bộ nên **chưa thể đưa repo vào phân tích** |
+| ✅ | **Nhận repo từ GitHub** | thêm repo công khai theo URL, hoặc repo private qua GitHub App mà workspace đã kết nối (`POST /api/repos/github`). Quét chạy đồng bộ trong request; chưa tự quét lại khi có push. Bản triển khai tắt quét thư mục cục bộ |
 | 📋 | Phân tích tăng dần theo push, hàng đợi job, mã hóa BYOK (KMS), cập nhật thời gian thực | mới ở mức thiết kế; thư mục tương ứng còn rỗng |
 
 Chi tiết thiết kế và các câu hỏi chưa chốt nằm ở [`docs/design/`](docs/design/README.md).
@@ -127,7 +128,7 @@ codebase-explorer/
 │   │   ├── core/            cấu hình, lỗi, che dữ liệu nhạy cảm trong log
 │   │   ├── auth/            mật khẩu (argon2), phiên, RBAC, GitHub / Google
 │   │   ├── tenancy/         lọc tenant_id ở lớp truy cập dữ liệu
-│   │   ├── analysis/        đường ống phân tích (Python, Java)
+│   │   ├── analysis/        đường ống phân tích (Python, Java, TypeScript/JavaScript)
 │   │   ├── store/           mô hình, truy vấn recursive CTE
 │   │   ├── github/          tải repo GitHub công khai, đọc file
 │   │   ├── mail/ ops/       gửi mail, API vận hành (khoá Operator)
