@@ -1,0 +1,236 @@
+/* Menu chọn giao diện: bông tuyết 6 cánh nở ra từ nút (components/ui/ThemeMenu.tsx). */
+
+.ce-tm-dot {
+  display: inline-block;
+  position: relative;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 2px solid var(--border-strong);
+  vertical-align: middle;
+}
+
+.ce-tm-dot > i {
+  position: absolute;
+  inset: 22%;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Tâm bông tuyết nằm ở (left, top) của .ce-tm-flake; mọi thứ bên trong toạ độ từ tâm. */
+.ce-tm-flake {
+  position: fixed;
+  width: 0;
+  height: 0;
+  z-index: 1000;
+  transform: scale(var(--s, 1));
+}
+
+/* Màn mờ nhẹ quanh bông tuyết, vẫn để thấy trang phía sau khi xem thử giao diện. */
+.ce-tm-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  pointer-events: none;
+  background: radial-gradient(circle at center, rgb(0 0 0 / 38%) 0%, rgb(0 0 0 / 14%) 55%, transparent 80%);
+  animation: ce-tm-fade 300ms ease-out both;
+}
+
+/* Cả bông tuyết nở từ vị trí nút (--fx, --fy): phóng to dần và xoay nhẹ như tinh thể đang kết. */
+.ce-tm-bloom {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  animation: ce-tm-bloom 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ce-tm-halo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 16%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 7%, transparent) 45%,
+    transparent 70%
+  );
+  animation: ce-tm-fade 500ms ease-out both;
+}
+
+.ce-tm-crystal {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ce-tm-crystal path,
+.ce-tm-crystal polygon {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Cánh chính vươn ra từ tâm, lần lượt theo từng cánh. */
+.ce-tm-arm {
+  stroke-width: 2.4;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 1;
+  animation: ce-tm-grow 380ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation-delay: calc(var(--k, 0) * 35ms);
+}
+
+/* Nhánh chữ V mọc sau khi cánh đã dài tới. */
+.ce-tm-twig {
+  stroke-width: 2;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0.85;
+  animation: ce-tm-grow 260ms ease-out forwards;
+  animation-delay: calc(170ms + var(--r, 0) * 90ms);
+}
+
+.ce-tm-hex {
+  stroke-width: 1;
+  opacity: 0;
+  animation: ce-tm-hex 400ms ease-out forwards;
+  animation-delay: calc(240ms + var(--r, 0) * 90ms);
+}
+
+/* Tên giao diện đang trỏ (hoặc đang dùng) ở giữa bông tuyết. */
+.ce-tm-hub {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 108px;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  pointer-events: none;
+  animation: ce-tm-fade 300ms ease-out 120ms both;
+}
+
+.ce-tm-hub.is-hot {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ce-tm-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 42px;
+  height: 42px;
+  margin: -21px 0 0 -21px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  cursor: pointer;
+  transform: translate(var(--dx), var(--dy));
+  opacity: 0;
+  animation: ce-tm-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  /* Vòng trong nảy ra trước, vòng ngoài sau; trong cùng vòng đi theo từng cánh. */
+  animation-delay: calc(120ms + var(--r, 0) * 110ms + var(--k, 0) * 30ms);
+  transition:
+    border-color 120ms,
+    box-shadow 120ms;
+}
+
+.ce-tm-item:hover,
+.ce-tm-item:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--shadow-focus);
+  z-index: 1;
+}
+
+.ce-tm-item:hover > .ce-tm-dot,
+.ce-tm-item:focus-visible > .ce-tm-dot {
+  transform: scale(1.14);
+}
+
+.ce-tm-item > .ce-tm-dot {
+  transition: transform 140ms;
+}
+
+.ce-tm-item[aria-checked="true"] {
+  border-color: var(--accent);
+  border-width: 2px;
+}
+
+@keyframes ce-tm-bloom {
+  from {
+    opacity: 0;
+    transform: translate(var(--fx, 0), var(--fy, 0)) scale(0.2) rotate(-45deg);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1) rotate(0);
+  }
+}
+
+@keyframes ce-tm-grow {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ce-tm-hex {
+  to {
+    opacity: 0.3;
+  }
+}
+
+@keyframes ce-tm-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ce-tm-pop {
+  from {
+    opacity: 0;
+    transform: translate(var(--dx), var(--dy)) scale(0.2);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate(var(--dx), var(--dy)) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ce-tm-bloom,
+  .ce-tm-halo,
+  .ce-tm-hub,
+  .ce-tm-item,
+  .ce-tm-arm,
+  .ce-tm-twig,
+  .ce-tm-hex {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
+}

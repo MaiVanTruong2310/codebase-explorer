@@ -9,6 +9,13 @@
       dracula: ["dark", "dracula"],
       nord: ["dark", "nord"],
       solarized: ["light", "solarized"],
+      tokyo: ["dark", "tokyo"],
+      onedark: ["dark", "onedark"],
+      gruvbox: ["dark", "gruvbox"],
+      catppuccin: ["dark", "catppuccin"],
+      rosepine: ["dark", "rosepine"],
+      github: ["light", "github"],
+      contrast: ["dark", "contrast"],
     };
     // Mặc định luôn là giao diện tối, không theo hệ điều hành. Chỉ đổi khi người dùng tự chọn
     // (đã lưu trong localStorage); "system" là một lựa chọn rõ ràng nên mới theo hệ điều hành.

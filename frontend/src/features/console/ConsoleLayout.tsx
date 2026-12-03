@@ -12,18 +12,17 @@ import {
   LayersIcon,
   LogOutIcon,
   MonitorIcon,
-  MoonIcon,
   ShieldCheckIcon,
   SunIcon,
   UserIcon,
   UsersIcon,
 } from "../../components/ui/Icons";
 import { PageLoader } from "../../components/ui/SnowflakeLoader";
+import { ThemeMenu } from "../../components/ui/ThemeMenu";
 import { toast } from "../../components/ui/Toast";
 import { WORKSPACE_ROLE_LABEL, isWorkspaceManager, useAuthStore } from "../auth/authStore";
 import { authApi } from "../auth/remoteAuth";
 import { useTenantPlan } from "../plan/plan";
-import { useThemeStore } from "../auth/themeStore";
 import { NotificationBell } from "../notifications/NotificationBell";
 import "../../styles/console.css";
 import { InConsoleContext } from "./ConsoleContext";
@@ -170,8 +169,6 @@ export function ConsoleLayout({
   const { pathname, search, navigate } = useRouter();
   const session = useAuthStore((s) => s.session);
   const logout = useAuthStore((s) => s.logout);
-  const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const [navOpen, setNavOpen] = useState(false);
   const [navCollapsed, toggleNavCollapsed] = useNavCollapsed("ce.console.navCollapsed");
 
@@ -293,14 +290,7 @@ export function ConsoleLayout({
             <span>Tài liệu</span>
           </Link>
           <NotificationBell />
-          <button
-            type="button"
-            className="ce-console-iconbtn"
-            onClick={toggleTheme}
-            title={resolvedTheme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối"}
-          >
-            {resolvedTheme === "dark" ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-          </button>
+          <ThemeMenu className="ce-console-iconbtn" size={16} />
 
           <div className="ce-console-user">
             <span className="ce-console-user-text">

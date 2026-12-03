@@ -1,0 +1,238 @@
+/* ---------- Giao diện dạng gọn (chỉ khai báo màu gốc) ----------
+ * Mỗi giao diện dưới đây chỉ ghi ~25 biến gốc: nền, chữ, màu nhấn, ngữ nghĩa và 7 màu cú
+ * pháp. Mọi biến còn lại (hover, soft, kind-*, edge-*, gradient...) được suy ra bằng
+ * color-mix ở khối :is(...) bên dưới. Thêm giao diện: thêm một khối màu gốc, thêm id vào
+ * danh sách :is(...), thêm mục trong features/auth/themes.ts và nhánh trong
+ * public/theme-init.js. Script scripts/check-theme-contrast.mjs kiểm tra tương phản.
+ *
+ * Lưu ý: giá trị color-mix chỉ là chuỗi trước khi vẽ; nơi cần màu cụ thể (Cytoscape) phải đổi
+ * qua canvas (xem toRgb trong features/graph/GraphView.tsx).
+ */
+
+:is(
+  [data-palette="tokyo"],
+  [data-palette="onedark"],
+  [data-palette="gruvbox"],
+  [data-palette="catppuccin"],
+  [data-palette="rosepine"],
+  [data-palette="github"],
+  [data-palette="contrast"]
+) {
+  --surface-elevated: color-mix(in srgb, var(--surface-2) 90%, var(--text));
+  --hover: color-mix(in srgb, var(--surface-2) 86%, var(--text));
+  --border-strong: color-mix(in srgb, var(--border) 70%, var(--text));
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, var(--text));
+  --accent-soft: color-mix(in srgb, var(--accent) 20%, var(--surface));
+  --highlight: color-mix(in srgb, var(--accent) 28%, var(--surface));
+  --success-soft: color-mix(in srgb, var(--success) 18%, var(--surface));
+  --danger-soft: color-mix(in srgb, var(--danger) 18%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 18%, var(--surface));
+  --code-border: var(--border);
+  --backdrop: rgb(0 0 0 / 60%);
+
+  --brand-1: var(--accent);
+  --brand-2: var(--syn-function);
+  --brand-3: var(--syn-type);
+  --vec-gold: var(--syn-type);
+  --vec-gold-soft: color-mix(in srgb, var(--syn-type) 12%, transparent);
+  --vec-glow: color-mix(in srgb, var(--accent) 18%, transparent);
+  --vec-gradient-hero:
+    radial-gradient(720px 320px at 80% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 70%),
+    radial-gradient(520px 260px at 18% 8%, color-mix(in srgb, var(--syn-type) 9%, transparent), transparent 68%);
+  --vec-gradient-border: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 40%, transparent),
+    color-mix(in srgb, var(--syn-type) 40%, transparent)
+  );
+  --text-gradient: linear-gradient(90deg, var(--accent) 0%, var(--syn-function) 50%, var(--syn-type) 100%);
+
+  --kind-directory: var(--warn);
+  --kind-directory-bg: color-mix(in srgb, var(--warn) 16%, var(--bg));
+  --kind-file: var(--muted);
+  --kind-file-bg: color-mix(in srgb, var(--muted) 16%, var(--bg));
+  --kind-class: var(--syn-keyword);
+  --kind-class-bg: color-mix(in srgb, var(--syn-keyword) 16%, var(--bg));
+  --kind-function: var(--success);
+  --kind-function-bg: color-mix(in srgb, var(--success) 16%, var(--bg));
+  --kind-method: var(--syn-type);
+  --kind-method-bg: color-mix(in srgb, var(--syn-type) 16%, var(--bg));
+  --kind-mcp: var(--syn-operator);
+  --kind-mcp-bg: color-mix(in srgb, var(--syn-operator) 16%, var(--bg));
+
+  --conf-high: var(--success);
+  --conf-medium: var(--warn);
+  --conf-low: var(--danger);
+  --edge: var(--muted);
+  --edge-weak: var(--border-strong);
+  --edge-in: var(--accent);
+  --edge-out: var(--success);
+}
+
+/* ---- Tokyo Night ---- */
+[data-theme="dark"][data-palette="tokyo"] {
+  --bg: #16161e;
+  --surface: #1a1b26;
+  --surface-2: #1f2335;
+  --border: #2f334d;
+  --text: #c0caf5;
+  --muted: #8d96c0;
+  --accent: #7aa2f7;
+  --on-accent: #16161e;
+  --success: #9ece6a;
+  --danger: #f7768e;
+  --warn: #e0af68;
+  --code-bg: #16161e;
+  --code-text: #c0caf5;
+  --syn-keyword: #bb9af7;
+  --syn-string: #9ece6a;
+  --syn-number: #ff9e64;
+  --syn-comment: #7f89b3;
+  --syn-function: #7aa2f7;
+  --syn-type: #2ac3de;
+  --syn-operator: #89ddff;
+}
+
+/* ---- One Dark ---- */
+[data-theme="dark"][data-palette="onedark"] {
+  --bg: #1d2026;
+  --surface: #21252b;
+  --surface-2: #282c34;
+  --border: #3a3f4b;
+  --text: #abb2bf;
+  --muted: #8f97a6;
+  --accent: #61afef;
+  --on-accent: #1b1f27;
+  --success: #98c379;
+  --danger: #e06c75;
+  --warn: #e5c07b;
+  --code-bg: #1b1e24;
+  --code-text: #abb2bf;
+  --syn-keyword: #c678dd;
+  --syn-string: #98c379;
+  --syn-number: #d19a66;
+  --syn-comment: #8a92a1;
+  --syn-function: #61afef;
+  --syn-type: #e5c07b;
+  --syn-operator: #56b6c2;
+}
+
+/* ---- Gruvbox Dark ---- */
+[data-theme="dark"][data-palette="gruvbox"] {
+  --bg: #1d2021;
+  --surface: #282828;
+  --surface-2: #32302f;
+  --border: #45403d;
+  --text: #ebdbb2;
+  --muted: #a89984;
+  --accent: #fabd2f;
+  --on-accent: #1d2021;
+  --success: #b8bb26;
+  --danger: #fb4934;
+  --warn: #fe8019;
+  --code-bg: #1d2021;
+  --code-text: #ebdbb2;
+  --syn-keyword: #ff6a55;
+  --syn-string: #b8bb26;
+  --syn-number: #d3869b;
+  --syn-comment: #a19282;
+  --syn-function: #fabd2f;
+  --syn-type: #83a598;
+  --syn-operator: #fe8019;
+}
+
+/* ---- Catppuccin Mocha ---- */
+[data-theme="dark"][data-palette="catppuccin"] {
+  --bg: #11111b;
+  --surface: #1e1e2e;
+  --surface-2: #26263a;
+  --border: #45475a;
+  --text: #cdd6f4;
+  --muted: #a6adc8;
+  --accent: #cba6f7;
+  --on-accent: #11111b;
+  --success: #a6e3a1;
+  --danger: #f38ba8;
+  --warn: #f9e2af;
+  --code-bg: #11111b;
+  --code-text: #cdd6f4;
+  --syn-keyword: #cba6f7;
+  --syn-string: #a6e3a1;
+  --syn-number: #fab387;
+  --syn-comment: #9399b2;
+  --syn-function: #89b4fa;
+  --syn-type: #f9e2af;
+  --syn-operator: #89dceb;
+}
+
+/* ---- Rosé Pine ---- */
+[data-theme="dark"][data-palette="rosepine"] {
+  --bg: #191724;
+  --surface: #1f1d2e;
+  --surface-2: #26233a;
+  --border: #403d52;
+  --text: #e0def4;
+  --muted: #908caa;
+  --accent: #c4a7e7;
+  --on-accent: #191724;
+  --success: #9ccfd8;
+  --danger: #eb6f92;
+  --warn: #f6c177;
+  --code-bg: #16141f;
+  --code-text: #e0def4;
+  --syn-keyword: #eb6f92;
+  --syn-string: #f6c177;
+  --syn-number: #ebbcba;
+  --syn-comment: #8a86a3;
+  --syn-function: #9ccfd8;
+  --syn-type: #c4a7e7;
+  --syn-operator: #908caa;
+}
+
+/* ---- GitHub Light (nền sáng) ---- */
+[data-theme="light"][data-palette="github"] {
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --surface-2: #eef1f4;
+  --border: #d1d9e0;
+  --text: #1f2328;
+  --muted: #59636e;
+  --accent: #0969da;
+  --on-accent: #ffffff;
+  --success: #1a7f37;
+  --danger: #cf222e;
+  --warn: #9a6700;
+  --code-bg: #0d1117;
+  --code-text: #e6edf3;
+  --backdrop: rgb(31 35 40 / 45%);
+  --syn-keyword: #cf222e;
+  --syn-string: #0a3069;
+  --syn-number: #0550ae;
+  --syn-comment: #59636e;
+  --syn-function: #7840d4;
+  --syn-type: #953800;
+  --syn-operator: #0550ae;
+}
+
+/* ---- Tương phản cao (nền tối, cho người khó nhìn) ---- */
+[data-theme="dark"][data-palette="contrast"] {
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --surface-2: #141414;
+  --border: #7a7a7a;
+  --text: #ffffff;
+  --muted: #d4d4d4;
+  --accent: #ffd60a;
+  --on-accent: #000000;
+  --success: #5cff9d;
+  --danger: #ff7b7b;
+  --warn: #ffb454;
+  --code-bg: #000000;
+  --code-text: #ffffff;
+  --syn-keyword: #ff9ac1;
+  --syn-string: #9dff9d;
+  --syn-number: #ffd60a;
+  --syn-comment: #c8c8c8;
+  --syn-function: #7dd3ff;
+  --syn-type: #ffb454;
+  --syn-operator: #ffffff;
+}

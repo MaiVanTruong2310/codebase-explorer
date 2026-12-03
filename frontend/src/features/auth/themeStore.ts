@@ -16,6 +16,8 @@ interface ThemeState {
   setTheme: (theme: ThemePreference) => void;
   toggleTheme: () => void;
   syncSystemTheme: () => void;
+  /** Xem thử một giao diện mà không lưu (chỉ đổi thuộc tính trên <html>); null thì khôi phục. */
+  previewTheme: (id: ThemeId | null) => void;
   /** Xoá giao diện đã lưu trong trình duyệt này và quay về mặc định. */
   resetTheme: () => void;
 }
@@ -88,6 +90,10 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   syncSystemTheme: () => {
     const { base, palette } = applyThemeToDom(get().theme);
     set({ resolvedTheme: base, palette });
+  },
+  previewTheme: (id) => {
+    // Chỉ chạm DOM: không ghi localStorage, không đổi state. Khôi phục = áp lại giao diện đã chọn.
+    applyThemeToDom(id ?? get().theme);
   },
   resetTheme: () => {
     try {

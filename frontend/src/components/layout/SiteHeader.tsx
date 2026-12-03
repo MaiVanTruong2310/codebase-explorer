@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useRouter } from "../../app/router";
 import { useAuthStore } from "../../features/auth/authStore";
-import { useThemeStore } from "../../features/auth/themeStore";
 import { AvatarContent } from "../ui/Avatar";
 import { ButtonLink } from "../ui/Button";
 import {
@@ -11,10 +10,9 @@ import {
   LayersIcon,
   LogOutIcon,
   MenuIcon,
-  MoonIcon,
-  SunIcon,
   UserIcon,
 } from "../ui/Icons";
+import { ThemeMenu } from "../ui/ThemeMenu";
 import { toast } from "../ui/Toast";
 
 const NAV_ITEMS = [
@@ -30,8 +28,6 @@ export function SiteHeader() {
   const { pathname, navigate } = useRouter();
   const session = useAuthStore((s) => s.session);
   const logout = useAuthStore((s) => s.logout);
-  const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -129,9 +125,6 @@ export function SiteHeader() {
     navigate("/");
   }
 
-  const themeLabel =
-    resolvedTheme === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối";
-
   return (
     <>
       <header className="site-header">
@@ -150,15 +143,7 @@ export function SiteHeader() {
         </nav>
 
         <div className="site-header-actions">
-          <button
-            type="button"
-            className="site-theme-btn"
-            onClick={toggleTheme}
-            aria-label={themeLabel}
-            title={themeLabel}
-          >
-            {resolvedTheme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-          </button>
+          <ThemeMenu className="site-theme-btn" size={17} />
 
           {session ? (
             <>
@@ -232,17 +217,12 @@ export function SiteHeader() {
         </div>
 
         <div className="site-mobile-controls">
-          <button
-            type="button"
+          <ThemeMenu
             className="site-theme-btn"
-            onClick={toggleTheme}
-            aria-label={themeLabel}
-            title={themeLabel}
+            size={17}
             aria-hidden={drawerOpen ? "true" : undefined}
             tabIndex={drawerOpen ? -1 : 0}
-          >
-            {resolvedTheme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-          </button>
+          />
 
           <button
             ref={menuBtnRef}
@@ -284,15 +264,7 @@ export function SiteHeader() {
                 <span>Codebase Explorer</span>
               </Link>
               <div className="site-cluster site-cluster--sm">
-                <button
-                  type="button"
-                  className="site-theme-btn"
-                  onClick={toggleTheme}
-                  aria-label={themeLabel}
-                  title={themeLabel}
-                >
-                  {resolvedTheme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-                </button>
+                <ThemeMenu className="site-theme-btn" size={17} />
                 <button
                   ref={closeBtnRef}
                   type="button"
