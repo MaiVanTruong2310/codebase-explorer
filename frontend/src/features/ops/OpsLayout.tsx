@@ -8,12 +8,10 @@ import {
   CreditCardIcon,
   LayersIcon,
   LogOutIcon,
-  MoonIcon,
   SlidersIcon,
-  SunIcon,
 } from "../../components/ui/Icons";
+import { ThemeMenu } from "../../components/ui/ThemeMenu";
 import { toast } from "../../components/ui/Toast";
-import { useThemeStore } from "../auth/themeStore";
 import "../../styles/console.css";
 import { NavCollapseButton, useNavCollapsed } from "../console/NavCollapse";
 import { ScrollTopButton } from "../console/ScrollTopButton";
@@ -85,8 +83,6 @@ export function OpsLayout({ children }: { children: ReactNode }) {
   const session = useOpsAuth((s) => s.session);
   const logout = useOpsAuth((s) => s.logout);
   const checkExpiry = useOpsAuth((s) => s.checkExpiry);
-  const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const [navOpen, setNavOpen] = useState(false);
   const [navCollapsed, toggleNavCollapsed] = useNavCollapsed("ce.ops.navCollapsed");
   const lastActivity = useRef(Date.now());
@@ -142,14 +138,7 @@ export function OpsLayout({ children }: { children: ReactNode }) {
         </Link>
         <span className="ce-ops-badge">Chỉ số liệu tổng hợp</span>
         <span className="ce-console-spacer" />
-        <button
-          type="button"
-          className="ce-console-iconbtn"
-          onClick={toggleTheme}
-          title={resolvedTheme === "dark" ? "Chuyển giao diện sáng" : "Chuyển giao diện tối"}
-        >
-          {resolvedTheme === "dark" ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-        </button>
+        <ThemeMenu className="ce-console-iconbtn" size={16} />
         <div className="ce-console-user">
           <span className="ce-console-user-text">
             <strong>Operator</strong>

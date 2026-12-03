@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./app/App";
 import "./styles/tokens.css";
 import "./styles/themes.css";
+import "./styles/themes-extra.css";
 import "./styles/app.css";
 import "./styles/site.css";
 import "./styles/scrollbars.css";

@@ -8,9 +8,10 @@
 
 :root,
 [data-theme="light"] {
-  --syn-keyword: #8250df;
+  --on-accent: #ffffff;
+  --syn-keyword: #7638d6;
   --syn-string: #0a7a4b;
-  --syn-number: #b35900;
+  --syn-number: #a34c00;
   --syn-comment: #6a737d;
   --syn-function: #0b62c4;
   --syn-type: #a5560b;
@@ -156,13 +157,13 @@
   --edge-in: #88c0d0;
   --edge-out: #a3be8c;
 
-  --syn-keyword: #81a1c1;
+  --syn-keyword: #8cabcb;
   --syn-string: #a3be8c;
-  --syn-number: #b48ead;
+  --syn-number: #c29dbb;
   --syn-comment: #8794ac;
   --syn-function: #88c0d0;
   --syn-type: #8fbcbb;
-  --syn-operator: #81a1c1;
+  --syn-operator: #8cabcb;
 }
 
 /* ---- Solarized Light (nền sáng) ---- */
@@ -228,11 +229,11 @@
   --edge-in: #6c71c4;
   --edge-out: #5f7300;
 
-  --syn-keyword: #6b7f00;
-  --syn-string: #1b7f78;
+  --syn-keyword: #5f7000;
+  --syn-string: #167069;
   --syn-number: #c0306f;
-  --syn-comment: #7d8f93;
+  --syn-comment: #6f8185;
   --syn-function: #1f6fae;
-  --syn-type: #946900;
+  --syn-type: #855d00;
   --syn-operator: #bc3d14;
 }
