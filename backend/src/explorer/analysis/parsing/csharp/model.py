@@ -48,6 +48,9 @@ class CsFile:
     hides: set[str] = field(default_factory=set)  # method có từ khoá `new` (ẩn method cha)
     # Type khai báo `partial` (qualname); `Program` sinh từ top-level statements cũng là partial.
     partials: set[str] = field(default_factory=set)
+    # Cài đặt interface tường minh (`R IFoo.M()`): qualname -> interface. Không gọi được qua
+    # kiểu của class, chỉ qua interface; OVERRIDES chỉ nối tới method của interface đó.
+    explicit: dict[str, str] = field(default_factory=dict)
     # Extension method (tham số đầu có `this`): qualname -> kiểu của tham số `this`.
     extensions: dict[str, str] = field(default_factory=dict)
     # Property, indexer, event có thân (qualname node METHOD), để nhận ra truy cập property.

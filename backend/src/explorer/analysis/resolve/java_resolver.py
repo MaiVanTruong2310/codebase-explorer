@@ -104,6 +104,11 @@ class Platform:
     returns_first_arg: frozenset[tuple[str, str]]
     spring_data: bool
     lombok: bool
+    # C#: namespace lồng nhìn thấy namespace con theo tên tương đối (`Sub.Service` trong
+    # namespace `MyApp`), và tên có chấm bắt đầu bằng một namespace gốc (`System`, `Microsoft`,
+    # hoặc gốc namespace của repo) là tên đầy đủ, không ghép với `using`.
+    nested_namespaces: bool = False
+    namespace_roots: frozenset[str] = frozenset()
 
 
 # Lý do không resolve được (`Resolution.reason`).
@@ -188,28 +193,43 @@ def _arity_ok(m: JavaMethod, argc: int) -> bool:
 _BOXED = {"int": "Integer", "long": "Long", "short": "Short", "byte": "Byte", "char": "Character",
           "boolean": "Boolean", "float": "Float", "double": "Double"}
 _UNBOXED = {v: k for k, v in _BOXED.items()}
-# Nới kiểu nguyên thủy hợp lệ (JLS 5.1.2).
+# Kiểu số chỉ có ở C#.
+_CS_NUMBERS = frozenset({"decimal", "uint", "ulong", "ushort", "sbyte", "nint", "nuint"})
+# Nới kiểu nguyên thủy hợp lệ (JLS 5.1.2), cộng chuyển đổi số ngầm của C# (kiểu chỉ có ở C#
+# không xuất hiện trong mã Java, nên không đổi kết quả Java).
 _WIDENING = {
-    "byte": {"short", "int", "long", "float", "double"},
-    "short": {"int", "long", "float", "double"},
-    "char": {"int", "long", "float", "double"},
-    "int": {"long", "float", "double"},
-    "long": {"float", "double"},
+    "byte": {"short", "int", "long", "float", "double", "ushort", "uint", "ulong", "decimal"},
+    "sbyte": {"short", "int", "long", "float", "double", "decimal"},
+    "short": {"int", "long", "float", "double", "decimal"},
+    "ushort": {"int", "uint", "long", "ulong", "float", "double", "decimal"},
+    "char": {"int", "long", "float", "double", "ushort", "uint", "ulong", "decimal"},
+    "int": {"long", "float", "double", "decimal"},
+    "uint": {"long", "ulong", "float", "double", "decimal"},
+    "long": {"float", "double", "decimal"},
+    "ulong": {"float", "double", "decimal"},
     "float": {"double"},
 }
 # Kiểu final của JDK (không có lớp con) và các kiểu cha của từng kiểu: `String` không truyền
 # được cho `Number`, `Integer` không truyền được cho `CharSequence`.
 _COMMON_SUPERS = frozenset({"Object", "Serializable", "Comparable", "Constable"})
-_NUMBER_SUPERS = _COMMON_SUPERS | {"Number", "ConstantDesc"}
+# C#: interface mà kiểu số, string, bool, char của BCL cài; có hậu tố số tham số generic như
+# extractor C# đặt tên (``IEquatable`1``).
+_CS_VALUE_SUPERS = frozenset({"IComparable", "IConvertible", "IFormattable", "ValueType",
+                              "IComparable`1", "IEquatable`1", "ISpanFormattable"})
+_NUMBER_SUPERS = _COMMON_SUPERS | {"Number", "ConstantDesc"} | _CS_VALUE_SUPERS
 _FINAL_SUPERS: dict[str, frozenset[str]] = {
-    "String": _COMMON_SUPERS | {"CharSequence", "ConstantDesc"},
+    "String": _COMMON_SUPERS | {"CharSequence", "ConstantDesc", "IComparable", "IConvertible",
+                                "ICloneable", "IEnumerable", "IComparable`1", "IEquatable`1",
+                                "IEnumerable`1"},
     "Class": frozenset({"Object", "Serializable", "Type", "GenericDeclaration",
                         "AnnotatedElement", "Constable"}),
-    "Boolean": _COMMON_SUPERS,
-    "Character": _COMMON_SUPERS,
+    "Boolean": _COMMON_SUPERS | _CS_VALUE_SUPERS,
+    "Character": _COMMON_SUPERS | _CS_VALUE_SUPERS,
     **{b: _NUMBER_SUPERS for b in ("Byte", "Short", "Integer", "Long", "Float", "Double")},
+    # Kiểu số chỉ có ở C# (không có bản đóng hộp kiểu Java).
+    **{b: _NUMBER_SUPERS for b in _CS_NUMBERS},
 }
-_FINAL = frozenset({"String", "Class", *_BOXED, *_BOXED.values()})
+_FINAL = frozenset({"String", "Class", *_BOXED, *_BOXED.values(), *_CS_NUMBERS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +346,7 @@ class JavaIndex:
     def __init__(self, files: list[JavaFile], platform: Platform = JAVA_PLATFORM) -> None:
         self.platform = platform
         self.types = _TypeTable()
+        self._roots: frozenset[str] = frozenset()  # gốc namespace của repo, đặt sau vòng lặp
         self.packages: set[str] = set()
         # Khoá theo node_id, không theo FQN, vì FQN có thể trùng.
         self._supertypes: dict[str, tuple[list[TypeInfo], list[TypeRef]]] = {}
@@ -348,6 +369,13 @@ class JavaIndex:
                 owner.methods.setdefault(m.name, []).append(
                     MethodInfo(m, owner, method_node_id(jf, m)))
                 self.scopes[(jf.rel_path, m.qualname)] = (owner, m)
+        self._roots = frozenset(p.split(".", 1)[0] for p in self.packages if p)
+
+    def enclosing_namespaces(self, file: JavaFile) -> list[str]:
+        """Namespace của file và các namespace cha, gần trước: `A.B.C` -> `A.B.C`, `A.B`,
+        `A`."""
+        parts = file.package.split(".") if file.package else []
+        return [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
 
     @contextmanager
     def near(self, file: JavaFile) -> Iterator[None]:
@@ -373,6 +401,11 @@ class JavaIndex:
             return None
         if "." in name:
             first, rest = name.split(".", 1)
+            if pf.nested_namespaces:
+                # Namespace con tương đối: `Sub.Service` trong namespace `MyApp`.
+                for ns in self.enclosing_namespaces(file):
+                    if f"{ns}.{name}" in self.types:
+                        return TypeRef(f"{ns}.{name}", True, "scope")
             if pf.lowercase_packages and first[:1].islower() and first not in pf.primitives:
                 # Đoạn đầu viết thường là tên package (quy ước Java): `java.time.Instant` là tên
                 # đầy đủ, không ghép với `import java.util.*` thành `java.util.java.time...`.
@@ -381,6 +414,10 @@ class JavaIndex:
             if head is not None and head.in_repo:
                 fqn = f"{head.fqn}.{rest}"
                 return TypeRef(fqn, fqn in self.types, head.via)
+            if pf.nested_namespaces and (first in pf.namespace_roots or first in self._roots):
+                # `System.IO.File`, `MyApp.Config`: tên đầy đủ, không ghép với `using System;`
+                # thành `System.System.IO.File`.
+                return TypeRef(name, name in self.types, "import")
             if name in self.types:
                 return TypeRef(name, True, "import")
             if head is not None:
@@ -782,8 +819,8 @@ class JavaResolver:
         out: list[ArgType | None] = []
         try:
             for a in args:
-                if a.kind == TYPED and (a.name in _BOXED or a.name in ("null", "String",
-                                                                       "Class")):
+                if a.kind == TYPED and (a.name in _BOXED or a.name in _CS_NUMBERS
+                                        or a.name in ("null", "String", "Class")):
                     out.append(ArgType(a.name))
                     continue
                 primitive = self._primitive_name(a, owner, method)
@@ -814,13 +851,13 @@ class JavaResolver:
         locals_ = self._locals(owner, method)
         local = locals_.get(expr.name)
         if local is not None:
-            return local.type if local.type in _BOXED else None
+            return local.type if local.type in _BOXED or local.type in _CS_NUMBERS else None
         if expr.name in locals_:
             return None
         for a in self.index.ancestors(owner):
             if expr.name in a.type.fields:
                 ftype = a.type.fields[expr.name]
-                return ftype if ftype in _BOXED else None
+                return ftype if ftype in _BOXED or ftype in _CS_NUMBERS else None
         return None
 
     def _constructor(self, ref: TypeRef, argc: int) -> Resolution:
@@ -891,6 +928,13 @@ class JavaResolver:
             # `(int, CultureInfo, WordForm = ...)`.
             full = [mi for mi in fit if len(mi.method.params) == argc and not mi.method.varargs]
             fit = full or fit
+        if len(fit) > 1:
+            # `Object` là kiểu kém cụ thể nhất: `log("x")` với `log(Comparable)` và
+            # `log(Object)` chọn bản đầu, khi biết chắc nó áp dụng được.
+            specific = [mi for mi in fit if "Object" not in mi.method.params
+                        and self._surely_applies(mi)]
+            if specific and len(specific) < len(fit):
+                fit = specific
         if len(fit) > 1:
             # Overload có kiểu tham số trùng đúng kiểu đối số là cụ thể nhất (JLS 15.12.2.5):
             # `log(arr)` với `String[] arr` chọn `log(String...)` chứ không phải `log(Object)`.

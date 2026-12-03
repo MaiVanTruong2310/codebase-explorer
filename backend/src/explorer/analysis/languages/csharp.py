@@ -18,8 +18,9 @@ C1–C10: `docs/design/csharp-plan.md`.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
+from ..entry_points import CSHARP_MAIN
 from ..graph import (
     CALLS,
     CSHARP,
@@ -35,12 +36,13 @@ from ..graph import (
 )
 from ..kinds import CLASS, FUNCTION, METHOD
 from ..parsing.csharp import CsFile, new_parser, parse_file
-from ..parsing.java.model import CONSTRUCTOR_CALL, CONSTRUCTOR_NAME, JavaFile
+from ..parsing.csharp.model import MAIN_NAME
+from ..parsing.java.model import CONSTRUCTOR_CALL, CONSTRUCTOR_NAME, JavaFile, JavaMethod
 from ..resolve import RESOLVED, confidence
 from ..resolve.cs_library import CSHARP_PLATFORM
 from ..resolve.cs_projects import CsProject, ProjectMap, is_build_props, parse_csproj
 from ..resolve.cs_resolver import CsResolver
-from ..resolve.java_resolver import JavaIndex, TypeInfo, signature
+from ..resolve.java_resolver import JavaIndex, MethodInfo, TypeInfo, TypeRef, signature
 from ..test_detection import is_csharp_setup, is_csharp_test
 from .base import SourceText
 
@@ -122,7 +124,11 @@ def _merge_partials(index: JavaIndex, pmap: ProjectMap, partials: set[tuple[str,
     """Các phần của một partial type (cùng tên đầy đủ, cùng project, khai báo `partial`) dùng
     chung method, field và kiểu cha (C4). `partials`: (file, qualname) của type `partial`.
     Type trùng tên mà không `partial` (ví dụ `Program` của hai project ví dụ không có
-    `.csproj`) không bị gộp."""
+    `.csproj`) không bị gộp.
+
+    Mỗi phần chỉ thấy `using` của file chứa nó, nên kiểu cha và kiểu field được resolve theo
+    phần khai báo chúng **trước** khi gộp: field ghi lại bằng tên đầy đủ, kiểu cha gộp thành một
+    danh sách (lớp cha đứng đầu, rồi interface)."""
     groups: dict[tuple[str, str], list[TypeInfo]] = {}
     for info in index.types.everything():
         if (info.file.rel_path, info.type.qualname) not in partials:
@@ -133,38 +139,65 @@ def _merge_partials(index: JavaIndex, pmap: ProjectMap, partials: set[tuple[str,
     for parts in groups.values():
         if len(parts) < 2:
             continue
-        methods: dict[str, list] = {}
+        classes: list[TypeInfo] = []
+        interfaces: list[TypeInfo] = []
+        outside: list[TypeRef] = []
+        for part in parts:
+            inside, out = index.supertypes(part)
+            for x in inside:
+                target = interfaces if x.type.kind == "interface" else classes
+                if x not in parts and all(x is not y for y in target):
+                    target.append(x)
+            outside += [x for x in out if x not in outside]
+        methods: dict[str, list[MethodInfo]] = {}
         fields: dict[str, str | None] = {}
         field_args: dict[str, tuple[str, ...]] = {}
-        superclass = next((part.type.superclass for part in parts if part.type.superclass), None)
-        interfaces: list[str] = []
         for part in parts:
             for name, overloads in part.methods.items():
                 methods.setdefault(name, []).extend(overloads)
-            for name, ftype in part.type.fields.items():
-                fields.setdefault(name, ftype)
-            for name, fargs in part.type.field_args.items():
-                field_args.setdefault(name, fargs)
-            interfaces += [i for i in part.type.interfaces if i not in interfaces]
+            with index.near(part.file):
+                for name, ftype in part.type.fields.items():
+                    fields.setdefault(name, _full_name(index, ftype, part))
+                for name, fargs in part.type.field_args.items():
+                    field_args.setdefault(name, tuple(_full_name(index, a, part) or ""
+                                                      for a in fargs))
+        superclass = classes[0].fqn if classes else next(
+            (p.type.superclass for p in parts if p.type.superclass), None)
         for part in parts:
             part.methods = methods
             part.type.fields, part.type.field_args = fields, field_args
             part.type.superclass = superclass
-            part.type.interfaces = [i for i in interfaces if i != superclass]
-    # Kiểu cha của mỗi phần resolve theo `using` của file chứa phần đó; gộp kết quả.
-    index._supertypes.clear()
+            index._supertypes[part.node_id] = (classes + interfaces, outside)
     index._methods.clear()
-    for parts in groups.values():
-        if len(parts) < 2:
+
+
+def _full_name(index: JavaIndex, name: str | None, part: TypeInfo) -> str | None:
+    """Tên kiểu như viết trong phần `part` -> tên đầy đủ (giữ nguyên nếu không resolve được)."""
+    if not name:
+        return name
+    ref = index.resolve_type(name, part.file, part)
+    return ref.fqn if ref is not None and not name.endswith("]") else name
+
+
+def _resolve_relative_usings(units: list[JavaFile], index: JavaIndex) -> None:
+    """`using` viết tương đối trong namespace (`namespace MyApp { using static Helpers;
+    using Svc = Sub.Service; using Sub; }`): đổi thành tên đầy đủ khi tìm thấy trong repo."""
+    for unit in units:
+        namespaces = index.enclosing_namespaces(unit)
+        if not namespaces:
             continue
-        inside: list[TypeInfo] = []
-        outside = []
-        for part in parts:
-            i, o = index.supertypes(part)
-            inside += [x for x in i if all(x is not y for y in inside) and x not in parts]
-            outside += [x for x in o if x not in outside]
-        for part in parts:
-            index._supertypes[part.node_id] = (inside, outside)
+
+        def full(name: str, known: Callable[[str], bool],
+                 namespaces: list[str] = namespaces) -> str:
+            if known(name):
+                return name
+            return next((f"{ns}.{name}" for ns in namespaces if known(f"{ns}.{name}")), name)
+
+        unit.star_imports = [full(u, lambda n: n in index.packages)
+                             for u in unit.star_imports]
+        unit.static_star_imports = [full(u, lambda n: n in index.types)
+                                    for u in unit.static_star_imports]
+        unit.imports = {k: full(v, lambda n: n in index.types) for k, v in unit.imports.items()}
 
 
 def add_csharp_graph(b: GraphBuilder, files: list[CsFile],
@@ -173,6 +206,7 @@ def add_csharp_graph(b: GraphBuilder, files: list[CsFile],
     _apply_project_usings(files, pmap)
     units = [u for cs in files for u in cs.units]
     index = JavaIndex(units, CSHARP_PLATFORM)
+    _resolve_relative_usings(units, index)
     _choose_superclasses(index)
     _merge_partials(index, pmap, {(cs.rel_path, q) for cs in files for q in cs.partials})
     extensions = {(cs.rel_path, q): t for cs in files for q, t in cs.extensions.items()}
@@ -260,7 +294,9 @@ def _add_nodes(b: GraphBuilder, cs: CsFile) -> None:
                 continue
             seen.add(node_id)
             parent = f"{cs.rel_path}::{jt.outer}" if jt.outer else cs.rel_path
-            b.add_node(Node(node_id, CLASS, jt.name, cs.rel_path, parent, qualname=jt.qualname,
+            # Tên hiển thị bỏ số tham số generic: ``Result`1`` -> `Result`.
+            b.add_node(Node(node_id, CLASS, jt.name.split("`", 1)[0], cs.rel_path, parent,
+                            qualname=jt.qualname,
                             line=jt.line, end_line=jt.end_line,
                             decorators=list(jt.annotations)))
     for unit in cs.units:
@@ -271,10 +307,20 @@ def _add_nodes(b: GraphBuilder, cs: CsFile) -> None:
             seen.add(node_id)
             parent_q = cs.parents.get(m.qualname, m.owner)
             kind = FUNCTION if m.qualname in cs.function_nodes else METHOD
+            decorators = list(m.annotations)
+            if m.is_static and m.name in ("Main", MAIN_NAME):
+                decorators.append(CSHARP_MAIN)  # điểm vào chương trình, xem entry_points
             b.add_node(Node(node_id, kind, m.name, cs.rel_path, f"{cs.rel_path}::{parent_q}",
                             qualname=m.qualname, line=m.line, end_line=m.end_line,
-                            decorators=list(m.annotations),
-                            is_test=not m.is_constructor and is_csharp_test(m.annotations)))
+                            decorators=decorators, is_test=_is_test(cs.rel_path, m)))
+
+
+def _is_test(rel_path: str, m: JavaMethod) -> bool:
+    """Bài test: method có attribute test, trừ file nằm dưới thư mục `fixtures` (repo mẫu
+    dùng làm dữ liệu test), như quy ước của Python."""
+    if m.is_constructor or "fixtures" in rel_path.split("/")[:-1]:
+        return False
+    return is_csharp_test(m.annotations)
 
 
 def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex,
@@ -295,16 +341,26 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex,
             sig = signature(m.params)
             is_override = m.qualname in cs.overrides
             hides = m.qualname in cs.hides
+            explicit = cs.explicit.get(m.qualname)  # `R IFoo.M()`: chỉ cài đặt IFoo.M
+            name = m.name.rsplit(".", 1)[-1] if explicit else m.name
+            direct = index.supertypes(info)[0]
             visited = {info.node_id}
-            queue = list(index.supertypes(info)[0])
+            queue = list(direct)
             while queue:
                 sup = queue.pop(0)
                 if sup.node_id in visited:
                     continue
                 visited.add(sup.node_id)
                 is_interface = sup.type.kind == "interface"
-                allowed = is_interface or (is_override and not hides)
-                match = next((o for o in sup.methods.get(m.name, [])
+                if explicit:
+                    allowed = is_interface and _short(sup.type.name) == _short(explicit)
+                elif is_interface:
+                    # Method `new` ẩn method của lớp cha; nó chỉ cài đặt interface mà chính class
+                    # này khai báo lại.
+                    allowed = not hides or any(sup is d for d in direct)
+                else:
+                    allowed = is_override and not hides
+                match = next((o for o in sup.methods.get(name, [])
                               if signature(o.method.params) == sig
                               and not o.method.is_static), None) if allowed else None
                 if match is not None:
@@ -312,6 +368,10 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex,
                     if not is_interface:
                         continue  # nhánh lớp cha: dừng ở method gần nhất
                 queue.extend(index.supertypes(sup)[0])
+
+
+def _short(type_name: str) -> str:
+    return type_name.rsplit(".", 1)[-1]
 
 
 def _add_fixtures(b: GraphBuilder, files: list[CsFile]) -> None:
@@ -323,8 +383,7 @@ def _add_fixtures(b: GraphBuilder, files: list[CsFile]) -> None:
             for m in unit.methods:
                 by_owner.setdefault(m.owner, []).append(m)
             for methods in by_owner.values():
-                tests = [m for m in methods if not m.is_constructor
-                         and is_csharp_test(m.annotations)]
+                tests = [m for m in methods if _is_test(cs.rel_path, m)]
                 if not tests:
                     continue
                 setups = [m for m in methods if (m.is_constructor and not m.is_static)

@@ -91,7 +91,7 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     như tree-sitter.
 #   18: thêm họ ngôn ngữ C# (`.cs`); resolver Java tham số hoá bằng `Platform` (đồ thị Java
 #     không đổi).
-PIPELINE_VERSION = "18"
+PIPELINE_VERSION = "19"
 
 PYTHON = "python"
 JAVA = "java"

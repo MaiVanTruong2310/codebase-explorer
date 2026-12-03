@@ -113,6 +113,10 @@ class CsResolver(JavaResolver):
             sure = [e for e in fit if self._matches(e, rtype)]
             if sure:
                 fit, guess = sure, False
+                # `Dump(this Order)` cụ thể hơn `Dump<T>(this T)`.
+                exact = [e for e in fit if e.this_type not in e.method.method.type_params]
+                if exact and len(exact) < len(fit):
+                    fit = exact
             else:
                 # Receiver đã biết kiểu: chỉ còn đoán được khi tham số `this` là interface ngoài
                 # repo (kiểu receiver có thể cài nó).
@@ -174,7 +178,14 @@ class CsResolver(JavaResolver):
         """Tham số `this` là interface ngoài repo: receiver (ngoài repo, hoặc trong repo có tổ
         tiên ngoài repo) có thể cài nó."""
         p = e.this_type
-        if self.index.types.get(p) is not None or not _INTERFACE_NAME.match(p):
+        if not _INTERFACE_NAME.match(p):
+            return False
+        # `p` là tên như viết trong file khai báo extension: resolve theo file đó (index khoá
+        # theo tên đầy đủ). Interface trong repo thì kiểm được, không phải đoán.
+        owner = e.method.owner
+        with self.index.near(owner.file):
+            ref = self.index.resolve_type(p, owner.file, owner)
+        if ref is not None and ref.in_repo:
             return False
         if not rtype.in_repo:
             return True

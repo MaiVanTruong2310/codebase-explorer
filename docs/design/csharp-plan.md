@@ -356,6 +356,50 @@ Viết trước khi có tập kiểm tra (ngược thứ tự ở mục "Đánh 
   trong chính extension `MapPut` từng nối vào chính nó; nay lọc theo kiểu đối số). Đây không phải
   số precision: chưa gán nhãn, chưa đo recall.
 
+## Kiểm toán C# lần 1 (03/12/2026)
+
+Báo cáo kiểm toán trên `7eaca1c` (1 Critical, 8 High, 10 Medium) được tái hiện bằng repo nhỏ tự
+viết; mục nào tái hiện được đều đã sửa và có test trong `tests/unit/test_csharp_audit1.py` (16 test,
+đều fail trên code cũ). Hai mục không tái hiện được (`using` trong `#region` rồi mới tới namespace;
+tham số lambda không kiểu xoá kiểu biến cùng tên) vẫn được sửa phần liên quan (trải phẳng
+`#if`/`#region`).
+
+- **Critical**: file phải parse lại sau khi bỏ nhánh `#if` cắt tên từ dữ liệu gốc, lệch byte nên
+  tên node thành rác (5 file của Humanizer). Nay dòng bị bỏ thành khoảng trắng cùng độ dài và
+  tên cắt từ chính bản đã parse; `first_branch` bỏ qua `#...` trong chuỗi verbatim/raw và chú
+  thích khối.
+- **ID không còn trùng** (đổi ID so với bản trước):
+  - kiểu generic mang số tham số kiểu theo metadata .NET: ``Result`1`` khác `Result` (tên hiển
+    thị vẫn là `Result`);
+  - method generic: `Resolve<T>()` khác `Resolve()`;
+  - cài đặt interface tường minh: `MyList.IEnumerable.GetEnumerator()`, không gọi được qua
+    kiểu của class, OVERRIDES chỉ tới method của interface đó, không bị coi là private;
+  - conversion operator có kiểu đích: `explicit operator decimal(M)`;
+  - local function cùng tên ở hai nhánh: `F(bool).G()` và `F(bool).G()#2`;
+  - hai namespace trong một file có type trùng tên: type của namespace sau mang đoạn cuối
+    namespace trong qualname (`V2.User`), tên đầy đủ không đổi.
+- **Resolve**:
+  - tên đầy đủ (`System.IO.File`, `MyApp.Config`) không bị ghép với `using`; namespace con
+    tương đối (`Sub.Service` trong `MyApp`), `using static`/alias/`using` tương đối;
+  - partial: kiểu field và kiểu cha resolve theo file khai báo trước khi gộp, lớp cha đứng đầu;
+  - `x!`, `x?.M()`, `x?.Prop`; comment trước giá trị gán; câu lệnh top-level trong `#if`;
+  - tên BCL (`Int32`, `System.String`...) như từ khoá; kiểu số của C# (`decimal`, `uint`...)
+    và interface BCL của chúng trong bảng tương thích; `Object` là kiểu kém cụ thể nhất (áp cho
+    cả Java: jsoup đổi 55 cạnh ambiguous low thành 19 cạnh, các nhóm đã kiểm đều đúng);
+  - extension: `this Order` thắng `this T`; extension của interface trong repo không còn bị đoán
+    cho receiver ngoài repo;
+  - method `new` không cài đặt interface của lớp cha (trừ khi class khai báo lại interface);
+  - primary constructor là node `<init>(...)`, có cạnh tới constructor lớp cha `: Base(x)`.
+- **Project**: `Include`/`Remove` nhiều giá trị `A;B`, metadata dạng thẻ con, SDK ghép
+  `Sdk.Web;...`, `Remove` trong props không gỡ `Include` của `.csproj`.
+- **Khác**: tên chứa chữ `delegate` không bị xoá; điểm vào `csharp:main` chỉ cho method static
+  `Main`/`<Main>$` (attribute giả gắn lúc dựng đồ thị); test dưới thư mục `fixtures` không tính.
+
+Đo lại (chỉ phần C#): CleanArchitecture unresolved 83 -> 47 (885 lời gọi); Humanizer resolved
+11 108 -> 12 234, CALLS high 5 189 -> 5 605, low 1 516 -> 1 348, OVERRIDES 303 -> 317 (số lời
+gọi tăng 27 678 -> 29 123 vì các file trước đây ra tên rác nay được đọc đúng). 11 repo tinh chỉnh
+Python/Java/TS: chỉ jsoup đổi như trên. PIPELINE_VERSION 18 -> 19.
+
 ## Giới hạn đã biết (dự kiến)
 
 - Không chạy compiler hay MSBuild: không thấy code do source generator sinh, không biết symbol
