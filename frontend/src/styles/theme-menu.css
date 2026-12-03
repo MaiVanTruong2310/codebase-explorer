@@ -237,6 +237,10 @@
 
 /* Nút có chữ "Giao diện": rộng theo nội dung, thu về nút vuông khi màn hẹp. */
 button.ce-tm-trigger.ce-tm-trigger--label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
   width: auto;
   min-width: 34px;
   gap: 8px;

@@ -1854,3 +1854,23 @@ button.ce-bloom-card {
 .empty.ce-empty--custom::before {
   display: none;
 }
+
+/* Chuyển trang: mỗi trang mount lại SiteLayout nên nội dung chính hiện dần và trượt nhẹ lên.
+ * Dùng fill-mode backwards để sau khi xong không còn transform (tránh tạo containing block
+ * cho phần tử fixed bên trong). */
+@keyframes site-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.site-main {
+  animation: site-page-in 300ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-main {
+    animation: none;
+  }
+}
