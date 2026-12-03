@@ -326,7 +326,11 @@ class RepoIndex:
             if fr is None:
                 break
             res = self.resolve_chain(chain, fr, d.parent_id, depth=1)
-            if res.kind == RESOLVED and res.callee_id and self.defs[res.callee_id].kind == CLASS:
+            # Không nhận khớp theo tên toàn repo (`via="name"`): lớp cha không định nghĩa, không
+            # import trong file thì nhiều khả năng đến từ thư viện ngoài cùng tên (`Base`,
+            # `Config`, `Client`), không phải class trùng tên ở module khác.
+            if (res.kind == RESOLVED and res.callee_id and res.via != "name"
+                    and self.defs[res.callee_id].kind == CLASS):
                 internal.append(res.callee_id)
             elif res.kind == EXTERNAL or chain[0] in BUILTIN_NAMES:
                 has_external = has_external or chain[0] != "object"

@@ -294,6 +294,11 @@ class TsIndex:
         if local in f.module_defs:
             return Target(_DEF, rel_path, f.module_defs[local])
         imp = f.import_bindings.get(local)
+        if imp is None:
+            # `import type { Repo } from "./a"; export type { Repo }`: re-export kiểu, đi cùng
+            # nhánh với import value để giữ `depth` và `seen` (vòng `a` <-> `b` phải dừng).
+            timp = f.type_bindings.get(local)
+            imp = timp if timp is not None and timp.type_only else None
         if imp is not None:
             mod = self.modules.resolve(rel_path, imp.specifier)
             if mod.kind == MISSING:
@@ -303,10 +308,6 @@ class TsIndex:
             if imp.imported == NAMESPACE:
                 return self.module_value(mod.path, depth + 1, seen)
             return self.export_target(mod.path, imp.imported or DEFAULT, depth + 1, seen)
-        timp = f.type_bindings.get(local)
-        if timp is not None and timp.type_only:
-            # `import type { Repo } from "./a"; export type { Repo }`: re-export kiểu.
-            return self.import_target(rel_path, timp)
         return Target(_VALUE, reason=VALUE_EXPORT)
 
     # --- thành viên và kế thừa -------------------------------------------------------------

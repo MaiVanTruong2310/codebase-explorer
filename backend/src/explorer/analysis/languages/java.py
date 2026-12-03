@@ -138,13 +138,13 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
             if m.is_constructor or m.is_static or m.is_private or m.name == CONSTRUCTOR_NAME:
                 continue
             sig = signature(m.params)
-            seen = {info.fqn}
+            seen = {info.node_id}
             queue = list(index.supertypes(info)[0])
             while queue:
                 sup = queue.pop(0)
-                if sup.fqn in seen:
+                if sup.node_id in seen:
                     continue
-                seen.add(sup.fqn)
+                seen.add(sup.node_id)
                 match = next((o for o in sup.methods.get(m.name, [])
                               if signature(o.method.params) == sig
                               and not o.method.is_static and not o.method.is_private),
