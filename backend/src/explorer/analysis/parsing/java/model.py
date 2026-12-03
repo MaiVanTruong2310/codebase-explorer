@@ -121,6 +121,7 @@ class JavaRef:
     line: int
     receiver: Expr
     name: str
+    init_block: bool = False  # như `JavaCall.init_block`
 
 
 @dataclass(slots=True)

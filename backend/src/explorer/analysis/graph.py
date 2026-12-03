@@ -89,7 +89,7 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     IMPORTS của `import static X.*`; TS không tự kế thừa, cài đặt qua interface con,
 #     `export default memo(...)`, `extends` mảng, REFERENCES trong bảng route; hash tách dòng
 #     như tree-sitter.
-PIPELINE_VERSION = "15"
+PIPELINE_VERSION = "16"
 
 PYTHON = "python"
 JAVA = "java"

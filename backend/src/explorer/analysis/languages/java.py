@@ -31,7 +31,7 @@ from ..kinds import CLASS, METHOD
 from ..parsing.java import JavaFile, extract, new_parser
 from ..parsing.java.model import CONSTRUCTOR_NAME
 from ..resolve import RESOLVED, confidence
-from ..resolve.java_resolver import JavaIndex, JavaResolver, TypeInfo, type_fqn
+from ..resolve.java_resolver import JavaIndex, JavaResolver, TypeInfo, signature, type_fqn
 from ..test_detection import is_java_test, java_test_annotations
 from .base import SourceText
 
@@ -74,7 +74,8 @@ def add_java_graph(b: GraphBuilder, files: list[JavaFile]) -> None:
             for target in targets:
                 b.edge(source, target, CALLS, level, call.line)
         for ref in jf.refs:
-            referenced = resolver.resolve_reference(ref.receiver, ref.name, jf, ref.scope)
+            referenced = resolver.resolve_reference(ref.receiver, ref.name, jf, ref.scope,
+                                                    ref.init_block)
             source = _scope_node(jf, ref.scope)
             if referenced is not None and referenced != source:
                 b.edge(source, referenced, REFERENCES, None, ref.line)
@@ -126,10 +127,6 @@ def _add_inherits(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
         b.edge(info.node_id, sup.node_id, INHERITS)
 
 
-def _signature(params: list[str]) -> tuple[str, ...]:
-    return tuple(p[:-3] + "[]" if p.endswith("...") else p for p in params)
-
-
 def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
     """Mỗi method (không phải constructor, không static, không private) nối tới method cùng
     chữ ký gần nhất trên từng nhánh tổ tiên; nhánh đã gặp method khớp thì không đi tiếp. Method
@@ -140,7 +137,7 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
             m = mi.method
             if m.is_constructor or m.is_static or m.is_private or m.name == CONSTRUCTOR_NAME:
                 continue
-            sig = _signature(m.params)
+            sig = signature(m.params)
             seen = {info.fqn}
             queue = list(index.supertypes(info)[0])
             while queue:
@@ -149,7 +146,7 @@ def _add_overrides(b: GraphBuilder, info: TypeInfo, index: JavaIndex) -> None:
                     continue
                 seen.add(sup.fqn)
                 match = next((o for o in sup.methods.get(m.name, [])
-                              if _signature(o.method.params) == sig
+                              if signature(o.method.params) == sig
                               and not o.method.is_static and not o.method.is_private),
                              None)
                 if match is not None:

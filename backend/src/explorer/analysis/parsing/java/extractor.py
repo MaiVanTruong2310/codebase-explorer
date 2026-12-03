@@ -484,13 +484,13 @@ class _Extractor:
             # `Foo::new`: tham chiếu tới constructor của Foo.
             self.out.refs.append(JavaRef(scope, n.start_point[0] + 1,
                                          Expr(TYPED, erase(_text(children[0], self.data))),
-                                         CONSTRUCTOR_NAME))
+                                         CONSTRUCTOR_NAME, self._init_block))
             return
         target, last = children[0], children[-1]
         if len(children) < 2 or last.type != "identifier":
             return
         self.out.refs.append(JavaRef(scope, n.start_point[0] + 1, self._expr(target),
-                                     _text(last, self.data)))
+                                     _text(last, self.data), self._init_block))
 
     def _expr(self, n: ts.Node) -> Expr:
         kind = n.type
