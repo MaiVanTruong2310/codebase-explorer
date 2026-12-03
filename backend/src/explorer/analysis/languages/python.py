@@ -233,7 +233,8 @@ class _PythonGraph:
                     self.b.edge(node_id, target, USES_FIXTURE, MEDIUM, d.line)
 
     def add_imports(self, fr: FileResult, index: RepoIndex) -> None:
-        for target in [*fr.imports.values(), *fr.star_imports]:
+        scoped = [t for names in fr.scoped_imports.values() for t in names.values()]
+        for target in [*fr.imports.values(), *scoped, *fr.star_imports]:
             for module_id, _ in index.split_module(target, fr.module_id):
                 file_id = self.module_file.get(module_id)
                 # Package không có __init__.py (namespace package) không có node file.

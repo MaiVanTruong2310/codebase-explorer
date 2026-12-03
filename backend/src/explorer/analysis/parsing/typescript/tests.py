@@ -106,6 +106,8 @@ def classify(call: ts.Node) -> TestCall | None:
     args = [a for a in args if a.type != "comment"]
     callback = next((a for a in args if a.type in _FUNCTIONS), None)
     title: str | None = None
+    if kind == HOOK and not args:
+        return None  # `before()` không đối số: hàm thường cùng tên, không phải hook
     if kind != HOOK:
         if callback is None:  # `it("todo")`, `describe.each` chưa gọi: không phải khối test
             return None

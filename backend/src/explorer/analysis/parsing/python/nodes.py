@@ -50,6 +50,9 @@ class FileResult:
     # tên cục bộ -> tên đầy đủ tuyệt đối, ví dụ {"np": "numpy", "Flask": "flask.app.Flask"}
     imports: dict[str, str] = field(default_factory=dict)
     star_imports: list[str] = field(default_factory=list)
+    # Import đặt trong thân hàm: id hàm -> {tên: tên đầy đủ}. Chỉ nhìn thấy trong hàm đó và hàm
+    # lồng bên trong, không che import cùng tên ở cấp file.
+    scoped_imports: dict[str, dict[str, str]] = field(default_factory=dict)
     # tên tham số và biến cục bộ theo id hàm, dùng khi resolve
     function_locals: dict[str, frozenset[str]] = field(default_factory=dict)
     # Phép gán đơn giản theo id phạm vi: `x = a.b` (bí danh) hoặc `x = f(...)` (kết quả lời gọi).

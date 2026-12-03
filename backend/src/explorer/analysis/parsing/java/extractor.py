@@ -146,6 +146,12 @@ def _has_modifier(node: ts.Node, word: str) -> bool:
     return False
 
 
+def _dims(node: ts.Node, data: bytes) -> str:
+    """Phần `[]` đặt sau tên (`String x[]`, `int a[][]`), chuẩn hoá thành "[]" mỗi chiều."""
+    dims = node.child_by_field_name("dimensions")
+    return "[]" * _text(dims, data).count("[") if dims is not None else ""
+
+
 class _Extractor:
     def __init__(self, rel_path: str, data: bytes, root: ts.Node) -> None:
         self.data = data
@@ -248,8 +254,9 @@ class _Extractor:
                 for decl in member.children_by_field_name("declarator"):
                     fname = _text(decl.child_by_field_name("name"), self.data)
                     if fname:
-                        jt.fields[fname] = flocal.type
-                        jt.field_args[fname] = flocal.args
+                        dlocal = self._with_dims(flocal, decl)
+                        jt.fields[fname] = dlocal.type
+                        jt.field_args[fname] = dlocal.args
                     self._walk(decl.child_by_field_name("value"), jt.qualname, {})
             elif kind in ("static_initializer", "block"):
                 self._walk(member, jt.qualname, {})
@@ -280,6 +287,13 @@ class _Extractor:
         t = self._local_type(type_node, type_params)
         return Local(t, via, self._args(type_node, type_params) if t else ())
 
+    def _with_dims(self, local: Local, decl: ts.Node) -> Local:
+        """Kiểu của tên khai báo kiểu C (`Foo arr[]`): kiểu khai báo cộng phần `[]` của tên."""
+        dims = _dims(decl, self.data)
+        if not dims or local.type is None:
+            return local
+        return Local(local.type + dims, local.via)
+
     # --- method ---
 
     def _method(self, node: ts.Node, jt: JavaType) -> None:
@@ -293,6 +307,7 @@ class _Extractor:
                             line=node.start_point[0] + 1, end_line=node.end_point[0] + 1,
                             is_constructor=is_ctor,
                             is_static=_has_modifier(node, "static"),
+                            is_private=_has_modifier(node, "private"),
                             annotations=_annotations(node, self.data),
                             type_params=type_params)
         if node.type == "compact_constructor_declaration":
@@ -305,7 +320,8 @@ class _Extractor:
             if p.type == "formal_parameter":
                 ptype = p.child_by_field_name("type")
                 pname = _text(p.child_by_field_name("name"), self.data)
-                method.params.append(short_type(_text(ptype, self.data)))
+                # `String x[]` là `String[] x`: phần `[]` nằm ở con `dimensions`, không ở `type`.
+                method.params.append(short_type(_text(ptype, self.data)) + _dims(p, self.data))
             elif p.type == "spread_parameter":
                 ptype = next((c for c in p.named_children if c.type not in (
                     "variable_declarator", "modifiers")), None)
@@ -323,7 +339,7 @@ class _Extractor:
             else:
                 continue
             if pname:
-                method.locals[pname] = self._local(ptype, type_params)
+                method.locals[pname] = self._with_dims(self._local(ptype, type_params), p)
         if not is_ctor:
             ret = self._local(node.child_by_field_name("type"), type_params)
             method.return_type, method.return_args = ret.type, ret.args
@@ -404,8 +420,8 @@ class _Extractor:
                 # Tham số của method trong class ẩn danh hoặc class cục bộ.
                 pname = _text(n.child_by_field_name("name"), self.data)
                 if pname:
-                    self._declare(locals_, pname,
-                                  self._local(n.child_by_field_name("type"), type_params))
+                    self._declare(locals_, pname, self._with_dims(
+                        self._local(n.child_by_field_name("type"), type_params), n))
             stack.extend((c, anonymous) for c in reversed(n.named_children))
 
     def _local_declaration(self, n: ts.Node, locals_: dict[str, Local],
@@ -426,7 +442,7 @@ class _Extractor:
                 else:
                     self._declare(locals_, name, Local(None, ASSIGNED))
             else:
-                self._declare(locals_, name, declared)
+                self._declare(locals_, name, self._with_dims(declared, decl))
 
     def _lambda_params(self, params: ts.Node | None, locals_: dict[str, Local]) -> None:
         if params is None:

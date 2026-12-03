@@ -76,7 +76,11 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 11: Sửa lỗi P0 của đợt kiểm toán: TS `namespace Foo` gộp với `function/class Foo` thành node
 #     của hàm/class; Python hết RecursionError (field gán từ chuỗi gọi, vòng star import) và
 #     thứ tự package tất định; bỏ cạnh/ref trỏ tới node không tồn tại (`dangling_dropped`).
-PIPELINE_VERSION = "11"
+# 12: Sửa lỗi P1 (cạnh sai): Python import trong hàm không che import cấp file; Java method
+#     private không OVERRIDES, `T...` cùng chữ ký `T[]`, khai báo mảng kiểu C (`String x[]`);
+#     TS `before()`/`after()` không đối số hoặc trong bài test không phải hook,
+#     `beforeEach(fn)` và `it.each(getCases())` có lời gọi.
+PIPELINE_VERSION = "12"
 
 PYTHON = "python"
 JAVA = "java"

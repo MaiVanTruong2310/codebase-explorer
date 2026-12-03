@@ -121,7 +121,7 @@ class _Extractor:
             if t == "call":
                 self._call(node, scope)
             elif t in ("import_statement", "import_from_statement"):
-                self._import(node)
+                self._import(node, scope)
                 continue  # tên trong import không phải lần dùng
             elif t == "assignment":
                 self._assign(node.child_by_field_name("left"), scope)
@@ -250,9 +250,13 @@ class _Extractor:
         if scope.kind == "function":
             scope.locals.update(target_names(left))
 
-    def _import(self, node: Node) -> None:
+    def _import(self, node: Node, scope: _Scope) -> None:
         bindings = read_import(node, self.r.module_id, self.r.is_package)
-        self.r.imports.update(bindings.names)
+        if scope.kind == "function":
+            # `def f(): from c import helper`: không ghi đè `helper` import ở cấp file.
+            self.r.scoped_imports.setdefault(scope.id, {}).update(bindings.names)
+        else:
+            self.r.imports.update(bindings.names)
         if bindings.star is not None:
             self.r.star_imports.append(bindings.star)
 

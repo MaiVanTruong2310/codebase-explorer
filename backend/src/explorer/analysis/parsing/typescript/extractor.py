@@ -1146,7 +1146,11 @@ class _Extractor:
             return
         if self.out.is_test_file:
             tc = classify(node)
-            if tc is not None:
+            # Trong bài test, `before()`/`after()` không thành node hook: có thể là hàm thường
+            # cùng tên, hoặc hook của riêng bài test đó (node:test `after(() => ...)`). Cả hai
+            # trường hợp, lời gọi trong callback được tính cho chính bài test.
+            if tc is not None and not (tc.kind == HOOK and ctx.in_test):
+                self._chained_args(fn, ctx)
                 self._test_call(node, tc, ctx)
                 return
         if fn.type == "super":
@@ -1213,6 +1217,29 @@ class _Extractor:
                 hooks.append(qual)
             if cb is not None:
                 self._function(cb, ctx, qual)
+                return
+            # `beforeEach(resetDb)`: hook chạy hàm được truyền vào, tức là hook gọi nó.
+            args = node.child_by_field_name("arguments")
+            first = next((a for a in (args.named_children if args else []) if
+                          a.type != "comment"), None)
+            if first is None:
+                return
+            path = _member_path(first)
+            if path:
+                self._record(first, CALL, path, path[-1], replace(ctx, scope=qual))
+
+    def _chained_args(self, fn: ts.Node, ctx: _Ctx) -> None:
+        """Đối số của các lời gọi trong phần được gọi: `it.each(getCases())(...)`,
+        `describe.each(rows)(...)`. Chúng chạy khi nạp file test, nên vẫn là lời gọi thật."""
+        cur: ts.Node | None = fn
+        while cur is not None and cur.type in ("call_expression", "member_expression"):
+            if cur.type == "call_expression":
+                args = cur.child_by_field_name("arguments")
+                if args is not None:
+                    self._visit(args, ctx)
+                cur = cur.child_by_field_name("function")
+            else:
+                cur = cur.child_by_field_name("object")
 
     def _unique(self, qual: str) -> str:
         if qual not in self.quals:
