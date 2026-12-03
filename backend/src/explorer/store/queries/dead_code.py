@@ -16,13 +16,17 @@ from sqlalchemy import func, select
 
 from ...analysis.graph import CALL_KINDS, INHERITS, REFERENCES
 from ...analysis.kinds import FUNCTION, METHOD
+from ...analysis.test_detection import is_test_file, is_ts_test_file
 from ...tenancy import RepoScope
 from ..models import Edge, Node, Ref
 from .rows import NodeInfo
 
 DEAD_CODE_LIMITATIONS = (
-    ("Hàm dùng như giá trị chỉ được nhận ra khi là đối số của một lời gọi hoặc giá trị trả về "
-     "(cạnh REFERENCES). Hàm cất vào dict, list hay gán cho thuộc tính vẫn bị liệt kê."),
+    ("Python và TypeScript/JavaScript: mọi lần nhắc tới hàm mà không gọi (đối số, `return`, "
+     "giá trị trong dict hay object, list, phép gán, decorator) tìm được qua phạm vi, import "
+     "hoặc `self`/`this` đều tính là dùng (cạnh REFERENCES), kể cả khi giá trị đó không bao "
+     "giờ được gọi. Hàm chỉ được nhắc tới trong code chết khác vì vậy không bị liệt kê. Java "
+     "chỉ nhận ra hàm dùng như giá trị khi là đối số hoặc `Foo::bar`."),
     ("Hàm được công cụ gọi theo tên quy ước (ví dụ hook của plugin) bị liệt kê. Riêng "
      "`upgrade`/`downgrade` trong thư mục `migrations/versions` hoặc `alembic/versions` được "
      "coi là điểm vào Alembic nên đã được loại."),
@@ -43,6 +47,13 @@ DEAD_CODE_LIMITATIONS = (
     ("Repo nhiều ngôn ngữ: lời gọi xuyên ngôn ngữ (Python gọi Java qua py4j, JNI, frontend gọi "
      "API của backend) không có trong đồ thị, nên hàm chỉ được gọi từ ngôn ngữ khác bị liệt "
      "kê."),
+    ("Code hỗ trợ test không được xét: mọi hàm trong file test, trong thư mục `tests`/`test`/"
+     "`__tests__`/`e2e`, và trong `conftest.py` (fake, helper, harness thường được dùng qua "
+     "callback hoặc instance mà đồ thị không thấy). Helper test chết thật vì vậy không được "
+     "báo."),
+    ("TypeScript/JavaScript: method vòng đời của React class component (`render`, "
+     "`componentDidMount`, `componentDidCatch`, `getDerivedStateFromError`...) được coi là "
+     "điểm vào ở mọi class, kể cả class không kế thừa `React.Component`."),
 )
 
 # Decorator biến method thành thuộc tính hoặc khai báo: được dùng mà không có lời gọi.
@@ -52,6 +63,25 @@ _ATTRIBUTE_DECORATORS = frozenset({
     "overload", "override", "Override"})
 # Tên được Python, JVM hoặc công cụ gọi theo quy ước. `<init>`: constructor Java.
 _CONVENTION_NAMES = frozenset({"main", "<init>"})
+# Method React gọi trên class component; lớp cha `React.Component` nằm ngoài repo nên không có
+# cạnh OVERRIDES tới chúng.
+_REACT_LIFECYCLE = frozenset({
+    "render", "componentDidMount", "componentDidUpdate", "componentWillUnmount",
+    "shouldComponentUpdate", "getSnapshotBeforeUpdate", "componentDidCatch",
+    "getDerivedStateFromError", "getDerivedStateFromProps", "UNSAFE_componentWillMount",
+    "UNSAFE_componentWillReceiveProps", "UNSAFE_componentWillUpdate"})
+_TS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# Thư mục chứa code hỗ trợ test (fake, helper, harness e2e).
+_TEST_DIRS = frozenset({"tests", "test", "__tests__", "e2e"})
+
+
+def is_test_support(path: str) -> bool:
+    """File test hoặc code hỗ trợ test: file test theo quy ước pytest/TS, `conftest.py`, hoặc
+    file nằm dưới thư mục `tests`, `test`, `__tests__`, `e2e`, kể cả repo mẫu trong
+    `tests/fixtures/` (không phải code sản phẩm)."""
+    *dirs, name = path.split("/")
+    return (name == "conftest.py" or any(d in _TEST_DIRS for d in dirs)
+            or is_test_file(path) or is_ts_test_file(path))
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +109,9 @@ def dead_code(scope: RepoScope) -> DeadCode:
     """Loại khỏi danh sách: node có cạnh gọi hoặc cạnh REFERENCES tới (mọi mức tin cậy, kể
     cả low, để thận trọng);
     ứng viên của một lời gọi ambiguous; hàm có decorator điểm vào (`@router.get`,
-    `@mcp.tool`, `@pytest.fixture`...); bài test; method `__dunder__`; property; và method
-    ghi đè method của lớp cha trong repo (có thể được gọi qua lớp cha)."""
+    `@mcp.tool`, `@pytest.fixture`...); bài test và code hỗ trợ test (`is_test_support`);
+    method `__dunder__`; property; method vòng đời React trong file TS/JS; và method ghi đè
+    method của lớp cha trong repo (có thể được gọi qua lớp cha)."""
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
     called = set(s.scalars(select(Edge.target_id).where(
         Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_((*CALL_KINDS, REFERENCES)),
@@ -111,8 +142,11 @@ def dead_code(scope: RepoScope) -> DeadCode:
         if info.id not in called
         and info.entry_decorator is None
         and not info.is_test
+        and not is_test_support(info.path)
         and not (info.name.startswith("__") and info.name.endswith("__"))
         and info.name not in _CONVENTION_NAMES
+        and not (info.kind == METHOD and info.name in _REACT_LIFECYCLE
+                 and info.path.endswith(_TS_EXTENSIONS))
         and not any(d.rsplit(".", 1)[-1] in _ATTRIBUTE_DECORATORS for d in info.decorators)
         and not overrides(info)
     ]

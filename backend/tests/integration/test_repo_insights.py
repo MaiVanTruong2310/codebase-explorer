@@ -196,6 +196,31 @@ def test_dead_code_excludes_alembic_migrations(session: Session, tmp_path: Path,
     assert "app/svc.py::upgrade" in ids  # upgrade ngoài migration vẫn là ứng viên
 
 
+def test_dead_code_skips_test_support_and_react_lifecycle(session: Session, tmp_path: Path,
+                                                          write_repo: RepoWriter) -> None:
+    """Hàm trong code hỗ trợ test (thư mục tests, e2e, conftest.py) không được xét. Method vòng
+    đời React chỉ được loại trong file TS/JS; `render` của class Python vẫn là ứng viên."""
+    ensure_dev_account(session)
+    ctx = dev_context(session)
+    root = write_repo(tmp_path / "support", {
+        "app/svc.py": "def orphan():\n    return 1\n",
+        "app/view.py": "class View:\n    def render(self):\n        return 1\n",
+        "conftest.py": "def helper():\n    return 1\n",
+        "tests/helpers.py": "def make_fake():\n    return 1\n",
+        "web/e2e/harness.mjs": "class Page {\n  goto() {}\n}\n",
+        "web/Boundary.tsx": "class Boundary {\n  render() { return null; }\n"
+                            "  componentDidCatch() {}\n  extra() {}\n}\n",
+    })
+    repo = create_repo(session, ctx, "support", str(root))
+    opened = open_repo(session, ctx, repo.id)
+    scan_repo(session, opened)
+    assert [n.id for n in dead_code(opened).candidates] == [
+        "app/svc.py::orphan",
+        "app/view.py::View.render",
+        "web/Boundary.tsx::Boundary.extra",
+    ]
+
+
 # ----- changes -----
 
 def test_changes_maps_lines_to_innermost_node(scope: RepoScope) -> None:

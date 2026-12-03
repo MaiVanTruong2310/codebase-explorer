@@ -53,7 +53,8 @@ INHERITS = "INHERITS"  # class -> lớp cha trong repo
 # qua lời gọi tới interface (`repo.save()` có thể chạy `RepoImpl.save`), xem plan đa ngôn ngữ,
 # quyết định D3.
 OVERRIDES = "OVERRIDES"
-# Nơi dùng -> hàm của repo được truyền như giá trị (callback, `Depends(f)`, `return f`).
+# Nơi dùng -> hàm của repo được nhắc tới mà không gọi (callback, `Depends(f)`, `return f`,
+# `{"k": f}`, `@deco`). Python và TS/JS; Java chỉ ở đối số và `Foo::bar`.
 # Không phải lời gọi nên không nằm trong CALL_KINDS; cho biết hàm có được dùng.
 REFERENCES = "REFERENCES"
 # Các loại cạnh "gọi" mà đồ thị gọi và impact đi theo.
@@ -68,7 +69,11 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 9: TS/JS giai đoạn 3: node cho hàm bọc, object literal, CommonJS, `X.prototype.m`; workspace
 #    `package.json` và decorator giả `package:export`; OVERRIDES; sửa lời gọi generic sau
 #    `await`. Đồ thị Python và Java không đổi.
-PIPELINE_VERSION = "9"
+# 10: Python và TS/JS: REFERENCES cho mọi lần nhắc tới hàm mà không gọi (giá trị trong dict,
+#     object literal, list, phép gán, nhánh `a if c else f`, decorator...), thay cho danh sách
+#     vị trí cố định (đối số, `return`, thuộc tính JSX). Python nhận thêm `self.m` làm giá trị.
+#     Đồ thị Java không đổi.
+PIPELINE_VERSION = "10"
 
 PYTHON = "python"
 JAVA = "java"

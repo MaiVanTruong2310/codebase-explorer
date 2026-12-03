@@ -113,3 +113,25 @@ tìm ra nguyên nhân; bảng trên ghi lại số đo không qua `scan_repo`.
 
 Riêng `analyze` trên cùng repo mất 4,4 s (lần chạy thứ hai). Đo một lần mỗi dòng. Không có
 truy vấn mới trong giai đoạn 3, nên không đo lại truy vấn.
+
+## REFERENCES ở mọi vị trí giá trị và dead code (pipeline 10, 2026-12-03)
+
+So code ở `8d195e2` (pipeline 9) với bản sửa (pipeline 10) trên cùng mã nguồn, máy phát triển
+Windows. Chỉ đo `analyze` (không ghi DB), hai lần liên tiếp mỗi bản. Ứng viên dead code tính
+trong bộ nhớ bằng một script ngoài repo áp đúng quy tắc của `dead_code.py` từng bản; với
+codebase-explorer, bản 9 ra đúng 91 ứng viên như truy vấn thật trên DB.
+
+| Repo | Bản | `analyze` (s) | Cạnh | REFERENCES | Ứng viên dead code |
+|---|---|---|---|---|---|
+| codebase-explorer `8d195e2` (file đã track) | 9 | 17,67 / 3,48 | 8.639 | 142 | 91 |
+| | 10 | 3,81 / 3,83 | 8.697 | 200 | 24 |
+| django `a2a0b4f` | 9 | 26,38 / 27,28 | 92.043 | 2.586 | 1.213 |
+| | 10 | 26,76 / 28,33 | 94.089 | 4.632 | 275 |
+
+- Ứng viên bị loại: codebase-explorer 67 (36 do bỏ code hỗ trợ test, 31 do REFERENCES mới
+  hoặc method vòng đời React); django 938 (745 do code hỗ trợ test, 193 do REFERENCES mới).
+  Không có ứng viên mới xuất hiện ở cả hai repo.
+- Thời gian `analyze` tăng trong khoảng nhiễu đo (lần 2: +0,35 s và +1,05 s). Chưa đo thời
+  gian ghi DB và chưa đo lại các truy vấn.
+- Chưa kiểm tra từng ứng viên bị loại trên django có thật sự được dùng hay không; số giảm
+  không có nghĩa là chính xác hơn. Không đo trên tập kiểm tra TS/JS và Java đã đóng băng.

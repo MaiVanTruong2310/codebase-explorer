@@ -44,6 +44,41 @@ def typed_parameters(params: Node | None) -> list[tuple[str, Node]]:
     return out
 
 
+# Cha của identifier là chỗ đặt tên (tham số, đích gán nhiều tên), không phải lần dùng.
+_BINDING_PARENTS = frozenset({
+    "parameters", "lambda_parameters", "typed_parameter", "list_splat_pattern",
+    "dictionary_splat_pattern", "pattern_list", "tuple_pattern", "list_pattern",
+    "as_pattern_target"})
+# Loại cha -> các field mà con ở đó là tên được đặt, tên đang gọi hoặc nhãn, không phải giá
+# trị: đích gán, tên keyword argument, tên tham số có giá trị mặc định, callee, tên thuộc tính
+# sau dấu chấm.
+_NON_VALUE_FIELDS: dict[str, tuple[str, ...]] = {
+    "assignment": ("left",), "augmented_assignment": ("left",), "for_statement": ("left",),
+    "for_in_clause": ("left",), "named_expression": ("name",), "keyword_argument": ("name",),
+    "default_parameter": ("name",), "typed_default_parameter": ("name",),
+    "call": ("function",), "attribute": ("attribute",)}
+
+
+def _is_value_name(node: Node) -> bool:
+    """`identifier`/`attribute` ở vị trí giá trị: được nhắc tới mà không bị gọi và không phải
+    chỗ đặt tên. Ví dụ `Depends(dep)`, `{"k": f}`, `return f`, `x = f`, `[f, g]`, `@deco`,
+    `a if c else f`, `cb=self.on_done`.
+
+    Ý tưởng "mọi lần nhắc tới không phải lời gọi đều là một lần dùng" lấy từ cạnh USAGE của
+    codebase-memory-mcp (`extract_usages.c`, xem docs/reference-codebase-memory-mcp.md); quy
+    tắc vị trí và cài đặt là của dự án này."""
+    parent = node.parent
+    if parent is None:
+        return True
+    if parent.type in _BINDING_PARENTS:
+        return False
+    for field_name in _NON_VALUE_FIELDS.get(parent.type, ()):
+        child = parent.child_by_field_name(field_name)
+        if child is not None and child.id == node.id:
+            return False
+    return True
+
+
 @dataclass(slots=True)
 class _Scope:
     id: str
@@ -69,13 +104,25 @@ class _Extractor:
                 if inner.kind == "function":
                     function_scopes.append(inner)
                 continue
+            if t in ("identifier", "attribute"):
+                chain = dotted_chain(node)
+                if chain is not None:
+                    # Cả chuỗi `a.b.c` là một lần dùng; không ghi thêm `a`, `a.b`.
+                    if _is_value_name(node):
+                        self.r.references.append(
+                            Reference(scope.id, node.start_point[0] + 1, chain))
+                elif t == "attribute":
+                    # `f().g`, `a[0].g`: không phải chuỗi tên, duyệt receiver để lấy lời gọi và
+                    # tên bên trong. Tên thuộc tính `g` không phải lần dùng.
+                    obj = node.child_by_field_name("object")
+                    if obj is not None:
+                        stack.append((obj, scope))
+                continue
             if t == "call":
                 self._call(node, scope)
-                self._value_references(node.child_by_field_name("arguments"), scope)
-            elif t == "return_statement":
-                self._value_references(node, scope)
             elif t in ("import_statement", "import_from_statement"):
                 self._import(node)
+                continue  # tên trong import không phải lần dùng
             elif t == "assignment":
                 self._assign(node.child_by_field_name("left"), scope)
                 self._record_assignment(node, scope)
@@ -88,6 +135,7 @@ class _Extractor:
                 self._assign(node.child_by_field_name("name"), scope)
             elif t in ("global_statement", "nonlocal_statement"):
                 scope.declared_global.update(node_text(c) for c in node.named_children)
+                continue
             # Đẩy con theo thứ tự ngược để duyệt đúng thứ tự xuất hiện.
             for child in reversed(node.children):
                 stack.append((child, scope))
@@ -162,18 +210,6 @@ class _Extractor:
             first = first_string_arg(node)
         self.r.calls.append(Call(scope.id, node.start_point[0] + 1, shape.kind, shape.chain,
                                  shape.receiver, first))
-
-    def _value_references(self, node: Node | None, scope: _Scope) -> None:
-        """Ghi các tên dùng như giá trị trong danh sách đối số hoặc câu `return`."""
-        for child in node.named_children if node is not None else []:
-            value = child.child_by_field_name("value") if child.type == "keyword_argument" \
-                else child
-            if value is None or value.type not in ("identifier", "attribute"):
-                continue
-            chain = dotted_chain(value)
-            if chain is not None:
-                self.r.references.append(
-                    Reference(scope.id, value.start_point[0] + 1, chain))
 
     def _record_assignment(self, node: Node, scope: _Scope) -> None:
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")

@@ -366,6 +366,17 @@ class RepoIndex:
             current = d.parent_id
         return None
 
+    def resolve_self_attribute(self, chain: tuple[str, ...], scope_id: str) -> Resolution | None:
+        """`self.m` dùng như giá trị (không gọi), nhìn từ phạm vi `scope_id`: method `m` của
+        class chứa method đang xét, kể cả kế thừa trong repo. None nếu không phải đúng dạng
+        `<tham số đầu>.<tên>` trong một method thường (staticmethod bị loại, như lời gọi)."""
+        method = self._enclosing_method(scope_id)
+        if (method is None or len(chain) != 2 or method.parent_id is None
+                or method.first_param != chain[0] or "staticmethod" in method.decorators):
+            return None
+        member, _ = self.class_member(method.parent_id, chain[1])
+        return Resolution(RESOLVED, "self", member, [member]) if member else None
+
     @staticmethod
     def _is_local_variable(name: str, scope_id: str, fr: FileResult) -> bool:
         """`name` là tham số hoặc biến cục bộ của đúng phạm vi `scope_id`.
