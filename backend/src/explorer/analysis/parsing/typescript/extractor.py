@@ -58,6 +58,9 @@ from .tests import DESCRIBE, HOOK, TEST, TestCall, classify, literal_string
 
 _FUNCTIONS = frozenset({"arrow_function", "function_expression", "function",
                         "generator_function"})
+# Dạng không thành node (chỉ để resolve `NS.f()`, `obj.f()`): khi trùng tên với một định nghĩa
+# thành node (declaration merging `namespace Foo` + `function Foo`), định nghĩa sau thay chỗ.
+_NON_NODE_FORMS = frozenset({F_NAMESPACE, F_OBJECT})
 _FUNCTION_DECLS = frozenset({"function_declaration", "generator_function_declaration"})
 _CLASS_DECLS = frozenset({"class_declaration", "abstract_class_declaration"})
 # Khai báo không có thân chạy được: bỏ qua cả cây con.
@@ -337,6 +340,7 @@ class _Extractor:
         self.module = _Frame()
         self.pending: list[_Pending] = []
         self.quals: set[str] = set()
+        self.namespaces: list[str] = []  # qualname của mọi `namespace X { }` đã gặp
         self.test_count = 0
         self.describe_count = 0
         self.tests: list[tuple[str, tuple[int, ...]]] = []  # (qualname, id describe bao ngoài)
@@ -347,6 +351,7 @@ class _Extractor:
     def run(self, root: ts.Node) -> TsFile:
         ctx = _Ctx(scope="", prefix="", parent=None, cls=None, frames=(self.module,))
         self._children(root, ctx)
+        self._merge_namespaces()
         for p in self.pending:
             bound = self._bind(p)
             (self.out.refs if p.kind == REF else self.out.calls).append(bound)
@@ -356,6 +361,17 @@ class _Extractor:
                 for hook in self.hooks.get(d, []):
                     self.out.fixture_uses.append((test, hook))
         return self.out
+
+    def _merge_namespaces(self) -> None:
+        """Namespace gộp với hàm cùng tên (`function Foo` + `namespace Foo { export function
+        x }`): `Foo.x` là thuộc tính của hàm, nên đánh dấu `prop` để `Foo.x()` resolve được."""
+        for qual in self.namespaces:
+            owner = self._def(qual)
+            if owner is None or owner.form in _NON_NODE_FORMS:
+                continue
+            for d in self.out.defs:
+                if d.qualname == f"{qual}.{d.name}":
+                    d.prop = True
 
     def _bind(self, p: _Pending, depth: int = 0) -> TsCall:
         if not p.path:
@@ -390,11 +406,18 @@ class _Extractor:
         qual = qualname if qualname is not None else ctx.prefix + name
         if register:
             ctx.frames[-1].defs.setdefault(name, qual)
+        parent = None if form in (F_TEST, F_HOOK) else ctx.parent
         if qual not in self.quals:  # trùng tên: giữ định nghĩa đầu tiên
             self.quals.add(qual)
-            parent = None if form in (F_TEST, F_HOOK) else ctx.parent
             self.out.defs.append(TsDef(qual, name, form, _line(node), _end_line(node), parent,
                                        decorators=decorators or [], is_static=is_static))
+            return qual
+        old = self._def(qual)
+        if old is not None and old.form in _NON_NODE_FORMS and form not in _NON_NODE_FORMS:
+            # Declaration merging: nếu giữ namespace (không thành node), thân hàm hoặc method
+            # của class cùng tên sẽ trỏ tới node không tồn tại.
+            old.form, old.line, old.end_line = form, _line(node), _end_line(node)
+            old.parent, old.decorators, old.is_static = parent, decorators or [], is_static
         return qual
 
     def _def(self, qual: str) -> TsDef | None:
@@ -673,6 +696,7 @@ class _Extractor:
         qual = ctx.prefix + full
         ctx.frames[-1].defs.setdefault(head, ctx.prefix + head)
         self._add_def(full, F_NAMESPACE, node, ctx, register=False, qualname=qual)
+        self.namespaces.append(qual)
         inner = replace(ctx, prefix=f"{qual}.", frames=(*ctx.frames, _Frame()),
                         module_level=False)
         self._children(body, inner)

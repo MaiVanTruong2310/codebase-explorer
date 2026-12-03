@@ -73,7 +73,10 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     object literal, list, phép gán, nhánh `a if c else f`, decorator...), thay cho danh sách
 #     vị trí cố định (đối số, `return`, thuộc tính JSX). Python nhận thêm `self.m` làm giá trị.
 #     Đồ thị Java không đổi.
-PIPELINE_VERSION = "10"
+# 11: Sửa lỗi P0 của đợt kiểm toán: TS `namespace Foo` gộp với `function/class Foo` thành node
+#     của hàm/class; Python hết RecursionError (field gán từ chuỗi gọi, vòng star import) và
+#     thứ tự package tất định; bỏ cạnh/ref trỏ tới node không tồn tại (`dangling_dropped`).
+PIPELINE_VERSION = "11"
 
 PYTHON = "python"
 JAVA = "java"
@@ -214,7 +217,31 @@ class GraphBuilder:
         if res.reason:
             self._calls_by_reason[res.reason] += 1
 
+    def _drop_dangling(self) -> dict[str, int]:
+        """Lớp phòng thủ: bỏ cạnh và ref trỏ tới node không tồn tại, gắn node có cha không tồn
+        tại vào file chứa nó. Bảng `edges` và `refs` có khoá ngoại tới `nodes`, nên một cạnh
+        như vậy (do lỗi parse hoặc resolve của một file) làm hỏng cả lần ghi đồ thị. Số đã bỏ
+        được trả về để ghi vào stats, không giấu lỗi."""
+        ids = self.nodes.keys()
+        edges = [k for k, e in self.edges.items() if e.source not in ids or e.target not in ids]
+        for k in edges:
+            del self.edges[k]
+        kept: list[Ref] = []
+        for r in self.refs:
+            r.candidates = [c for c in r.candidates if c in ids]
+            if r.source in ids and r.candidates:
+                kept.append(r)
+        refs = len(self.refs) - len(kept)
+        self.refs = kept
+        parents = 0
+        for n in self.nodes.values():
+            if n.parent is not None and n.parent not in ids:
+                n.parent = n.path if n.path in ids and n.path != n.id else ROOT_ID
+                parents += 1
+        return {"edges": len(edges), "refs": refs, "node_parents": parents}
+
     def build(self) -> Graph:
+        dangling = self._drop_dangling()
         edges = sorted(self.edges.values(), key=lambda e: (e.kind, e.source, e.target))
         for e in edges:
             e.lines.sort()
@@ -235,6 +262,8 @@ class GraphBuilder:
             "max_ambiguous_candidates": MAX_AMBIGUOUS_CANDIDATES,
             "edges": {CALLS: 0, IMPORTS: 0} | dict(Counter(e.kind for e in edges)),
             "call_edges_by_confidence": dict(Counter(e.confidence for e in call_edges)),
+            # Khác 0 là dấu hiệu lỗi của bộ phân tích, cần tìm nguyên nhân (xem _drop_dangling).
+            "dangling_dropped": dangling,
         }
         refs = sorted(self.refs, key=lambda r: (r.source, r.line, r.name))
         return Graph(self.repo, nodes, edges, refs, stats)

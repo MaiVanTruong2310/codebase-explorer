@@ -104,7 +104,9 @@ class RepoIndex:
             parts = module_id.split(".")
             for i in range(1, len(parts) + 1):
                 self.packages.add(".".join(parts[:i]))
-        for name in self.packages:
+        # sorted: thứ tự trong module_suffix quyết định ứng viên được chọn; lặp trên set thì
+        # thứ tự đổi theo PYTHONHASHSEED và cùng repo có thể ra cạnh khác nhau giữa hai lần quét.
+        for name in sorted(self.packages):
             parts = name.split(".")
             for i in range(1, len(parts)):
                 self.module_suffix[".".join(parts[i:])].append(name)
@@ -280,7 +282,7 @@ class RepoIndex:
                 rest[0] in fr.assignments.get(m, {}) or rest[0] in fr.annotations.get(m, {})
             ):
                 found = self._member(self._name_type(rest[0], fr, m, depth + 1), rest[1:],
-                                     "assigned")
+                                     "assigned", depth + 1)
                 if found is not None:
                     return found
         if has_inherited_ext:
@@ -415,7 +417,8 @@ class RepoIndex:
                                        "import", depth)
         for star in fr.star_imports:
             for m, r in self.split_module(star, fr.module_id):
-                ids, ext = self.lookup_in_module(m, r + list(chain))
+                # depth + 1: vòng `from a import *` <-> `from b import *` với `X = Y`, `Y = X`.
+                ids, ext = self.lookup_in_module(m, r + list(chain), depth + 1)
                 if ids:
                     return _from_ids(ids, "star_import")
                 if ext:
@@ -627,8 +630,10 @@ class RepoIndex:
         return None
 
     def _member(self, typ: tuple[str, ...] | None, attrs: list[str] | tuple[str, ...],
-                via: str) -> Resolution | None:
-        if typ is None or not attrs:
+                via: str, depth: int = 0) -> Resolution | None:
+        # `depth` đi tiếp qua `_class_field_type`: field gán từ chuỗi gọi trả về chính class
+        # (`class A: b = a.b.make()`) tạo vòng `_member` -> `_resolve_shape` -> `_member`.
+        if typ is None or not attrs or depth > _MAX_DEPTH:
             return None
         if len(typ) >= 3 and typ[2] == "annotation":
             via = "annotation"
@@ -656,10 +661,10 @@ class RepoIndex:
                     return Resolution(EXTERNAL, "inherited_external")
                 return None
             # Thuộc tính lồng: len(attrs) > 1 (ví dụ scope.session.execute, pf.path.read_bytes)
-            field_typ = self._class_field_type(ref, attrs[0])
+            field_typ = self._class_field_type(ref, attrs[0], depth + 1)
             if field_typ is not None:
                 field_via = field_typ[2] if len(field_typ) >= 3 else via
-                return self._member(field_typ, attrs[1:], field_via)
+                return self._member(field_typ, attrs[1:], field_via, depth + 1)
             member, external = self.class_member(ref, attrs[0])
             if external:
                 return Resolution(EXTERNAL, "inherited_external")
@@ -692,7 +697,7 @@ class RepoIndex:
         if shape.kind == CALL_EXPR:
             if shape.receiver is not None:
                 typ = self._result_type(shape.receiver, fr, scope_id, depth)
-                found = self._member(typ, chain, "receiver")
+                found = self._member(typ, chain, "receiver", depth)
                 if found is not None:
                     return found
             return self._methods(method_name)
@@ -709,7 +714,8 @@ class RepoIndex:
                     if external:
                         return Resolution(EXTERNAL, "inherited_external")
                 elif len(chain) > 2:
-                    found = self._member(("class", method.parent_id, "self"), chain[1:], "self")
+                    found = self._member(("class", method.parent_id, "self"), chain[1:], "self",
+                                         depth)
                     if found is not None:
                         return found
                 return self._methods(method_name)
@@ -718,7 +724,7 @@ class RepoIndex:
         if shape.kind == CALL_ATTR and res.kind == UNRESOLVED and res.reason in (
                 "unknown_receiver", "local_variable"):
             found = self._member(self._name_type(chain[0], fr, scope_id, depth), chain[1:],
-                                 "assigned")
+                                 "assigned", depth)
             if found is not None:
                 return found
             # Không biết kiểu của gốc: đoán theo tên method.
