@@ -51,6 +51,9 @@ class Local:
     # Tham số generic cấp đầu đã bỏ generic lồng: `Map<String, List<Pet>>` -> ("String",
     # "List"). Chuỗi rỗng nếu là `?` không có cận trên.
     args: tuple[str, ...] = ()
+    # Biểu thức gán cho biến khi kiểu không viết ra (`var x = repo.Find(1)` của C#): resolver
+    # suy kiểu từ biểu thức này lúc cần. Java không dùng (chỉ suy `var x = new Foo()`).
+    value: Expr | None = None
 
 
 @dataclass(slots=True)
@@ -85,6 +88,9 @@ class JavaMethod:
     end_line: int
     params: list[str] = field(default_factory=list)  # kiểu rút gọn, varargs có "..."
     varargs: bool = False
+    # Số tham số tối thiểu khi có tham số mặc định (C# `int c = 1`); None: bằng số tham số
+    # (Java không có tham số mặc định).
+    min_params: int | None = None
     return_type: str | None = None
     return_args: tuple[str, ...] = ()  # tham số generic của kiểu trả về
     is_constructor: bool = False
