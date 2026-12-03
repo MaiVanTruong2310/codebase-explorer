@@ -367,17 +367,15 @@ class ModuleResolver:
         return found
 
     def _load(self, config: str) -> _Options:
-        """Gộp `compilerOptions` theo chuỗi `extends`: file con ghi đè file cha."""
-        chain: list[str] = []
-        current: str | None = config
-        while current is not None and current not in chain and len(chain) <= MAX_EXTENDS:
-            chain.append(current)
-            current = self._extends(current)
+        """Gộp `compilerOptions` theo `extends`: file con ghi đè file cha; với `extends` là
+        mảng (TS 5), file sau trong mảng ghi đè file trước."""
+        chain: list[str] = []  # thứ tự áp dụng: cha trước, con sau
+        self._linearize(config, chain, set())
         base_url: str | None = None
         paths: dict[str, tuple[str, ...]] = {}
         paths_base = ""
         paths_set = False
-        for path in reversed(chain):  # cha trước, con ghi đè
+        for path in chain:
             options = self.configs[path].get("compilerOptions")
             if not isinstance(options, dict):
                 continue
@@ -394,18 +392,32 @@ class ModuleResolver:
             paths_base = base_url  # `paths` tính từ `baseUrl` nếu có
         return _Options(base_url, tuple(paths.items()), paths_base)
 
-    def _extends(self, config: str) -> str | None:
+    def _linearize(self, config: str, out: list[str], seen: set[str]) -> None:
+        """Thêm vào `out` các file cha của `config` (theo thứ tự `extends`) rồi tới `config`."""
+        if config in seen or len(seen) > MAX_EXTENDS:
+            return
+        seen.add(config)
+        for parent in self._extends(config):
+            self._linearize(parent, out, seen)
+        out.append(config)
+
+    def _extends(self, config: str) -> list[str]:
+        """File cha trong repo của `config`, theo thứ tự viết (`extends` là chuỗi hoặc mảng).
+        Gói npm (`@tsconfig/node20`) không có trong repo nên bỏ qua."""
         ext = self.configs[config].get("extends")
-        if isinstance(ext, list):  # TS 5: nhiều file, lấy file cuối (được ưu tiên nhất)
-            ext = next((e for e in reversed(ext) if isinstance(e, str)), None)
-        if not isinstance(ext, str) or not ext.startswith(("./", "../")):
-            return None
-        target = _join(posixpath.dirname(config), ext)
-        if target is None:
-            return None
-        if target not in self.configs and target + ".json" in self.configs:
-            target += ".json"
-        return target if target in self.configs else None
+        names = ext if isinstance(ext, list) else [ext]
+        out: list[str] = []
+        for name in names:
+            if not isinstance(name, str) or not name.startswith(("./", "../")):
+                continue
+            target = _join(posixpath.dirname(config), name)
+            if target is None:
+                continue
+            if target not in self.configs and target + ".json" in self.configs:
+                target += ".json"
+            if target in self.configs:
+                out.append(target)
+        return out
 
 
 def _package_name(spec: str) -> str:

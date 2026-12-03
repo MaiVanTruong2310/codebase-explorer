@@ -818,8 +818,11 @@ class _Extractor:
             return qual
         for c in obj.named_children:
             t = c.type
+            # Bí danh (`{ f }`, `{ "/users": handleUsers }`) vẫn là một lần nhắc tới hàm: ghi
+            # REF để hàm chỉ được dùng qua object (bảng route) không bị coi là code chết.
             if t == "shorthand_property_identifier":
                 d.aliases.setdefault(_text(c), _text(c))
+                self._reference_name(c, ctx)
             elif t == "method_definition":
                 key = _member_name(c.child_by_field_name("name"))
                 if key:
@@ -840,6 +843,7 @@ class _Extractor:
                                  depth=depth + 1)
                 elif v.type == "identifier":
                     d.aliases.setdefault(key, _text(v))
+                    self._reference(v, ctx)
                 else:
                     self._visit(v, ctx)
             else:
@@ -1133,6 +1137,13 @@ class _Extractor:
             return name
         if t == "identifier":
             return _text(value)
+        wrapped = _wrapped_function(value)
+        if wrapped is not None:
+            # `export default memo(() => ...)`: như `const X = memo(...)`, hàm bên trong là
+            # node; tên là tên của hàm bên trong nếu có, không thì `default`.
+            name = _text(wrapped[0].child_by_field_name("name")) or DEFAULT
+            self._wrapper(name, value, value, wrapped, ctx)
+            return name
         self._visit(value, ctx)
         return None
 

@@ -71,6 +71,9 @@ class JavaType:
     super_args: dict[str, tuple[str, ...]] = field(default_factory=dict)
     type_params: frozenset[str] = frozenset()
     record_components: list[str] = field(default_factory=list)
+    # Biến cục bộ của các khối `static {}` và `{}` (gộp chung; lời gọi trong đó có phạm vi là
+    # type nên không phân biệt được từng khối).
+    init_locals: dict[str, Local] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

@@ -148,7 +148,10 @@ def add_ts_graph(b: GraphBuilder, files: list[TsFile],
         if d.form in CLASS_FORMS:
             for sup in index.supers(rel_path, qual, implements=True):
                 sup_def = index.get(sup)
-                if sup_def is not None and sup_def.form in CLASS_FORMS:
+                # `interface Request extends Request {}` (mở rộng kiểu toàn cục cùng tên):
+                # tên cha trỏ ngược về chính nó, không phải kế thừa.
+                if (sup_def is not None and sup_def.form in CLASS_FORMS
+                        and (sup.file, sup.qual) != (rel_path, qual)):
                     b.edge(node_id(rel_path, qual), node_id(sup.file, sup.qual), INHERITS)
         elif d.form == F_METHOD and not d.is_static and d.name != CONSTRUCTOR:
             for target in overridden(index, rel_path, d):

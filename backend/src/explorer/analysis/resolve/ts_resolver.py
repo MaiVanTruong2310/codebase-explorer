@@ -401,16 +401,35 @@ class TsIndex:
         return target
 
     def implementers(self, interface: Target) -> list[tuple[str, str]]:
-        """Class trong repo ghi `implements` interface này (trực tiếp)."""
+        """Class trong repo ghi `implements` interface này, hoặc một interface con của nó
+        (`interface B extends A` + `class C implements B` là cài đặt của A)."""
         if self._implementers is None:
-            found: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            direct: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            children: dict[tuple[str, str], list[tuple[str, str]]] = {}
             for (rel_path, qual), d in self.defs.items():
-                if d.form != F_CLASS:
-                    continue
-                for name in d.implements:
-                    t = self.type_target(rel_path, d, name)
-                    if t.kind == _DEF:
-                        found.setdefault((t.file, t.qual), []).append((rel_path, qual))
+                if d.form == F_CLASS:
+                    for name in d.implements:
+                        t = self.type_target(rel_path, d, name)
+                        if t.kind == _DEF:
+                            direct.setdefault((t.file, t.qual), []).append((rel_path, qual))
+                elif d.form == F_INTERFACE:
+                    for name in d.extends:
+                        t = self.type_target(rel_path, d, name)
+                        if t.kind == _DEF and (t.file, t.qual) != (rel_path, qual):
+                            children.setdefault((t.file, t.qual), []).append((rel_path, qual))
+            found: dict[tuple[str, str], list[tuple[str, str]]] = {}
+            for key in {*direct, *children}:
+                out: list[tuple[str, str]] = []
+                seen = {key}
+                todo = [key]
+                while todo:
+                    current = todo.pop(0)
+                    out.extend(c for c in direct.get(current, []) if c not in out)
+                    for child in children.get(current, []):
+                        if child not in seen:
+                            seen.add(child)
+                            todo.append(child)
+                found[key] = out
             self._implementers = found
         return self._implementers.get((interface.file, interface.qual), [])
 
