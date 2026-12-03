@@ -29,12 +29,18 @@ from ..parsing.python import Call, FileResult, extract, new_parser
 from ..parsing.python.mcp import CLIENT_METHODS as MCP_CLIENT_METHODS
 from ..parsing.python.mcp import RESOURCE, uri_matches
 from ..resolve import HIGH, MEDIUM, RESOLVED, RepoIndex, Resolution, confidence, resolve_all
-from ..test_detection import UNITTEST_BASE_SUFFIX, is_test_case, is_unittest_case
+from ..test_detection import (
+    UNITTEST_BASE_SUFFIX,
+    is_test_case,
+    is_unittest_case,
+    is_unittest_file,
+)
 from .base import SourceText
 
 # Chỉ nhận tham chiếu tìm được qua phạm vi, import hoặc `self.m` (method của chính class,
 # ví dụ `callback=self.on_done`); không đoán theo tên toàn repo.
 _REFERENCE_VIA = frozenset({"scope", "import", "star_import", "self"})
+_TEST_DIRS = frozenset({"tests", "test"})
 _FIXTURE_DECORATORS = frozenset({
     "pytest.fixture", "fixture", "pytest_asyncio.fixture", "pytest.yield_fixture"})
 CONFTEST = "conftest.py"
@@ -225,7 +231,14 @@ class _PythonGraph:
             if node_id is None or d.kind not in (FUNCTION, METHOD):
                 continue
             is_fixture = bool(_FIXTURE_DECORATORS.intersection(d.decorators))
-            if not (d.name.startswith("test") or is_fixture):
+            # Hàm `test*` chỉ nhận fixture khi nằm trong file test hoặc thư mục `tests`/`test`:
+            # pytest không thu thập `app/svc.py::test_connection`, nên tham số `db` của nó không
+            # phải fixture. File test đặt tên khác (`tests/perf/micro.py`, chạy bằng
+            # `pytest <đường dẫn>`) vẫn được nhận nhờ điều kiện thư mục.
+            is_test = d.name.startswith("test") and (
+                is_unittest_file(fr.rel_path)
+                or not _TEST_DIRS.isdisjoint(fr.rel_path.split("/")[:-1]))
+            if not (is_test or is_fixture):
                 continue
             for param in d.params:
                 target = self._visible_fixture(fr.rel_path, param)

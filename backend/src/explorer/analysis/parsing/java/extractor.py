@@ -203,15 +203,22 @@ class _Extractor:
                       line=node.start_point[0] + 1, end_line=node.end_point[0] + 1,
                       outer=outer, annotations=_annotations(node, self.data),
                       type_params=type_params)
+        # Bỏ comment xen giữa (`extends /* note */ Base`): nó cũng là con có tên của mệnh đề.
         superclass = node.child_by_field_name("superclass")
-        if superclass is not None and superclass.named_children:
-            sup = superclass.named_children[0]
+        sups = [c for c in superclass.named_children
+                if c.type not in _COMMENTS] if superclass is not None else []
+        if sups:
+            sup = sups[0]
             jt.superclass = erase(_text(sup, self.data))
             jt.super_args[jt.superclass] = self._args(sup, type_params)
         for child in node.children:
             if child.type in ("super_interfaces", "extends_interfaces"):
                 for lst in child.named_children:
+                    if lst.type in _COMMENTS:
+                        continue
                     for t in lst.named_children:
+                        if t.type in _COMMENTS:
+                            continue
                         iface = erase(_text(t, self.data))
                         jt.interfaces.append(iface)
                         jt.super_args[iface] = self._args(t, type_params)
@@ -259,7 +266,7 @@ class _Extractor:
                         jt.field_args[fname] = dlocal.args
                     self._walk(decl.child_by_field_name("value"), jt.qualname, {})
             elif kind in ("static_initializer", "block"):
-                self._walk(member, jt.qualname, {})
+                self._walk(member, jt.qualname, jt.init_locals, jt.type_params)
             elif kind == "enum_body_declarations":
                 self._type_body(member, jt)
             elif kind == "enum_constant":
@@ -486,6 +493,8 @@ class _Extractor:
             return Expr(NAME, _text(n, self.data))
         if kind in ("scoped_identifier", "scoped_type_identifier"):
             parts = [p for p in re.split(r"\s*\.\s*", _text(n, self.data)) if p]
+            if not parts:  # nút rỗng khi file có lỗi cú pháp
+                return Expr(OTHER)
             expr = Expr(NAME, parts[0])
             for part in parts[1:]:
                 expr = Expr(FIELD, part, expr)

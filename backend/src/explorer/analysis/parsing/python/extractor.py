@@ -127,8 +127,13 @@ class _Extractor:
                 self._assign(node.child_by_field_name("left"), scope)
                 self._record_assignment(node, scope)
                 self._record_annotation(node, scope)
-            elif t in ("augmented_assignment", "for_statement"):
+            elif t in ("augmented_assignment", "for_statement", "for_in_clause"):
+                # `for_in_clause`: biến của comprehension `[fn() for fn in cbs]`. Python 3 cho
+                # nó phạm vi riêng; ở đây tính là biến cục bộ của hàm chứa (gần đúng).
                 self._assign(node.child_by_field_name("left"), scope)
+            elif t == "lambda" and scope.kind == "function":
+                # Tham số lambda che tên ở ngoài: `lambda fn: fn()` (gần đúng như trên).
+                scope.locals.update(parameter_names(node.child_by_field_name("parameters")))
             elif t == "as_pattern_target":
                 self._assign(node, scope)
             elif t == "named_expression":

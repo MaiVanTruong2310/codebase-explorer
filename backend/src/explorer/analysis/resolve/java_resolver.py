@@ -42,6 +42,7 @@ from ..parsing.java.model import (
     JavaFile,
     JavaMethod,
     JavaType,
+    Local,
 )
 from .call_resolver import AMBIGUOUS, EXTERNAL, RESOLVED, UNRESOLVED, Resolution
 from .java_library import (
@@ -134,6 +135,12 @@ def method_node_id(file: JavaFile, method: JavaMethod) -> str:
 
 def type_node_id(file: JavaFile, jt: JavaType) -> str:
     return f"{file.rel_path}::{jt.qualname}"
+
+
+def _locals(owner: TypeInfo, method: JavaMethod | None) -> dict[str, Local]:
+    """Biến cục bộ nhìn thấy ở phạm vi lời gọi: của method, hoặc của khối `static {}` / `{}`
+    khi lời gọi nằm ngoài method (phạm vi là type)."""
+    return method.locals if method is not None else owner.type.init_locals
 
 
 def _arity_ok(m: JavaMethod, argc: int) -> bool:
@@ -379,7 +386,7 @@ class JavaResolver:
 
     def _is_variable(self, name: str, owner: TypeInfo, method: JavaMethod | None) -> bool:
         """`name` là biến cục bộ, tham số hoặc field (kể cả khi không biết kiểu)."""
-        if method is not None and name in method.locals:
+        if name in _locals(owner, method):
             return True
         return self.index.field_type(owner, name) is not False
 
@@ -450,6 +457,8 @@ class JavaResolver:
                 if known is not None:
                     return known
                 return Resolution(EXTERNAL, EXTERNAL_CHAIN, external_root=res.external_root)
+            if res.reason == GENERATED_MEMBER and expr.argc == 0:
+                return self._record_accessor_type(expr, file, owner, method)
             if res.kind != RESOLVED or res.callee_id is None:
                 return None
             mi = self.method_by_id.get(res.callee_id)
@@ -458,6 +467,22 @@ class JavaResolver:
             return ix.resolve_generic(mi.method.return_type, mi.method.return_args,
                                       mi.owner.file, mi.owner, "annotation")
         return None
+
+    def _record_accessor_type(self, expr: Expr, file: JavaFile, owner: TypeInfo,
+                              method: JavaMethod | None) -> TypeRef | None:
+        """`o.pet()` với `record Owner(Pet pet)`: accessor do compiler sinh trả về kiểu của
+        thành phần `pet`, để chuỗi `o.pet().getName()` đi tiếp được."""
+        ix = self.index
+        if expr.target is None:
+            record: TypeInfo | None = owner
+        else:
+            base = self.type_of(expr.target, file, owner, method)
+            record = (ix.types.get(base.fqn) if isinstance(base, TypeRef) and base.in_repo
+                      else None)
+        if record is None or expr.name not in record.type.record_components:
+            return None
+        ftype = ix.field_type(record, expr.name)
+        return ftype if isinstance(ftype, TypeRef) else None
 
     def _library_return(self, expr: Expr, file: JavaFile, owner: TypeInfo,
                         method: JavaMethod | None) -> TypeRef | None:
@@ -505,7 +530,7 @@ class JavaResolver:
                    method: JavaMethod | None) -> TypeRef | None:
         """Biến cục bộ hoặc tham số, rồi field, rồi tên type (gọi static)."""
         ix = self.index
-        local = method.locals.get(name) if method is not None else None
+        local = _locals(owner, method).get(name)
         if local is not None:
             if local.type is None:
                 return None
@@ -603,10 +628,11 @@ class JavaResolver:
         TypeRef cho kiểu nguyên thủy."""
         if expr.kind != NAME:
             return None
-        local = method.locals.get(expr.name) if method is not None else None
+        locals_ = _locals(owner, method)
+        local = locals_.get(expr.name)
         if local is not None:
             return local.type if local.type in _BOXED else None
-        if method is not None and expr.name in method.locals:
+        if expr.name in locals_:
             return None
         for a in self.index.ancestors(owner):
             if expr.name in a.type.fields:

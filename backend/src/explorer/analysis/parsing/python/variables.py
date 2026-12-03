@@ -17,8 +17,10 @@ def target_names(node: Node | None) -> list[str]:
         return []
     if node.type == "identifier":
         return [node_text(node)]
+    # `dictionary_splat_pattern`: `**kwargs` (cả `**kwargs: T`).
     if node.type in ("pattern_list", "tuple_pattern", "list_pattern", "list_splat_pattern",
-                     "parenthesized_expression", "tuple", "list", "as_pattern_target"):
+                     "dictionary_splat_pattern", "parenthesized_expression", "tuple", "list",
+                     "as_pattern_target"):
         names: list[str] = []
         for child in node.named_children:
             names.extend(target_names(child))

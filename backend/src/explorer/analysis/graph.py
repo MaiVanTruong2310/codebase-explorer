@@ -83,7 +83,13 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 # 13: Sửa lỗi P2 (mất cạnh): TS receiver trong ngoặc, `namespace A.B`, `paths` bắt mọi tên
 #     quay về package/npm; Java field tĩnh và hằng enum làm receiver; Python lớp cha generic
 #     (`Base[T]`), IMPORTS cho `import a.b.c`; thư mục bỏ qua theo ngôn ngữ lọc ngay khi duyệt.
-PIPELINE_VERSION = "13"
+# 14: Sửa lỗi Medium: Python annotation khi vế phải không rõ kiểu, `**kwargs`/biến
+#     comprehension/tham số lambda là biến cục bộ, fixture chỉ cho test trong file test,
+#     `Outer.inner.run()`; Java comment trong extends, biến khối `static {}`, accessor record,
+#     IMPORTS của `import static X.*`; TS không tự kế thừa, cài đặt qua interface con,
+#     `export default memo(...)`, `extends` mảng, REFERENCES trong bảng route; hash tách dòng
+#     như tree-sitter.
+PIPELINE_VERSION = "14"
 
 PYTHON = "python"
 JAVA = "java"

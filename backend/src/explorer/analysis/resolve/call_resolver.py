@@ -409,6 +409,11 @@ class RepoIndex:
                         _, external = self.class_member(candidate, rest[0])
                         if external and not self._is_repo_class_attr(candidate, rest[0], depth):
                             return Resolution(EXTERNAL, "inherited_external")
+                        # `Outer.inner.run()`: thuộc tính của class có kiểu biết được.
+                        found = self._member(("class", candidate, "scope"), rest, "scope",
+                                             depth + 1)
+                        if found is not None:
+                            return found
                 return Resolution(UNRESOLVED, "scope", reason="unknown_attribute")
             imported = fr.scoped_imports.get(scope, {}).get(root)
             if imported is not None:
@@ -589,21 +594,23 @@ class RepoIndex:
                     if rtyp is not None:
                         via = rtyp[2] if len(rtyp) >= 3 else "assigned"
                         return rtyp[0], rtyp[1], via
-                    return None
-                res = self.resolve_chain(value.shape.chain, fr, scope, depth + 1)
-                if (res.kind == RESOLVED and res.callee_id
-                        and self.defs[res.callee_id].kind == CLASS):
-                    return "class", res.callee_id, "assigned"
-                if res.kind == EXTERNAL and res.via != "builtin":
-                    return "external", res.external_root or res.via, "assigned"
-                return None
+                else:
+                    res = self.resolve_chain(value.shape.chain, fr, scope, depth + 1)
+                    if (res.kind == RESOLVED and res.callee_id
+                            and self.defs[res.callee_id].kind == CLASS):
+                        return "class", res.callee_id, "assigned"
+                    if res.kind == EXTERNAL and res.via != "builtin":
+                        return "external", res.external_root or res.via, "assigned"
 
-            # 2. Type annotation
+            # 2. Type annotation, kể cả khi vế phải không suy được kiểu
+            # (`repo: Repo = get_repo()` với `get_repo` không biết).
             annot = fr.annotations.get(scope, {}).get(name)
             if annot is not None:
                 resolved = self._resolve_type_chain(annot, fr, scope, depth + 1)
                 if resolved is not None:
                     return resolved[0], resolved[1], "annotation"
+            if value is not None:
+                return None  # có phép gán trong phạm vi này: không tìm ra phạm vi ngoài
 
             # 3. Biến cục bộ / tham số không có kiểu che tên ở ngoài
             if self._is_local_variable(name, scope, fr):

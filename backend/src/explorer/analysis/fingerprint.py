@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 
+from .discover.code_reader import source_lines
 from .graph import FILE, Graph
 from .kinds import CLASS, FUNCTION, METHOD
 
@@ -46,5 +47,5 @@ def fingerprint(graph: Graph, sources: Mapping[str, bytes]) -> None:
             continue
         lines = split.get(node.path)
         if lines is None:
-            lines = split[node.path] = data.decode("utf-8", errors="replace").splitlines()
+            lines = split[node.path] = source_lines(data)
         node.body_hash = body_hash(lines, node.line, node.end_line)

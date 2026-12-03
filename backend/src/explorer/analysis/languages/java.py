@@ -112,7 +112,8 @@ def _add_nodes(b: GraphBuilder, jf: JavaFile, test_annotations: frozenset[str]) 
 
 
 def _add_imports(b: GraphBuilder, jf: JavaFile, index: JavaIndex) -> None:
-    targets = [*jf.imports.values(), *jf.static_imports.values()]
+    # `import static p.Util.*` nhắm vào một class cụ thể nên cũng là cạnh file -> file.
+    targets = [*jf.imports.values(), *jf.static_imports.values(), *jf.static_star_imports]
     for fqn in targets:
         info = index.types.get(fqn)
         if info is not None and info.file.rel_path != jf.rel_path:

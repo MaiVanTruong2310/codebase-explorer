@@ -32,10 +32,20 @@ def safe_rel_path(rel_path: str) -> PurePosixPath:
     return rel
 
 
+def source_lines(data: bytes) -> list[str]:
+    """Các dòng của file, tách như tree-sitter đếm dòng: chỉ theo `\\n` (bỏ `\\r` cuối dòng).
+    `str.splitlines()` còn tách ở `\\f`, `\\v`, `\\u2028`... nên lệch số dòng của node."""
+    text = data.decode("utf-8", errors="replace")
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
 def slice_lines(data: bytes, rel_path: str, start: int = 1, end: int | None = None,
                 max_lines: int = MAX_LINES) -> CodeSlice:
     """Cắt dòng `start`..`end` (tính từ 1, gồm cả hai đầu) từ nội dung file `data`."""
-    lines = data.decode("utf-8", errors="replace").splitlines()
+    lines = source_lines(data)
     start = max(start, 1)
     last = len(lines) if end is None else min(end, len(lines))
     truncated = last - start + 1 > max_lines
