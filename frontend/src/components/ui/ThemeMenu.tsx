@@ -115,11 +115,19 @@ interface Props {
   className: string;
   /** Kích thước chấm trên nút. */
   size?: number;
+  /** Hiện chữ "Giao diện" cạnh chấm màu (ẩn khi màn hẹp). */
+  showLabel?: boolean;
   tabIndex?: number;
   "aria-hidden"?: boolean | "true" | "false";
 }
 
-export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaHidden }: Props) {
+export function ThemeMenu({
+  className,
+  size = 18,
+  showLabel = false,
+  tabIndex,
+  "aria-hidden": ariaHidden,
+}: Props) {
   const theme = useThemeStore((s) => s.theme);
   const resolvedTheme = useThemeStore((s) => s.resolvedTheme);
   const palette = useThemeStore((s) => s.palette);
@@ -342,7 +350,7 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
       <button
         ref={triggerRef}
         type="button"
-        className={className}
+        className={showLabel ? `${className} ce-tm-trigger ce-tm-trigger--label` : className}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
@@ -352,6 +360,7 @@ export function ThemeMenu({ className, size = 18, tabIndex, "aria-hidden": ariaH
         onClick={() => (open ? close(false) : setOpen(true))}
       >
         <ThemeDot base={resolvedTheme} palette={palette} size={size} />
+        {showLabel ? <span className="ce-tm-trigger-text">Giao diện</span> : null}
       </button>
       {popup}
     </>

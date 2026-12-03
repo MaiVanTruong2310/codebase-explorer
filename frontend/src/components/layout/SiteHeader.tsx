@@ -143,7 +143,7 @@ export function SiteHeader() {
         </nav>
 
         <div className="site-header-actions">
-          <ThemeMenu className="site-theme-btn" size={17} />
+          <ThemeMenu className="site-theme-btn" size={17} showLabel />
 
           {session ? (
             <>
