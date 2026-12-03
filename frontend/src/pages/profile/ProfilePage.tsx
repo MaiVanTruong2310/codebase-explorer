@@ -469,6 +469,10 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                   </button>
                 ))}
               </div>
+              <p className="ce-text-muted-sm">
+                Thêm Dracula, Nord, Solarized và xem trước tại{" "}
+                <Link to={CONSOLE_PATHS.appearance}>Giao diện</Link>.
+              </p>
             </CardContent>
           </Card>
         </div>

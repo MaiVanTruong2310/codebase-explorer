@@ -1,5 +1,6 @@
 import type { AppRoute } from "./router";
 import { Navigate, ProtectedRoute } from "./router";
+import { ConsoleAppearancePage } from "../features/console/ConsoleAppearancePage";
 import { ConsoleAuditPage } from "../features/console/ConsoleAuditPage";
 import { ConsoleAccessPage } from "../features/console/ConsoleAccessPage";
 import { ConsoleLoginIpsPage } from "../features/console/ConsoleLoginIpsPage";
@@ -174,6 +175,17 @@ export const APP_ROUTES: AppRoute[] = [
           <RequireAdmin>
             <ConsoleMembersPage />
           </RequireAdmin>
+        </ConsoleLayout>
+      </ProtectedRoute>
+    ),
+  },
+  {
+    path: CONSOLE_PATHS.appearance,
+    title: "Giao diện — Codebase Explorer Console",
+    element: (
+      <ProtectedRoute>
+        <ConsoleLayout>
+          <ConsoleAppearancePage />
         </ConsoleLayout>
       </ProtectedRoute>
     ),

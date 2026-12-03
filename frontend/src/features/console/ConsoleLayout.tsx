@@ -86,6 +86,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         icon: <KeyIcon size={16} />,
         tab: "tokens",
       },
+      { to: CONSOLE_PATHS.appearance, label: "Giao diện", icon: <SunIcon size={16} /> },
     ],
   },
   {

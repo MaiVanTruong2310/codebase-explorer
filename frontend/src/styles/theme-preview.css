@@ -1,0 +1,271 @@
+/* Khung xem trước giao diện (features/console/ConsoleAppearancePage). Phần tử .ce-tp mang
+   data-theme / data-palette riêng nên các biến màu bên trong là của giao diện được xem trước,
+   không phải giao diện đang dùng. Chỉ dùng biến màu, không ghi mã màu cứng. */
+
+.ce-tp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+button.ce-tp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.ce-tp-card:hover {
+  border-color: var(--border-strong);
+}
+
+button.ce-tp-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-focus);
+}
+
+.ce-tp-card-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ce-tp-card-label em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.ce-tp-card-desc {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ce-tp {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  font-size: 9px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+.ce-tp--large {
+  font-size: 13px;
+  max-width: 760px;
+}
+
+.ce-tp-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.5em 0.8em;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.ce-tp-dot {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ce-tp-title {
+  font-weight: 600;
+}
+
+.ce-tp-chip {
+  margin-left: auto;
+  padding: 0.1em 0.6em;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+}
+
+.ce-tp-body {
+  display: grid;
+  grid-template-columns: 30% 1fr;
+}
+
+.ce-tp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3em;
+  padding: 0.6em;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.ce-tp-nav {
+  padding: 0.3em 0.5em;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.ce-tp-nav--active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ce-tp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding: 0.7em;
+  min-width: 0;
+}
+
+.ce-tp-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  align-items: center;
+}
+
+.ce-tp-kind {
+  padding: 0.1em 0.6em;
+  border-radius: var(--radius-sm);
+  border: 1px solid currentcolor;
+}
+
+.ce-tp-kind--class {
+  color: var(--kind-class);
+  background: var(--kind-class-bg);
+}
+
+.ce-tp-kind--function {
+  color: var(--kind-function);
+  background: var(--kind-function-bg);
+}
+
+.ce-tp-kind--method {
+  color: var(--kind-method);
+  background: var(--kind-method-bg);
+}
+
+.ce-tp-kind--mcp {
+  color: var(--kind-mcp);
+  background: var(--kind-mcp-bg);
+}
+
+.ce-tp-code {
+  margin: 0;
+  padding: 0.6em 0.7em;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-family: var(--mono);
+  white-space: pre;
+  overflow: hidden;
+}
+
+.ce-tp-k {
+  color: var(--syn-keyword);
+}
+
+.ce-tp-s {
+  color: var(--syn-string);
+}
+
+.ce-tp-n {
+  color: var(--syn-number);
+}
+
+.ce-tp-c {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+
+.ce-tp-f {
+  color: var(--syn-function);
+}
+
+.ce-tp-t {
+  color: var(--syn-type);
+}
+
+.ce-tp-btn {
+  padding: 0.25em 0.9em;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.ce-tp-btn--ghost {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+}
+
+.ce-tp-status {
+  padding: 0.1em 0.6em;
+  border-radius: var(--radius-pill);
+}
+
+.ce-tp-status--ok {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.ce-tp-status--warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.ce-tp-status--bad {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.ce-tp-graph {
+  width: 100%;
+  max-width: 320px;
+}
+
+.ce-tp-edge {
+  stroke-width: 2;
+}
+
+.ce-tp-edge--in {
+  stroke: var(--edge-in);
+}
+
+.ce-tp-edge--out {
+  stroke: var(--edge-out);
+}
+
+.ce-tp-node {
+  stroke-width: 1.5;
+}
+
+.ce-tp-node--a {
+  fill: var(--kind-function-bg);
+  stroke: var(--kind-function);
+}
+
+.ce-tp-node--b {
+  fill: var(--kind-method-bg);
+  stroke: var(--kind-method);
+}
+
+.ce-tp-node--sel {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+
+.ce-tp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
