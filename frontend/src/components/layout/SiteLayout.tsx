@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AssistantWidget } from "../../features/assistant/AssistantWidget";
 import { SiteFooter } from "./SiteFooter";
 import { SiteHeader } from "./SiteHeader";
 
@@ -26,6 +27,7 @@ export function SiteLayout({
         {narrow ? <div className="site-container site-container--narrow">{children}</div> : children}
       </main>
       {!hideFooter ? <SiteFooter /> : null}
+      <AssistantWidget />
     </div>
   );
 }

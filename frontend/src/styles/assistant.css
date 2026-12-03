@@ -1,0 +1,340 @@
+/* Khung chat tư vấn của cáo tuyết (features/assistant/AssistantWidget.tsx). Dùng token màu chung
+ * nên tự theo chế độ sáng/tối. z-index 110: trên nội dung, dưới thanh đầu trang (120). */
+
+.assistant {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 110;
+  font-family: var(--font);
+}
+
+/* ---------- Nút mở và lời gợi ý ---------- */
+
+.assistant-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.assistant-hint {
+  display: flex;
+  align-items: stretch;
+  max-width: 240px;
+  background: var(--surface-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px 14px 4px 14px;
+  box-shadow: 0 8px 24px rgb(20 30 70 / 0.22);
+  animation: assistant-pop 0.25s ease-out;
+}
+
+.assistant-hint-text,
+.assistant-hint-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.assistant-hint-text {
+  padding: 9px 4px 9px 12px;
+  font-size: 13.5px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.assistant-hint-close {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.assistant-hint-close:hover {
+  color: var(--text);
+}
+
+/* ---------- Khung chat ---------- */
+
+.assistant-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(380px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 32px));
+  overflow: hidden;
+  color: var(--text);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 22px 60px rgb(10 20 50 / 0.32);
+  animation: assistant-pop 0.2s ease-out;
+}
+
+.assistant-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--border);
+  /* Nền băng giá nhạt + vài bông tuyết đứng yên. */
+  background:
+    radial-gradient(circle at 12% 28%, rgb(255 255 255 / 0.9) 1.5px, transparent 2.5px),
+    radial-gradient(circle at 46% 70%, rgb(255 255 255 / 0.8) 1.2px, transparent 2.2px),
+    radial-gradient(circle at 63% 22%, rgb(255 255 255 / 0.9) 1.8px, transparent 2.8px),
+    radial-gradient(circle at 88% 64%, rgb(255 255 255 / 0.8) 1.4px, transparent 2.4px),
+    linear-gradient(135deg, var(--accent-soft), var(--surface-2));
+}
+
+.assistant-head-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.assistant-head-text h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.assistant-head-text p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.assistant-close {
+  align-self: flex-start;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.assistant-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* ---------- Danh sách tin nhắn ---------- */
+
+.assistant-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  overflow-y: auto;
+}
+
+.assistant-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.assistant-msg--bot {
+  align-self: flex-start;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.assistant-msg--user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: var(--on-accent);
+  border-bottom-right-radius: 4px;
+}
+
+.assistant-msg a {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.assistant-meta {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.assistant-typing {
+  display: flex;
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.assistant-typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: assistant-dot 1.1s infinite ease-in-out;
+}
+
+.assistant-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.assistant-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+.assistant-error {
+  align-self: stretch;
+  padding: 8px 12px;
+  border: 1px solid var(--danger);
+  border-radius: 10px;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+/* ---------- Gợi ý, ô nhập, ghi chú ---------- */
+
+.assistant-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+
+.assistant-chips button {
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.assistant-chips button:hover {
+  background: var(--hover);
+}
+
+.assistant-form {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.assistant-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+
+.assistant-form input:focus-visible,
+.assistant-chips button:focus-visible,
+.assistant-close:focus-visible,
+.assistant-hint button:focus-visible,
+.assistant-form button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.assistant-form button {
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.assistant-form button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.assistant-form button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.assistant-note {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.assistant-note a {
+  color: var(--accent);
+}
+
+/* ---------- Chuyển động ---------- */
+
+@keyframes assistant-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes assistant-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+
+  40% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-hint,
+  .assistant-panel,
+  .assistant-typing span {
+    animation: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .assistant {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .assistant-panel {
+    width: calc(100vw - 24px);
+    height: min(80dvh, 560px);
+  }
+}

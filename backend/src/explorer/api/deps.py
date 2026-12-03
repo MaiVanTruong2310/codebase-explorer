@@ -12,6 +12,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from ..assistant.llm import Llm
 from ..auth.login_ips import note_access
 from ..auth.policy import enforce_workspace_access
 from ..auth.rate_limit import LoginLimiter, SendLimiter
@@ -189,6 +190,24 @@ def get_send_limiter(request: Request) -> SendLimiter:
 
 
 SendLimitDep = Annotated[SendLimiter, Depends(get_send_limiter)]
+
+
+def get_assistant_limiter(request: Request) -> SendLimiter:
+    """Trần lượt hỏi của trợ lý tư vấn (mỗi IP và toàn hệ thống); xem `Settings.assistant_*`."""
+    limiter: SendLimiter = request.app.state.assistant_limiter
+    return limiter
+
+
+AssistantLimitDep = Annotated[SendLimiter, Depends(get_assistant_limiter)]
+
+
+def get_assistant_llm(request: Request) -> Llm | None:
+    """Bộ gọi AI của trợ lý (assistant/llm.py); None khi chưa có khoá. Test thay bằng bản giả."""
+    llm: Llm | None = request.app.state.assistant_llm
+    return llm
+
+
+AssistantLlmDep = Annotated[Llm | None, Depends(get_assistant_llm)]
 
 
 def get_upstream(request: Request) -> UpstreamCache:

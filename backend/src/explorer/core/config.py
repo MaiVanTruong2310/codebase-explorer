@@ -130,6 +130,21 @@ class Settings(BaseSettings):
     # Để trống thì dùng {app_base_url}/api/auth/google/callback.
     google_oauth_redirect_url: str = ""
 
+    # Trợ lý tư vấn trên trang công khai (assistant/). Khoá DeepSeek chỉ đặt qua biến môi trường
+    # DEEPSEEK_API_KEY, không ghi vào code hay log. Để trống thì trợ lý chỉ trả lời từ bộ câu hỏi
+    # thường gặp, không gọi AI. Tới DeepSeek chỉ gửi câu khách gõ trong khung chat và bảng giá
+    # công khai; không gửi dữ liệu tài khoản, repo hay mã nguồn. Tắt hẳn bằng ASSISTANT_ENABLED.
+    assistant_enabled: bool = True
+    deepseek_api_key: SecretStr = SecretStr("")
+    deepseek_base_url: str = "https://api.deepseek.com"
+    assistant_model: str = "deepseek-flash"
+    assistant_max_output_tokens: int = 500
+    assistant_timeout_seconds: float = 20.0
+    # Trần số lượt hỏi mỗi giờ, đếm trong bộ nhớ một tiến trình: mỗi IP, và toàn hệ thống (để
+    # chi phí không vượt tầm kiểm soát khi bị lạm dụng).
+    assistant_max_per_ip_hour: int = 30
+    assistant_max_total_per_hour: int = 600
+
     @property
     def github_enabled(self) -> bool:
         return bool(self.github_client_id and self.github_client_secret.get_secret_value())
