@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..analysis.discover import RepoTooLargeError
+from ..assistant.llm import make_llm
 from ..auth.dns_verify import doh_resolver
 from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
@@ -34,6 +35,7 @@ from .maintenance_gate import MaintenanceGate
 from .routers import (
     admin_access,
     admin_users,
+    assistant,
     auth,
     contact,
     github,
@@ -91,6 +93,9 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.state.mailer = make_mailer(settings)
     app.state.send_limiter = SendLimiter(settings.email_max_per_target_hour,
                                          settings.email_max_per_ip_hour, 3600)
+    app.state.assistant_limiter = SendLimiter(settings.assistant_max_total_per_hour,
+                                              settings.assistant_max_per_ip_hour, 3600)
+    app.state.assistant_llm = make_llm(settings)
     app.state.upstream = UpstreamCache()
     app.state.dns = doh_resolver(settings.dns_doh_url)  # test thay bằng bản giả
     if settings.dev_auth_fallback and not settings.is_local:
@@ -178,7 +183,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
         return {"status": "ok"}
 
     for module in (auth, mfa, me, notifications, workspaces, tenant, admin_users, admin_access,
-                   repos, nodes, ops, ops_companies, contact, github):
+                   repos, nodes, ops, ops_companies, contact, assistant, github):
         api.include_router(module.router)
     app.include_router(api)
 

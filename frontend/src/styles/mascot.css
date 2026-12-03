@@ -1,0 +1,44 @@
+/* Mascot cáo tuyết (features/mascot/Mascot.tsx). Kích thước và khung hình do component đặt inline. */
+
+.mascot {
+  display: inline-block;
+  flex: none;
+  line-height: 0;
+}
+
+.mascot-sprite {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+  /* Lông trắng dễ chìm trên nền sáng, nên thêm bóng xanh nhạt để tách khỏi nền. */
+  filter: drop-shadow(0 2px 5px rgb(60 90 150 / 0.28));
+  transition: transform 0.18s ease;
+}
+
+.mascot-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 16px;
+}
+
+.mascot-button:hover .mascot-sprite {
+  transform: translateY(-2px) scale(1.04);
+}
+
+.mascot-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-sprite {
+    transition: none;
+  }
+
+  .mascot-button:hover .mascot-sprite {
+    transform: none;
+  }
+}

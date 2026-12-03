@@ -1,0 +1,59 @@
+{
+  "frameWidth": 247,
+  "frameHeight": 251,
+  "columns": 6,
+  "states": {
+    "idle": {
+      "row": 0,
+      "frames": 4,
+      "durationsMs": [
+        800,
+        700,
+        140,
+        700
+      ]
+    },
+    "thinking": {
+      "row": 1,
+      "frames": 6,
+      "durationsMs": [
+        320,
+        300,
+        300,
+        300,
+        300,
+        320
+      ]
+    },
+    "talking": {
+      "row": 2,
+      "frames": 4,
+      "durationsMs": [
+        160,
+        130,
+        160,
+        130
+      ]
+    },
+    "wave": {
+      "row": 3,
+      "frames": 4,
+      "durationsMs": [
+        220,
+        260,
+        260,
+        220
+      ]
+    },
+    "oops": {
+      "row": 4,
+      "frames": 4,
+      "durationsMs": [
+        350,
+        450,
+        450,
+        450
+      ]
+    }
+  }
+}
