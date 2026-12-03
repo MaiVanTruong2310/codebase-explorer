@@ -603,6 +603,7 @@ class _Extractor:
             d = self._def(qual)
             if d is not None and d.line == _line(node):
                 self._heritage(node, d)
+        self._heritage_calls(node, ctx)
         member_ctx = _Ctx(scope=qual if qual else ctx.scope,
                           prefix=f"{qual}." if qual else ctx.prefix,
                           parent=qual if qual else ctx.parent, cls=qual,
@@ -612,6 +613,20 @@ class _Extractor:
         if body is not None:
             self._class_body(body, member_ctx, qual)
         return qual
+
+    def _heritage_calls(self, node: ts.Node, ctx: _Ctx) -> None:
+        """Biểu thức không phải tên kiểu sau `extends` (mixin `PartialType(CreateUserDto)`,
+        `Mixin(Base)`): chạy khi định nghĩa class, nên lời gọi và tên bên trong được ghi cho
+        phạm vi bao ngoài class."""
+        for h in node.named_children:
+            if h.type != "class_heritage":
+                continue
+            for c in h.named_children:
+                if c.type == "implements_clause":
+                    continue
+                value = c.child_by_field_name("value") if c.type == "extends_clause" else c
+                if value is not None and _type_name(value) is None:
+                    self._visit(value, ctx)
 
     def _heritage(self, node: ts.Node, d: TsDef) -> None:
         for h in node.named_children:
@@ -706,7 +721,9 @@ class _Extractor:
             self._add_def(parts[i - 1], F_NAMESPACE, node, ctx, register=False,
                           qualname=ctx.prefix + outer)
             self.namespaces.append(ctx.prefix + outer)
-        self._add_def(full, F_NAMESPACE, node, ctx, register=False, qualname=qual)
+        # Tên là phần cuối (`B` của `A.B`): `_merge_namespaces` so `qualname` với
+        # `<owner>.<name>` để gắn `prop` khi `A` là hàm.
+        self._add_def(parts[-1], F_NAMESPACE, node, ctx, register=False, qualname=qual)
         self.namespaces.append(qual)
         inner = replace(ctx, prefix=f"{qual}.", frames=(*ctx.frames, _Frame()),
                         module_level=False)
@@ -745,6 +762,8 @@ class _Extractor:
         _pattern_names(name_node, names)
         frame = ctx.frames[-1]
         frame.locals |= names
+        if name_node.type != "identifier":
+            self._pattern_defaults(name_node, ctx)
         typed: tuple[str, str] | None = None
         if name_node.type == "identifier":
             annotated = type_text(node.child_by_field_name("type"))
@@ -755,6 +774,22 @@ class _Extractor:
             frame.set_origin(n, root)
         if value is not None:
             self._visit(value, ctx)
+
+    def _pattern_defaults(self, pattern: ts.Node, ctx: _Ctx) -> None:
+        """Giá trị mặc định trong mẫu destructuring (`const { h = defaultH, p = getPort() } =
+        cfg`): biểu thức này chạy khi gán, nên lời gọi và tên trong đó vẫn được ghi."""
+        stack = [pattern]
+        while stack:
+            n = stack.pop()
+            if n.type in ("assignment_pattern", "object_assignment_pattern"):
+                right = n.child_by_field_name("right")
+                if right is not None:
+                    self._visit(right, ctx)
+                left = n.child_by_field_name("left")
+                if left is not None:
+                    stack.append(left)
+            elif n.type in ("object_pattern", "array_pattern", "pair_pattern", "rest_pattern"):
+                stack.extend(n.named_children)
 
     def _require(self, name_node: ts.Node, value: ts.Node, ctx: _Ctx) -> bool:
         """`const x = require("m")`, `const { a, b: c } = require("m")`."""
@@ -1087,10 +1122,11 @@ class _Extractor:
                         if name and exported:
                             exports.append(TsExport(exported, local=name))
             elif any(c.type == "=" for c in node.children) and node.named_children:
-                # `export = X` của TS: giống `module.exports = X` (T11).
+                # `export = X` của TS: giống `module.exports = X` (T11), kể cả object
+                # (`export = { parse, format }`) và `export = require("./core")`.
                 target = _unparen(node.named_children[-1])
-                if target is not None and target.type == "identifier":
-                    exports.append(TsExport(MODULE_EXPORTS, local=_text(target)))
+                if target is not None and ctx.frames[-1] is self.module:
+                    self._module_export(target, node, ctx, None)
                 else:
                     self._children(node, ctx)
             else:  # dạng khác: chỉ lấy lời gọi bên trong
@@ -1249,6 +1285,9 @@ class _Extractor:
             path = _member_path(first)
             if path:
                 self._record(first, CALL, path, path[-1], replace(ctx, scope=qual))
+            else:
+                # `beforeEach(createFixture(db))`: lời gọi factory chạy khi đăng ký hook.
+                self._visit(first, replace(ctx, scope=qual))
 
     def _chained_args(self, fn: ts.Node, ctx: _Ctx) -> None:
         """Đối số của các lời gọi trong phần được gọi: `it.each(getCases())(...)`,

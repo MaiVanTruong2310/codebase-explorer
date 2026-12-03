@@ -23,7 +23,8 @@ tham số, kiểu trả về, ép kiểu), `assigned` (`var x = new Foo()`, `new
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from ..parsing.java.model import (
@@ -137,10 +138,7 @@ def type_node_id(file: JavaFile, jt: JavaType) -> str:
     return f"{file.rel_path}::{jt.qualname}"
 
 
-def _locals(owner: TypeInfo, method: JavaMethod | None) -> dict[str, Local]:
-    """Biến cục bộ nhìn thấy ở phạm vi lời gọi: của method, hoặc của khối `static {}` / `{}`
-    khi lời gọi nằm ngoài method (phạm vi là type)."""
-    return method.locals if method is not None else owner.type.init_locals
+_NO_LOCALS: dict[str, Local] = {}
 
 
 def _arity_ok(m: JavaMethod, argc: int) -> bool:
@@ -204,35 +202,85 @@ def _compatible(param: str, arg: ArgType | None, type_params: frozenset[str],
     return p not in _FINAL and p not in _BOXED
 
 
+def _shared_dirs(a: str, b: str) -> int:
+    """Số thư mục đầu chung của hai đường dẫn tương đối."""
+    n = 0
+    for x, y in zip(a.split("/")[:-1], b.split("/")[:-1], strict=False):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+class _TypeTable(Mapping[str, TypeInfo]):
+    """Bảng FQN -> TypeInfo giữ mọi type trùng FQN (ví dụ hai module Maven cùng có
+    `com.x.App`). Tra theo FQN trả về bản gần file đang xét nhất (`near`, nhiều thư mục đầu
+    chung nhất), hoà thì lấy bản gặp trước, giống cách mỗi module tự biên dịch."""
+
+    def __init__(self) -> None:
+        self._all: dict[str, list[TypeInfo]] = {}
+        self.near: str | None = None
+
+    def add(self, info: TypeInfo) -> None:
+        self._all.setdefault(info.fqn, []).append(info)
+
+    def __getitem__(self, fqn: str) -> TypeInfo:
+        found = self._all[fqn]
+        if len(found) == 1 or self.near is None:
+            return found[0]
+        near = self.near
+        return max(found, key=lambda t: _shared_dirs(t.file.rel_path, near))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._all)
+
+    def __len__(self) -> int:
+        return len(self._all)
+
+    def everything(self) -> Iterator[TypeInfo]:
+        """Mọi type, kể cả các bản trùng FQN."""
+        for infos in self._all.values():
+            yield from infos
+
+
 class JavaIndex:
-    """Index toàn repo theo tên đầy đủ (FQN) và theo package. Type trùng FQN (ví dụ hai module
-    Maven cùng có `com.x.App`) thì giữ type gặp trước."""
+    """Index toàn repo theo tên đầy đủ (FQN) và theo package. Type trùng FQN vẫn được index
+    đủ (scope, method, kế thừa); tra theo FQN thì ưu tiên bản gần file đang resolve
+    (`_TypeTable`)."""
 
     def __init__(self, files: list[JavaFile]) -> None:
-        self.types: dict[str, TypeInfo] = {}
+        self.types = _TypeTable()
         self.packages: set[str] = set()
+        # Khoá theo node_id, không theo FQN, vì FQN có thể trùng.
         self._supertypes: dict[str, tuple[list[TypeInfo], list[TypeRef]]] = {}
         self._methods: dict[tuple[str, str], list[MethodInfo]] = {}
         self.scopes: dict[tuple[str, str], tuple[TypeInfo, JavaMethod | None]] = {}
         for jf in files:
             self.packages.add(jf.package)
+            by_qualname: dict[str, TypeInfo] = {}
             for jt in jf.types:
-                fqn = type_fqn(jf, jt.qualname)
-                self.types.setdefault(fqn, TypeInfo(fqn, jf, jt, type_node_id(jf, jt)))
-        for jf in files:
-            by_qualname = {jt.qualname: self.types.get(type_fqn(jf, jt.qualname))
-                           for jt in jf.types}
-            for jt in jf.types:
-                info = by_qualname[jt.qualname]
-                if info is not None and info.file is jf:
-                    self.scopes[(jf.rel_path, jt.qualname)] = (info, None)
+                if jt.qualname in by_qualname:
+                    continue
+                info = TypeInfo(type_fqn(jf, jt.qualname), jf, jt, type_node_id(jf, jt))
+                by_qualname[jt.qualname] = info
+                self.types.add(info)
+                self.scopes[(jf.rel_path, jt.qualname)] = (info, None)
             for m in jf.methods:
                 owner = by_qualname.get(m.owner)
-                if owner is None or owner.file is not jf:
+                if owner is None:
                     continue
                 owner.methods.setdefault(m.name, []).append(
                     MethodInfo(m, owner, method_node_id(jf, m)))
                 self.scopes[(jf.rel_path, m.qualname)] = (owner, m)
+
+    @contextmanager
+    def near(self, file: JavaFile) -> Iterator[None]:
+        """Trong khối này, tra type theo FQN ưu tiên bản gần `file` nhất."""
+        saved, self.types.near = self.types.near, file.rel_path
+        try:
+            yield
+        finally:
+            self.types.near = saved
 
     # --- type ---
 
@@ -299,41 +347,48 @@ class JavaIndex:
     def _outer(self, t: TypeInfo) -> TypeInfo | None:
         if t.type.outer is None:
             return None
-        return self.types.get(type_fqn(t.file, t.type.outer))
+        with self.near(t.file):
+            return self.types.get(type_fqn(t.file, t.type.outer))
 
     def supertypes(self, t: TypeInfo) -> tuple[list[TypeInfo], list[TypeRef]]:
         """Lớp cha và interface trực tiếp: (trong repo, ngoài repo). Lớp cha ngầm định
         `java.lang.Object` không được tính."""
-        cached = self._supertypes.get(t.fqn)
+        cached = self._supertypes.get(t.node_id)
         if cached is not None:
             return cached
+        with self.near(t.file):
+            found = self._supertypes_of(t)
+        self._supertypes[t.node_id] = found
+        return found
+
+    def _supertypes_of(self, t: TypeInfo) -> tuple[list[TypeInfo], list[TypeRef]]:
         inside: list[TypeInfo] = []
         outside: list[TypeRef] = []
         names = ([t.type.superclass] if t.type.superclass else []) + t.type.interfaces
         outer = self._outer(t)
         for n in names:
             ref = self.resolve_type(n, t.file, outer)
-            if ref is not None and ref.in_repo and ref.fqn in self.types and ref.fqn != t.fqn:
-                inside.append(self.types[ref.fqn])
+            sup = self.types.get(ref.fqn) if ref is not None and ref.in_repo else None
+            if sup is not None and sup is not t:
+                inside.append(sup)
             else:
                 outside.append(ref or TypeRef(n, False, "annotation"))
         if t.type.kind == "enum":
             outside.append(TypeRef("java.lang.Enum", False, "builtin"))
         elif t.type.kind == "record":
             outside.append(TypeRef("java.lang.Record", False, "builtin"))
-        self._supertypes[t.fqn] = (inside, outside)
         return inside, outside
 
     def ancestors(self, t: TypeInfo) -> Iterator[TypeInfo]:
         """Type và mọi tổ tiên trong repo, theo chiều rộng, không lặp."""
-        seen = {t.fqn}
+        seen = {t.node_id}
         queue = [t]
         while queue:
             current = queue.pop(0)
             yield current
             for sup in self.supertypes(current)[0]:
-                if sup.fqn not in seen:
-                    seen.add(sup.fqn)
+                if sup.node_id not in seen:
+                    seen.add(sup.node_id)
                     queue.append(sup)
 
     def external_ancestor(self, t: TypeInfo) -> TypeRef | None:
@@ -347,7 +402,7 @@ class JavaIndex:
     def methods_named(self, t: TypeInfo, name: str) -> list[MethodInfo]:
         """Method tên `name` của type và tổ tiên trong repo. Method ghi đè (cùng chữ ký) chỉ
         lấy bản gần nhất."""
-        cached = self._methods.get((t.fqn, name))
+        cached = self._methods.get((t.node_id, name))
         if cached is not None:
             return cached
         out: list[MethodInfo] = []
@@ -358,7 +413,7 @@ class JavaIndex:
                 if sig not in seen:
                     seen.add(sig)
                     out.append(mi)
-        self._methods[(t.fqn, name)] = out
+        self._methods[(t.node_id, name)] = out
         return out
 
     def field_type(self, t: TypeInfo, name: str) -> TypeRef | None | bool:
@@ -379,22 +434,38 @@ class JavaResolver:
     def __init__(self, index: JavaIndex) -> None:
         self.index = index
         self.method_by_id: dict[str, MethodInfo] = {
-            mi.node_id: mi for t in index.types.values()
+            mi.node_id: mi for t in index.types.everything()
             for overloads in t.methods.values() for mi in overloads}
         # Đối số của lời gọi đang resolve (đặt trong `resolve`), để `_pick` lọc overload.
         self._args: tuple[tuple[Expr, ...], JavaFile, TypeInfo, JavaMethod | None] | None = None
+        # Lời gọi đang resolve nằm trong khối `static {}` / `{}` (đặt trong `resolve`).
+        self._in_init_block = False
+
+    def _locals(self, owner: TypeInfo, method: JavaMethod | None) -> dict[str, Local]:
+        """Biến cục bộ nhìn thấy ở phạm vi lời gọi: của method; của khối `static {}` / `{}`
+        nếu lời gọi nằm trong khối đó; còn lời gọi trong giá trị khởi tạo field thì không có
+        biến cục bộ nào (biến của khối khởi tạo không được che field)."""
+        if method is not None:
+            return method.locals
+        return owner.type.init_locals if self._in_init_block else _NO_LOCALS
 
     def _is_variable(self, name: str, owner: TypeInfo, method: JavaMethod | None) -> bool:
         """`name` là biến cục bộ, tham số hoặc field (kể cả khi không biết kiểu)."""
-        if name in _locals(owner, method):
+        if name in self._locals(owner, method):
             return True
         return self.index.field_type(owner, name) is not False
 
     # --- kiểu của biểu thức receiver ---
 
     def _head_in_repo(self, dotted: str, file: JavaFile, owner: TypeInfo) -> bool:
-        head = self.index.resolve_type(dotted.split(".", 1)[0], file, owner)
-        return head is not None and head.in_repo
+        """Một tiền tố của `dotted` là type trong repo: `Order.HELPER` hoặc viết đủ tên
+        `com.app.Order.HELPER` (tiền tố `com`, `com.app` không phải type)."""
+        parts = dotted.split(".")
+        for i in range(1, len(parts)):
+            head = self.index.resolve_type(".".join(parts[:i]), file, owner)
+            if head is not None and head.in_repo:
+                return True
+        return False
 
     def type_of(self, expr: Expr, file: JavaFile, owner: TypeInfo,
                 method: JavaMethod | None) -> TypeRef | Resolution | None:
@@ -473,8 +544,12 @@ class JavaResolver:
         """`o.pet()` với `record Owner(Pet pet)`: accessor do compiler sinh trả về kiểu của
         thành phần `pet`, để chuỗi `o.pet().getName()` đi tiếp được."""
         ix = self.index
+        record: TypeInfo | None
         if expr.target is None:
-            record: TypeInfo | None = owner
+            # Gọi không qualifier: record bao gần nhất có thành phần này.
+            record = owner
+            while record is not None and expr.name not in record.type.record_components:
+                record = ix._outer(record)
         else:
             base = self.type_of(expr.target, file, owner, method)
             record = (ix.types.get(base.fqn) if isinstance(base, TypeRef) and base.in_repo
@@ -530,7 +605,7 @@ class JavaResolver:
                    method: JavaMethod | None) -> TypeRef | None:
         """Biến cục bộ hoặc tham số, rồi field, rồi tên type (gọi static)."""
         ix = self.index
-        local = _locals(owner, method).get(name)
+        local = self._locals(owner, method).get(name)
         if local is not None:
             if local.type is None:
                 return None
@@ -543,6 +618,14 @@ class JavaResolver:
     # --- lời gọi ---
 
     def resolve(self, call: JavaCall, file: JavaFile) -> Resolution:
+        self._in_init_block = call.init_block
+        try:
+            with self.index.near(file):
+                return self._resolve(call, file)
+        finally:
+            self._in_init_block = False
+
+    def _resolve(self, call: JavaCall, file: JavaFile) -> Resolution:
         scope = self.index.scopes.get((file.rel_path, call.scope))
         if scope is None:
             return Resolution(UNRESOLVED, "", reason=UNKNOWN_NAME)
@@ -628,7 +711,7 @@ class JavaResolver:
         TypeRef cho kiểu nguyên thủy."""
         if expr.kind != NAME:
             return None
-        locals_ = _locals(owner, method)
+        locals_ = self._locals(owner, method)
         local = locals_.get(expr.name)
         if local is not None:
             return local.type if local.type in _BOXED else None
@@ -732,6 +815,10 @@ class JavaResolver:
         while t is not None:
             if ix.methods_named(t, name):
                 return self._on_type(t, name, argc, "self")
+            if argc == 0 and name in t.type.record_components:
+                # `pet()` trong `record Owner(Pet pet)`: accessor do compiler sinh, không phải
+                # method của `java.lang.Record`; `type_of` đi tiếp qua kiểu của thành phần.
+                return Resolution(UNRESOLVED, "self", reason=GENERATED_MEMBER)
             t = ix._outer(t)
         static_owner = file.static_imports.get(name)
         if static_owner is not None:
@@ -763,6 +850,11 @@ class JavaResolver:
     def resolve_reference(self, receiver: Expr, name: str, file: JavaFile,
                           scope: str) -> str | None:
         """Node method được tham chiếu, chỉ khi type có đúng một method tên đó."""
+        with self.index.near(file):
+            return self._reference(receiver, name, file, scope)
+
+    def _reference(self, receiver: Expr, name: str, file: JavaFile,
+                   scope: str) -> str | None:
         found = self.index.scopes.get((file.rel_path, scope))
         if found is None:
             return None

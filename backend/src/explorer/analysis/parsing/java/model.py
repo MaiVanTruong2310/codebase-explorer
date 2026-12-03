@@ -107,6 +107,9 @@ class JavaCall:
     args: tuple[Expr, ...] = ()
     # Lời gọi nằm trong class ẩn danh `new T() {...}`: kiểu T, để `m()` tìm method của T trước.
     anonymous_base: str | None = None
+    # Lời gọi nằm trong khối khởi tạo `static {}` / `{}` (scope là type): chỉ lời gọi này mới
+    # thấy biến cục bộ của khối (`JavaType.init_locals`).
+    init_block: bool = False
 
 
 @dataclass(frozen=True, slots=True)
