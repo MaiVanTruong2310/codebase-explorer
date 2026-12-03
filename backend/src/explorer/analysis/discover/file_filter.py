@@ -40,10 +40,12 @@ def _describe(extensions: Collection[str]) -> str:
 
 def list_source_files(root: Path, extensions: Collection[str],
                       limits: ScanLimits | None = None,
-                      is_config: Callable[[str], bool] | None = None) -> FileListing:
+                      is_config: Callable[[str], bool] | None = None,
+                      accept: Callable[[str], bool] | None = None) -> FileListing:
     """Duyệt repo theo thứ tự ổn định, lấy file có đuôi trong `extensions` (gồm dấu chấm,
     ví dụ `.py`), bỏ qua thư mục trong SKIP_DIRS. File có tên mà `is_config` nhận được đưa vào
-    `configs`.
+    `configs`. `accept(rel_path)` trả False thì bỏ file trước khi đếm vào giới hạn (ví dụ file
+    `.js` trong `.next/`, thư mục chỉ bỏ qua với một ngôn ngữ).
 
     Không đi theo symlink (cả thư mục lẫn file) để không đọc ra ngoài repo. Giới hạn số file
     tính chung cho mọi ngôn ngữ; file cấu hình có trần riêng, và tổng dung lượng cả hai loại
@@ -61,6 +63,8 @@ def list_source_files(root: Path, extensions: Collection[str],
                 continue
             path = Path(dirpath) / fname
             rel = path.relative_to(root).as_posix()
+            if accept is not None and not accept(rel):
+                continue
             if path.is_symlink():
                 out.skipped_symlinks.append(rel)
                 continue

@@ -17,15 +17,26 @@ def analyze(root: Path, name: str | None = None, limits: ScanLimits | None = Non
     if not root.is_dir():
         raise NotADirectoryError(f"không phải thư mục: {root.name}")
     extensions = sorted({ext for lang in languages for ext in lang.extensions})
+
+    def owner(rel_path: str) -> Language | None:
+        """Ngôn ngữ của file, None nếu file nằm trong thư mục ngôn ngữ đó bỏ qua (`target/`
+        với Java, `.next/` với TS)."""
+        lang = language_for(rel_path, languages) or config_language(
+            rel_path.rsplit("/", 1)[-1], languages)
+        if lang is None or lang.skip_dirs.intersection(rel_path.split("/")[:-1]):
+            return None
+        return lang
+
+    # Lọc ngay khi duyệt: file build không bị tính vào giới hạn số file và dung lượng.
     listing = list_source_files(
         root, extensions, limits,
-        is_config=lambda fname: config_language(fname, languages) is not None)
+        is_config=lambda fname: config_language(fname, languages) is not None,
+        accept=lambda rel: owner(rel) is not None)
     by_language: dict[str, list[SourceText]] = {lang.name: [] for lang in languages}
     unreadable: list[str] = []
     for sf in [*listing.files, *listing.configs]:
-        lang = language_for(sf.rel_path, languages) or config_language(
-            sf.rel_path.rsplit("/", 1)[-1], languages)
-        if lang is None or lang.skip_dirs.intersection(sf.rel_path.split("/")[:-1]):
+        lang = owner(sf.rel_path)
+        if lang is None:
             continue
         try:
             data = sf.path.read_bytes()

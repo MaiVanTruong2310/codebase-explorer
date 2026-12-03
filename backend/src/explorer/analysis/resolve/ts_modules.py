@@ -314,7 +314,11 @@ class ModuleResolver:
                 found = self._try(base) if base is not None else None
                 if found:
                     return ModuleTarget(IN_REPO, found)
-            return ModuleTarget(MISSING)
+            if best[0] > 0:
+                return ModuleTarget(MISSING)
+            # Pattern bắt mọi tên (`"*": ["src/*"]`) mà không có file: như TypeScript, quay về
+            # cách resolve thường (package của workspace, rồi npm). Alias có tiền tố (`@/*`) mà
+            # không thấy file vẫn là MISSING, để lộ ra alias hỏng.
         if options.base_url is not None:
             base = _join(options.base_url, spec)
             found = self._try(base) if base is not None else None

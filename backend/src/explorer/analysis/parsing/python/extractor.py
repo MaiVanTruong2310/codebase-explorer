@@ -163,7 +163,14 @@ class _Extractor:
             supers = node.child_by_field_name("superclasses")
             if supers is not None:
                 for arg in supers.named_children:
-                    chain = dotted_chain(arg)
+                    if arg.type == "subscript":
+                        # `BaseRepo[User]`: lớp cha là `BaseRepo`. `Generic[T]` không có
+                        # method nào, bỏ qua để không biến lời gọi chưa biết thành external.
+                        chain = dotted_chain(arg.child_by_field_name("value"))
+                        if chain is not None and chain[-1] == "Generic":
+                            continue
+                    else:
+                        chain = dotted_chain(arg)
                     if chain is not None:
                         bases.append(chain)
                 # Biểu thức trong danh sách lớp cha được tính ở phạm vi ngoài.
@@ -259,6 +266,7 @@ class _Extractor:
             self.r.imports.update(bindings.names)
         if bindings.star is not None:
             self.r.star_imports.append(bindings.star)
+        self.r.imported_modules.extend(bindings.modules)
 
 
 def extract(tree: Tree, rel_path: str, data: bytes) -> FileResult:

@@ -263,10 +263,14 @@ _LITERAL_VALUES = {**_LITERAL_TYPES, "array": "Array", "regex": "RegExp"}
 
 def _assigned_type(value: ts.Node | None) -> tuple[str, str] | None:
     """Kiểu của giá trị gán: `new A()` -> (A, assigned); `x as A` -> (A, annotation)."""
+    # `(x as A).m()`, `(new A()).m()`: TS bắt buộc ngoặc khi gọi method trên các biểu thức này.
+    value = _unparen(value)
     if value is None:
         return None
     if value.type == "await_expression" and value.named_children:
-        value = value.named_children[0]
+        value = _unparen(value.named_children[0])
+        if value is None:
+            return None
     if value.type == "new_expression":
         ctor = value.child_by_field_name("constructor")
         path = _member_path(ctor) if ctor is not None else None
@@ -695,6 +699,13 @@ class _Extractor:
         head = full.split(".")[0]
         qual = ctx.prefix + full
         ctx.frames[-1].defs.setdefault(head, ctx.prefix + head)
+        # `namespace A.B.C`: cần cả namespace trung gian `A`, `A.B` để `A.B.f()` đi được từng bước.
+        parts = full.split(".")
+        for i in range(1, len(parts)):
+            outer = ".".join(parts[:i])
+            self._add_def(parts[i - 1], F_NAMESPACE, node, ctx, register=False,
+                          qualname=ctx.prefix + outer)
+            self.namespaces.append(ctx.prefix + outer)
         self._add_def(full, F_NAMESPACE, node, ctx, register=False, qualname=qual)
         self.namespaces.append(qual)
         inner = replace(ctx, prefix=f"{qual}.", frames=(*ctx.frames, _Frame()),

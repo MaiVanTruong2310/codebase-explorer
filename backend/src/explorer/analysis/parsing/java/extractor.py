@@ -263,6 +263,11 @@ class _Extractor:
             elif kind == "enum_body_declarations":
                 self._type_body(member, jt)
             elif kind == "enum_constant":
+                # Hằng enum là field tĩnh có kiểu là chính enum: `Color.RED.toHex()`.
+                cname = _text(member.child_by_field_name("name"), self.data)
+                if cname:
+                    jt.fields[cname] = jt.name
+                    jt.field_args[cname] = ()
                 # Thân riêng của hằng enum giống class ẩn danh: tính cho type enum.
                 self._walk(member.child_by_field_name("arguments"), jt.qualname, {})
                 self._walk(member.child_by_field_name("body"), jt.qualname, {})

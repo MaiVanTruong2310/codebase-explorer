@@ -94,6 +94,8 @@ class ImportBindings:
     # tên cục bộ -> tên đầy đủ tuyệt đối, ví dụ {"np": "numpy", "Flask": "flask.app.Flask"}
     names: dict[str, str] = field(default_factory=dict)
     star: str | None = None  # module của `from x import *`
+    # `import a.b.c` (không `as`): chỉ gắn tên `a`, nhưng file `a/b/c.py` vẫn được import.
+    modules: list[str] = field(default_factory=list)
 
 
 def dotted_chain(node: Node | None) -> tuple[str, ...] | None:
@@ -171,6 +173,8 @@ def read_import(node: Node, module_id: str, is_package: bool) -> ImportBindings:
             else:
                 local = node_text(item).split(".")[0]
                 target = local  # `import a.b` chỉ gắn tên `a`
+                if node_text(item) != local:
+                    out.modules.append(node_text(item))
             out.names[local] = target
         return out
 

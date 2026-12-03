@@ -80,7 +80,10 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     private không OVERRIDES, `T...` cùng chữ ký `T[]`, khai báo mảng kiểu C (`String x[]`);
 #     TS `before()`/`after()` không đối số hoặc trong bài test không phải hook,
 #     `beforeEach(fn)` và `it.each(getCases())` có lời gọi.
-PIPELINE_VERSION = "12"
+# 13: Sửa lỗi P2 (mất cạnh): TS receiver trong ngoặc, `namespace A.B`, `paths` bắt mọi tên
+#     quay về package/npm; Java field tĩnh và hằng enum làm receiver; Python lớp cha generic
+#     (`Base[T]`), IMPORTS cho `import a.b.c`; thư mục bỏ qua theo ngôn ngữ lọc ngay khi duyệt.
+PIPELINE_VERSION = "13"
 
 PYTHON = "python"
 JAVA = "java"

@@ -385,6 +385,10 @@ class JavaResolver:
 
     # --- kiểu của biểu thức receiver ---
 
+    def _head_in_repo(self, dotted: str, file: JavaFile, owner: TypeInfo) -> bool:
+        head = self.index.resolve_type(dotted.split(".", 1)[0], file, owner)
+        return head is not None and head.in_repo
+
     def type_of(self, expr: Expr, file: JavaFile, owner: TypeInfo,
                 method: JavaMethod | None) -> TypeRef | Resolution | None:
         """TypeRef nếu biết kiểu, Resolution EXTERNAL nếu biểu thức nằm trên chuỗi gọi ra ngoài
@@ -408,7 +412,10 @@ class JavaResolver:
                                                             method):
                 # `Outer.Inner`, `java.util.Collections`: tên type, không phải biến.
                 ref = ix.resolve_type(dotted, file, owner)
-                if ref is not None:
+                # `Order.HELPER`: `Order` là type trong repo nhưng không có type lồng `HELPER`,
+                # nên đây là field tĩnh (hoặc hằng enum); đi xuống phần tra field bên dưới.
+                if ref is not None and (ref.in_repo or not self._head_in_repo(dotted, file,
+                                                                              owner)):
                     return ref
             assert expr.target is not None
             base = self.type_of(expr.target, file, owner, method)
