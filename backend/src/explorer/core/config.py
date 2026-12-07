@@ -145,6 +145,27 @@ class Settings(BaseSettings):
     assistant_max_per_ip_hour: int = 30
     assistant_max_total_per_hour: int = 600
 
+    # MCP connector cho Claude (docs/design/mcp-server.md). Endpoint `/api/mcp` và OAuth ở
+    # `/api/oauth/*`, `/.well-known/*`; địa chỉ công khai lấy theo `app_base_url` (giao diện
+    # chuyển tiếp `/api` và `/.well-known` tới backend). Tắt thì các route này trả 404.
+    mcp_enabled: bool = True
+    mcp_access_token_minutes: int = 60
+    mcp_refresh_token_days: int = 30
+    mcp_code_minutes: int = 5
+    # Trần số client đăng ký qua DCR mỗi giờ (mỗi IP): Claude đăng ký client mới ở mỗi lần
+    # kết nối nên con số này cần rộng, nhưng phải có trần để không bị làm đầy bảng.
+    mcp_register_max_per_ip_hour: int = 30
+
+    @property
+    def mcp_resource_url(self) -> str:
+        """URL của MCP server như người dùng nhập vào Claude; cũng là `resource` trong metadata."""
+        return f"{self.app_base_url.rstrip('/')}/api/mcp"
+
+    @property
+    def mcp_issuer(self) -> str:
+        """Issuer của authorization server (RFC 8414): gốc của địa chỉ công khai."""
+        return self.app_base_url.rstrip("/")
+
     @property
     def github_enabled(self) -> bool:
         return bool(self.github_client_id and self.github_client_secret.get_secret_value())

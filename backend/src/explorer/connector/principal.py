@@ -1,0 +1,70 @@
+"""Người gọi MCP: từ access token ra một người trong một workspace, kiểm lại quyền ở mỗi request.
+
+Token chỉ ghi "ai, workspace nào, scope nào" lúc cấp. Mọi thứ có thể đổi sau đó đều kiểm lại
+như phiên web (api/deps.py::get_principal): tài khoản còn hoạt động và không phải đổi mật khẩu
+tạm, membership còn hiệu lực (bị khoá hay bị gỡ khỏi workspace thì mất quyền ngay), chính sách
+Enterprise (hợp đồng, MFA), hạn gói. Quyền xem từng repo do `tenancy.open_repo` kiểm khi gọi tool.
+
+Không có tài khoản test thay cho token: thiếu hoặc sai token luôn là 401, kể cả khi chạy cục bộ
+với `dev_auth_fallback`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from ..auth.policy import enforce_workspace_access
+from ..auth.sessions import now
+from ..auth.workspaces import active_membership
+from ..billing.contracts import limits_for
+from ..billing.period import expire_if_due
+from ..core.plans import PlanLimits
+from ..store.models import User
+from ..tenancy import TenantContext
+from .oauth_store import resolve_access
+
+
+class McpAuthError(Exception):
+    """Token thiếu, sai, hết hạn, hoặc người dùng không còn quyền trong workspace: 401 để
+    Claude làm mới token hoặc đăng nhập lại. `description` chỉ dùng cho header
+    `WWW-Authenticate`, không lộ chi tiết tài khoản."""
+
+    def __init__(self, description: str) -> None:
+        super().__init__(description)
+        self.description = description
+
+
+@dataclass(frozen=True, slots=True)
+class McpPrincipal:
+    context: TenantContext
+    plan: PlanLimits
+    scopes: frozenset[str]
+    tenant_name: str
+
+
+def authenticate(db: Session, token: str) -> McpPrincipal:
+    row = resolve_access(db, token)
+    if row is None:
+        raise McpAuthError("token không hợp lệ hoặc đã hết hạn")
+    user = db.get(User, row.user_id)
+    if user is None or not user.is_active or user.must_change_password:
+        raise McpAuthError("tài khoản không dùng được")
+    current = active_membership(db, row.tenant_id, row.user_id)
+    if current is None:
+        raise McpAuthError("không còn quyền trong workspace này")
+    t = now()
+    try:
+        # Phiên web (`AuthSession`) không có ở đây: hạn phiên theo chính sách công ty không áp
+        # cho token, token có hạn riêng ngắn hơn (mcp_access_token_minutes).
+        enforce_workspace_access(db, current.tenant, user, None, t)
+    except HTTPException as exc:
+        raise McpAuthError(str(exc.detail)) from exc
+    if expire_if_due(db, current.tenant, t):
+        db.commit()
+    return McpPrincipal(context=TenantContext.of(current.membership),
+                        plan=limits_for(db, current.tenant),
+                        scopes=frozenset(row.scope.split()),
+                        tenant_name=current.tenant.name)

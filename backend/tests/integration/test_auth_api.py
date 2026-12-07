@@ -11,7 +11,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+# TestClient của Starlette dùng httpx2 khi gói này có mặt (SDK mcp kéo theo), nên phản
+# hồi của nó là httpx2.Response; httpx vẫn dùng cho MockTransport và URL.
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -390,7 +393,7 @@ def github(app_factory: Callable[[], TestClient]) -> Iterator[FakeGitHub]:
     app.dependency_overrides.clear()
 
 
-def github_flow(c: TestClient, code: str, **start: str) -> httpx.Response:
+def github_flow(c: TestClient, code: str, **start: str) -> httpx2.Response:
     res = c.get("/api/auth/github/start", params=start)
     assert res.status_code == 302
     location = httpx.URL(res.headers["location"])
@@ -399,7 +402,7 @@ def github_flow(c: TestClient, code: str, **start: str) -> httpx.Response:
     return c.get("/api/auth/github/callback", params={"code": code, "state": state})
 
 
-def _location(res: httpx.Response) -> httpx.URL:
+def _location(res: httpx2.Response) -> httpx.URL:
     assert res.status_code == 302, res.text
     return httpx.URL(res.headers["location"])
 
@@ -553,7 +556,7 @@ def google(app_factory: Callable[[], TestClient]) -> Iterator[FakeGoogle]:
     app.dependency_overrides.clear()
 
 
-def google_flow(c: TestClient, code: str, **start: str) -> httpx.Response:
+def google_flow(c: TestClient, code: str, **start: str) -> httpx2.Response:
     res = c.get("/api/auth/google/start", params=start)
     assert res.status_code == 302
     location = httpx.URL(res.headers["location"])
