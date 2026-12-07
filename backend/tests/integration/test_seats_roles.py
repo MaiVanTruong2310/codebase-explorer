@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import threading
 import uuid
 from collections.abc import Callable
@@ -18,7 +17,7 @@ from sqlalchemy.orm import Session
 from test_auth_api import PASSWORD, force_plan, invite_and_accept, register
 
 from explorer.auth.seats import ensure_seat_available
-from explorer.core import plans
+from explorer.billing import contracts
 from explorer.core.errors import PlanLimitError
 from explorer.store.db import make_session_factory
 from explorer.store.models import Invite, Membership, Repo, Tenant, User
@@ -43,9 +42,10 @@ def _plan(c: TestClient) -> dict[str, Any]:
 
 @pytest.fixture()
 def teams_two_seats(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Teams chỉ 2 seat, để thử hạn mức mà không phải mời 500 người."""
-    monkeypatch.setitem(plans.PLANS, "teams",
-                        dataclasses.replace(plans.PLANS["teams"], max_members=2))
+    """Teams chỉ 2 seat, để thử hạn mức mà không phải mời 500 người. Workspace trong các test
+    này lên Teams không qua thanh toán (`plan_seats` trống) nên hạn mức là mức trần của
+    billing/contracts.py::teams_seat_limit; hạ mức trần đó xuống 2."""
+    monkeypatch.setattr(contracts, "TEAMS_MAX_SEATS", 2)
 
 
 # --- Seat ---
@@ -121,17 +121,14 @@ def test_downgrade_keeps_existing_members(app_factory: Callable[[], TestClient],
     assert _invite(owner, "x@acme.vn").status_code == 403
 
 
-def test_concurrent_accepts_respect_seat_limit(engine: Engine, session: Session,
-                                               monkeypatch: pytest.MonkeyPatch) -> None:
+def test_concurrent_accepts_respect_seat_limit(engine: Engine, session: Session) -> None:
     """Hai giao dịch cùng giữ chỗ cuối cùng: đúng một giao dịch thành công.
 
     Gói 2 seat, owner đã dùng 1. Giao dịch đầu khoá dòng tenants, thêm thành viên rồi chờ;
     giao dịch sau phải chờ khoá, đến khi giao dịch đầu commit thì đếm được 2 và bị chặn.
     Không khoá thì cả hai cùng đếm được 1 và workspace có 3 người. Gọi thẳng
     `ensure_seat_available` thay vì qua lời mời để điều khiển được thứ tự."""
-    monkeypatch.setitem(plans.PLANS, "teams",
-                        dataclasses.replace(plans.PLANS["teams"], max_members=2))
-    tenant = Tenant(slug="seat-race", name="Seat race", plan="teams")
+    tenant = Tenant(slug="seat-race", name="Seat race", plan="teams", plan_seats=2)
     owner, a, b = (User(email=f"{n}@seat.test") for n in ("owner", "a", "b"))
     session.add_all([tenant, owner, a, b])
     session.flush()

@@ -22,6 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..billing.contracts import limits_for
+from ..billing.period import expire_if_due
 from ..core.plans import check_new_member
 from ..store.models import Invite, Membership, Tenant
 from .sessions import now
@@ -56,5 +57,8 @@ def ensure_seat_available(db: Session, tenant_id: uuid.UUID, *,
     tenant = lock_tenant(db, tenant_id)
     if tenant is None:
         return  # workspace không còn: thao tác chính sẽ tự báo lỗi
+    # Nhận lời mời không đi qua `get_principal` (nơi thường hạ gói quá hạn), nên hạ ở đây:
+    # workspace Teams đã quá hạn không được nhận thêm người theo hạn mức Teams.
+    expire_if_due(db, tenant, now())
     check_new_member(limits_for(db, tenant),
                      seats_used(db, tenant_id, exclude_invite=accepting))
