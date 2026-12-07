@@ -300,6 +300,27 @@ Code: `backend/src/explorer/connector/` (`oauth_store.py`, `oauth_routes.py`, `p
 5. Lỗi thường gặp: 401 kèm `WWW-Authenticate` là đúng khi chưa có token; metadata trỏ sai cổng
    nghĩa là `APP_BASE_URL` chưa đặt đúng.
 
+### 9.3 Triển khai trên Vercel + Railway
+
+`frontend/vercel.json` đã sửa cho connector:
+
+- Thêm rewrite `/.well-known/:path*` sang Railway, đặt trước luật SPA `/(.*)`. Thiếu luật này
+  thì metadata OAuth trả `index.html` và Claude không bắt đầu đăng nhập được.
+- CSP chung của giao diện (có `form-action 'self'`) không áp cho `/api/oauth/*`. Trình duyệt áp
+  `form-action` cả cho chuyển hướng sau khi gửi form, nên sau khi bấm Đồng ý có thể bị chặn khi
+  chuyển về `https://claude.ai/...` hoặc `http://localhost:<cổng>`. Trang đồng ý dùng CSP riêng
+  của backend (`connector/oauth_routes.py`). Các header bảo mật khác vẫn áp cho mọi đường.
+
+Trước khi bật trên bản công khai:
+
+1. Merge nhánh, Railway cài `mcp==2.3.0` theo `requirements.txt`.
+2. Chạy `alembic upgrade head` trên DB production (migration `0029_mcp_oauth`).
+3. `APP_BASE_URL` trên Railway là domain Vercel (issuer và `resource` lấy từ đây).
+4. Muốn chưa công bố thì đặt `MCP_ENABLED=false`, bật khi thử.
+5. Kiểm: `GET https://<domain>/.well-known/oauth-authorization-server` trả JSON (không phải
+   HTML), `POST https://<domain>/api/mcp` không token trả 401 kèm `WWW-Authenticate`, rồi thêm
+   custom connector trong claude.ai với URL `https://<domain>/api/mcp`.
+
 ## 10. Câu hỏi mở
 
 1. ~~SDK `mcp` hay tự viết?~~ Đã chốt SDK `mcp==2.3.0` (3.1).
