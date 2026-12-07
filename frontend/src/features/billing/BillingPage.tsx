@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, api } from "../../api/client";
 import type {
   ApiPlanId, BillingCycleId, PlanRequest, PlanRequestStatus, TenantPlan,
@@ -132,12 +132,23 @@ function SubscriptionCard({ plan, onRenew }: { plan: TenantPlan; onRenew?: () =>
   );
 }
 
-function PaymentCard({ req, onCancel, cancelling }: {
+function PaymentCard({ req, paidSeats, onCancel, cancelling }: {
   req: PlanRequest;
+  /** Số seat Teams đã trả của kỳ hiện tại (null nếu không phải Teams hoặc chưa có). */
+  paidSeats: number | null;
   onCancel: () => void;
   cancelling: boolean;
 }) {
   const pay = req.payment;
+  // Gia hạn Teams với nhiều seat hơn: kỳ mới bắt đầu lúc duyệt, không nối tiếp kỳ cũ
+  // (backend billing/period.py::apply_approved).
+  const addsSeats = req.kind === "renewal" && req.to_plan === "teams"
+    && paidSeats !== null && req.seats > paidSeats;
+  const afterApproval = addsSeats
+    ? "Số seat mới và kỳ mới bắt đầu khi đội vận hành xác nhận đã nhận tiền."
+    : req.kind === "renewal"
+      ? "Kỳ mới được cộng sau khi đội vận hành xác nhận đã nhận tiền."
+      : "Gói đổi sau khi đội vận hành xác nhận đã nhận tiền.";
   const copy = (text: string, label: string) => {
     void navigator.clipboard?.writeText(text).then(
       () => toast.success(`Đã chép ${label}`),
@@ -153,9 +164,7 @@ function PaymentCard({ req, onCancel, cancelling }: {
         </CardTitle>
         <CardDescription>
           Quét mã bằng ứng dụng ngân hàng. Giữ nguyên số tiền và nội dung chuyển khoản.{" "}
-          {req.kind === "renewal"
-            ? "Kỳ mới được cộng sau khi đội vận hành xác nhận đã nhận tiền."
-            : "Gói đổi sau khi đội vận hành xác nhận đã nhận tiền."} Thường trong giờ làm việc.
+          {afterApproval} Thường trong giờ làm việc.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -225,9 +234,17 @@ export function BillingPage() {
     params.get("cycle") === "annual" ? "annual" : "monthly");
   // Giữ nguyên chuỗi người dùng đang gõ; chỉ kẹp về [2, 500] khi rời ô hoặc khi gửi, để gõ
   // "10" từ ô trống không bị nhảy thành 2 rồi 20.
+  const seatsParam = params.get("seats");
   const [seatsText, setSeatsText] = useState<string>(
-    String(clampSeats(Number(params.get("seats")))));
+    String(clampSeats(Number(seatsParam))));
   const seats = clampSeats(Number(seatsText));
+  // Mở thẳng trang (không có ?seats=) khi đang dùng Teams: lấy số seat đã trả làm mặc định, để
+  // gia hạn ngay không bị backend báo seats_below_paid. Người dùng đã sửa ô thì không ghi đè.
+  const [seatsTouched, setSeatsTouched] = useState(false);
+  const paidSeats = plan?.plan === "teams" ? plan.plan_seats : null;
+  useEffect(() => {
+    if (!seatsParam && !seatsTouched && paidSeats) setSeatsText(String(clampSeats(paidSeats)));
+  }, [seatsParam, seatsTouched, paidSeats]);
 
   const current = plan?.plan;
   // Gói thấp hơn gói hiện tại không mua được (hạ gói không cần trả tiền); gói hiện tại là
@@ -312,6 +329,7 @@ export function BillingPage() {
 
       {pending ? (
         <PaymentCard req={pending} cancelling={cancel.isPending}
+          paidSeats={plan?.plan === "teams" ? plan.plan_seats ?? null : null}
           onCancel={() => cancel.mutate(pending.id)} />
       ) : requests.isSuccess ? (
         <Card variant="default" padding="md">
@@ -357,7 +375,7 @@ export function BillingPage() {
                     <InputField id="billing-seats" label="Số seat" type="number"
                       min={TEAMS_MIN_SEATS} max={TEAMS_MAX_SEATS} step={1} value={seatsText}
                       hint={`Từ ${TEAMS_MIN_SEATS} tới ${TEAMS_MAX_SEATS} seat.`}
-                      onChange={(e) => setSeatsText(e.target.value)}
+                      onChange={(e) => { setSeatsTouched(true); setSeatsText(e.target.value); }}
                       onBlur={() => setSeatsText(String(seats))} />
                   ) : null}
                 </div>

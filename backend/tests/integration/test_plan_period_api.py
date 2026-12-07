@@ -205,13 +205,60 @@ def test_teams_seats_are_enforced(app_factory: Callable[[], TestClient],
                      json={"plan": "teams", "cycle": "monthly", "seats": 5})
     assert res.status_code == 400 and res.json()["code"] == "seats_below_paid", res.text
 
-    # Thêm seat giữa kỳ: kỳ mới bắt đầu lúc duyệt, không nối tiếp kỳ năm đang chạy.
+    # Thêm seat giữa kỳ năm bằng gói tháng: kỳ mới (bắt đầu lúc duyệt) sẽ kết thúc trước ngày
+    # hết hạn đã trả, nên bị chặn.
     expires = _ts(_plan(owner)["plan_expires_at"])
-    more = _buy(owner, ops, plan="teams", cycle="monthly", seats=20)
+    res = owner.post("/api/tenant/plan-requests",
+                     json={"plan": "teams", "cycle": "monthly", "seats": 20})
+    assert res.status_code == 400 and res.json()["code"] == "cycle_shortens_period", res.text
+
+    # Thêm seat bằng gói năm: kỳ mới bắt đầu lúc duyệt, không nối tiếp kỳ năm đang chạy.
+    more = _buy(owner, ops, plan="teams", cycle="annual", seats=20)
     assert _ts(more["period_start"]) < expires
     plan = _plan(owner)
     assert plan["max_members"] == 20
-    assert _ts(plan["plan_expires_at"]) == period.add_months(_ts(more["period_start"]), 1)
+    assert _ts(plan["plan_expires_at"]) == period.add_months(_ts(more["period_start"]), 12)
+    assert _ts(plan["plan_expires_at"]) >= expires
+
+
+def test_teams_can_reduce_seats_during_grace(app_factory: Callable[[], TestClient],
+                                             no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+    _buy(owner, ops, plan="teams", seats=10)
+    # Kỳ đã trả còn chạy: không giảm seat.
+    res = owner.post("/api/tenant/plan-requests",
+                     json={"plan": "teams", "cycle": "monthly", "seats": 2})
+    assert res.status_code == 400 and res.json()["code"] == "seats_below_paid", res.text
+    # Kỳ đã kết thúc hôm qua, đang trong thời gian ân hạn: giảm seat được.
+    _set_expiry(owner, datetime.now(UTC) - timedelta(days=1))
+    renew = _buy(owner, ops, plan="teams", cycle="monthly", seats=2)
+    assert renew["kind"] == "renewal" and renew["seats"] == 2
+    assert _plan(owner)["max_members"] == 2
+
+
+def test_approve_rechecks_usage_for_legacy_teams(app_factory: Callable[[], TestClient],
+                                                 no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+    _buy(owner, ops, plan="teams", seats=2)
+    tenant_id = owner.get("/api/me").json()["tenant_id"]
+    factory = owner.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as db:
+        tenant = db.get(Tenant, uuid.UUID(tenant_id))
+        assert tenant is not None
+        tenant.plan_seats = None  # Teams cũ chưa có số seat đã trả: trần TEAMS_MAX_SEATS
+        db.commit()
+    res = owner.post("/api/tenant/plan-requests",
+                     json={"plan": "teams", "cycle": "monthly", "seats": 2})
+    assert res.status_code == 201, res.text
+    # Trong lúc chờ duyệt, owner mời thêm người vượt số seat của yêu cầu.
+    assert _invite(owner, "a@acme.vn").status_code == 201
+    assert _invite(owner, "b@acme.vn").status_code == 201
+    done = ops.post(f"/api/ops/plan-requests/{res.json()['id']}/approve", headers=OPS, json={})
+    assert done.status_code == 409 and done.json()["code"] == "seats_below_usage", done.text
 
 
 def test_accept_invite_after_expiry_uses_starter_limits(

@@ -198,6 +198,45 @@ def test_delete_repo_frees_slot(app_factory: Callable[[], TestClient], no_fallba
     assert owner.post("/api/repos", json={"path": str(other)}).status_code == 201
 
 
+def test_delete_repo_waits_for_row_lock(app_factory: Callable[[], TestClient],
+                                        no_fallback: None, tmp_path: Path,
+                                        write_repo: RepoWriter, session: Session) -> None:
+    """`delete_repo` khoá dòng repos rồi đọc lại: giao dịch khác đang giữ dòng (lượt quét vừa
+    chiếm, hay request xoá khác) thì chờ, và thấy trạng thái mới thay vì bản đã đọc ở ScopeDep."""
+    owner = app_factory()
+    register(owner, email="owner@acme.vn")
+    rid = _repo(owner, tmp_path, write_repo)
+    results: dict[str, int] = {}
+
+    def delete() -> None:
+        results["status"] = owner.delete(f"/api/repos/{rid}").status_code
+
+    # Lượt quét chiếm repo trong lúc request xoá chờ khoá: xoá phải trả 409.
+    repo = session.scalar(select(Repo).where(Repo.id == uuid.UUID(rid)).with_for_update())
+    assert repo is not None
+    worker = threading.Thread(target=delete)
+    worker.start()
+    worker.join(timeout=1)
+    assert worker.is_alive(), "request xoá phải chờ khoá dòng repos"
+    repo.status, repo.scanning_started_at = "scanning", datetime.now(UTC)
+    session.commit()
+    worker.join(timeout=10)
+    assert results["status"] == 409
+
+    # Request xoá khác xoá trước trong lúc request này chờ khoá: trả 404, không phải 500.
+    repo = session.scalar(select(Repo).where(Repo.id == uuid.UUID(rid)).with_for_update())
+    assert repo is not None
+    repo.status, repo.scanning_started_at = "ready", None
+    worker = threading.Thread(target=delete)
+    worker.start()
+    worker.join(timeout=1)
+    assert worker.is_alive(), "request xoá phải chờ khoá dòng repos"
+    session.delete(repo)
+    session.commit()
+    worker.join(timeout=10)
+    assert results["status"] == 404
+
+
 def test_developer_cannot_delete_repo(app_factory: Callable[[], TestClient],
                                       no_fallback: None, tmp_path: Path,
                                       write_repo: RepoWriter) -> None:
