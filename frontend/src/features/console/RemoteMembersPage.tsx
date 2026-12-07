@@ -35,6 +35,8 @@ import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
  * - Vai trò owner / admin / developer / read-only. Chỉ owner trao hay đổi vai trò owner;
  *   workspace luôn còn ít nhất một owner (backend chặn, trang này chỉ báo lỗi).
  * - Khoá hay gỡ chỉ áp cho workspace này; tài khoản của người đó vẫn dùng ở nơi khác.
+ * - Quyền xem từng repo (workspace không phải Enterprise) cấp ở cuối trang qua RepoAccessCard;
+ *   Enterprise dùng trang Nhóm & quyền repo.
  */
 
 const INVITE_ROLES: InviteRole[] = ["developer", "read_only", "admin"];
