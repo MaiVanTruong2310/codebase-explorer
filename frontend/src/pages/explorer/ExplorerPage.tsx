@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { filesByLanguage, totalSourceFiles } from "../../api/languages";
 import { Breadcrumb } from "../../components/Breadcrumb";
 import { ErrorBox, Spinner } from "../../components/common";
+import { toast } from "../../components/ui/Toast";
 import { CollapsedRail, Resizer, usePaneOpen, usePaneWidth } from "../../components/Resizer";
 import { SearchBox } from "../../components/SearchBox";
 import { TopBar } from "../../components/TopBar";
@@ -77,6 +78,24 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
     onSuccess: (repo) => showScanBloom(repo),
     onSettled: () => client.invalidateQueries(),
   });
+  // Xoá repo: chỉ owner/admin (backend AdminDep). Cần khi hạ gói mà vượt số repo của gói mới.
+  const canDelete = useAuthStore((st) => isWorkspaceManager(st.session?.workspaceRole));
+  const remove = useMutation({
+    mutationFn: () => api.deleteRepo(repoId),
+    onSuccess: () => {
+      toast.success("Đã xoá repo", repo.data?.name ?? "");
+      openRepo(null);
+      void client.invalidateQueries();
+    },
+    onError: (err) => toast.error("Không xoá được repo", err.message),
+  });
+  const confirmDelete = () => {
+    const name = repo.data?.name ?? "repo này";
+    if (window.confirm(
+      `Xoá ${name} khỏi workspace? Đồ thị, lịch sử quét và quyền xem của repo sẽ mất, không hoàn `
+      + "tác được. Mã nguồn không bị đụng tới; muốn dùng lại thì thêm và quét lại.",
+    )) remove.mutate();
+  };
 
   if (repo.error) {
     return (
@@ -138,6 +157,12 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         {canRescan ? (
           <button onClick={() => rescan.mutate()} disabled={rescan.isPending} title="Quét lại thư mục nguồn">
             {rescan.isPending ? "Đang quét…" : "↻ Quét lại"}
+          </button>
+        ) : null}
+        {canDelete ? (
+          <button type="button" onClick={confirmDelete}
+            disabled={remove.isPending || rescan.isPending} title="Xoá repo khỏi workspace">
+            {remove.isPending ? "Đang xoá…" : "Xoá repo"}
           </button>
         ) : null}
       </TopBar>

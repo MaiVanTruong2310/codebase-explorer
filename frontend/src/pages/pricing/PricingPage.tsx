@@ -59,9 +59,15 @@ export function PricingPage() {
   const [seats, setSeats] = useState<number>(2);
   // Giá theo phiên bản bảng giá mới nhất do Operator phát hành.
   const { version: prices, ready: pricesReady } = useLatestPriceState();
-  const annualDiscount = Math.round(
-    (1 - prices.prices.pro.annual / Math.max(1, prices.prices.pro.monthly)) * 100,
-  );
+  // Mức giảm khi trả năm tính riêng từng gói: Operator có thể đặt giá năm của Pro và Teams
+  // khác nhau. Nút chuyển chu kỳ ghi mức cao nhất ("tới -X%") khi hai gói không bằng nhau.
+  const discountOf = (id: "pro" | "teams") =>
+    Math.round((1 - prices.prices[id].annual / Math.max(1, prices.prices[id].monthly)) * 100);
+  const proDiscount = discountOf("pro");
+  const teamsDiscount = discountOf("teams");
+  const annualDiscount = Math.max(proDiscount, teamsDiscount);
+  const discountBadge = proDiscount === teamsDiscount
+    ? `-${annualDiscount}%` : `tới -${annualDiscount}%`;
 
   function handleCycleChange(nextCycle: BillingCycle) {
     setCycle(nextCycle);
@@ -104,13 +110,13 @@ export function PricingPage() {
       "Repo và thành viên vẫn giữ nguyên, nhưng vượt hạn mức gói mới thì không thêm được.",
     ];
     if (!window.confirm(effects.join("\n\n"))) return;
-    const cycleLabel = cycle === "annual" ? `theo năm (-${annualDiscount}%)` : "theo tháng";
     setWorkspacePlan.mutate(tier.id, {
       onSuccess: () => {
         setPlan(tier.id, cycle);
+        // Hạ gói không đổi chu kỳ đã trả, nên không ghi chu kỳ trong thông báo.
         toast.success(
           "Đã cập nhật gói dịch vụ",
-          `Workspace ${session?.tenantName ?? ""} đang dùng gói ${tier.name} (${cycleLabel}).`,
+          `Workspace ${session?.tenantName ?? ""} đang dùng gói ${tier.name}.`,
         );
       },
       onError: (err) => toast.warn("Chưa đổi được gói", err.message),
@@ -163,7 +169,7 @@ export function PricingPage() {
               >
                 <span>Thanh toán hàng năm</span>
                 <Badge variant="success" size="sm">
-                  -{annualDiscount}%
+                  {discountBadge}
                 </Badge>
               </button>
             </div>
@@ -231,7 +237,7 @@ export function PricingPage() {
                       {tier.id === "pro" && cycle === "annual" && pricesReady ? (
                         <span className="ce-mkt-muted site-mono ce-text-xs">
                           {formatVnd(prices.prices.pro.annual * 12)}/năm (tiết kiệm{" "}
-                          {annualDiscount}%)
+                          {proDiscount}%)
                         </span>
                       ) : null}
                     </div>

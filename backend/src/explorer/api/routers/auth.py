@@ -61,6 +61,7 @@ from ...auth.policy import enforce_workspace_access
 from ...auth.rbac import is_admin
 from ...auth.sessions import COOKIE_NAME, create_session, now, resolve_session, revoke_by_token
 from ...auth.workspaces import active_membership
+from ...billing.period import effective_plan
 from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
 from ...github import app_auth
@@ -253,7 +254,8 @@ def preview_invite(token: str, session: SessionDep) -> InvitePreview:
         raise NotFoundError("invite")
     inv, tenant = found
     return InvitePreview(email=inv.email, name=inv.name, role=invite_role(inv.role),
-                         tenant_name=tenant.name, plan=tenant.plan, expires_at=inv.expires_at,
+                         tenant_name=tenant.name, plan=effective_plan(tenant),
+                         expires_at=inv.expires_at,
                          has_account=has_account(session, inv))
 
 

@@ -77,6 +77,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     redirectIfMaintenance(res.status, code);
     throw new ApiError(res.status, detail, code);
   }
+  if (res.status === 204) return undefined as T; // không có nội dung (DELETE)
   return (await res.json()) as T;
 }
 
@@ -155,6 +156,10 @@ export const api = {
       body: JSON.stringify({ url, name: name || undefined, ref: ref || undefined }),
     }),
   rescan: (repoId: string) => request<Repo>(`/repos/${seg(repoId)}/scan`, { method: "POST" }),
+  /** Xoá repo khỏi workspace cùng đồ thị và quyền xem (chỉ owner/admin). Mã nguồn không bị
+   * đụng tới. */
+  deleteRepo: (repoId: string) =>
+    request<void>(`/repos/${seg(repoId)}`, { method: "DELETE" }),
   /** Nguồn có commit mới hơn đồ thị không (backend worker/upstream.py). */
   repoUpdates: (repoId: string) => request<RepoUpdates>(`/repos/${seg(repoId)}/updates`),
   /** Node thêm/sửa/xoá ở lần quét gần nhất so với lần trước. */

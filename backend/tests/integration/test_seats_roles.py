@@ -178,6 +178,38 @@ def test_concurrent_accepts_respect_seat_limit(engine: Engine, session: Session)
     assert count == 2
 
 
+# --- Xoá repo ---
+
+def test_delete_repo_frees_slot(app_factory: Callable[[], TestClient], no_fallback: None,
+                                tmp_path: Path, write_repo: RepoWriter) -> None:
+    """Starter chỉ 1 repo: xoá repo cũ thì thêm được repo khác. Chỉ owner/admin xoá được."""
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    rid = _repo(owner, tmp_path, write_repo)
+    other = write_repo(tmp_path / "other", {"b.py": "def g():\n    pass\n"})
+    res = owner.post("/api/repos", json={"path": str(other)})
+    assert res.status_code == 403 and res.json()["code"] == "plan_limit"
+
+    assert owner.delete(f"/api/repos/{rid}").status_code == 204
+    assert owner.get(f"/api/repos/{rid}").status_code == 404
+    assert owner.get("/api/repos").json() == []
+    actions = [e["action"] for e in owner.get("/api/admin/audit").json()["items"]]
+    assert "repo.deleted" in actions
+    assert owner.post("/api/repos", json={"path": str(other)}).status_code == 201
+
+
+def test_developer_cannot_delete_repo(app_factory: Callable[[], TestClient],
+                                      no_fallback: None, tmp_path: Path,
+                                      write_repo: RepoWriter) -> None:
+    admin = app_factory()
+    register(admin, email="owner@acme.vn")
+    dev = app_factory()
+    invite_and_accept(admin, dev, "dev@acme.vn")
+    rid = _repo(admin, tmp_path, write_repo)
+    assert dev.delete(f"/api/repos/{rid}").status_code == 403
+    assert admin.get(f"/api/repos/{rid}").status_code == 200
+
+
 # --- Quyền quét lại ---
 
 def _repo(admin: TestClient, tmp_path: Path, write_repo: RepoWriter) -> str:

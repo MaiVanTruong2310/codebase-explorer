@@ -84,10 +84,14 @@ class PlanLimits:
 
 
 PLANS: dict[PlanId, PlanLimits] = {
+    # Starter và Pro một người, nhưng workspace hạ từ Teams/Enterprise vẫn giữ thành viên cũ:
+    # không mở vai trò admin/read_only hay khoá thành viên ở gói thấp hơn Teams.
     "starter": PlanLimits("starter", max_repos=1, max_files=500, max_depth=3,
-                          features=frozenset(), max_members=1),
+                          features=frozenset(), max_members=1, roles=TEAMS_ROLES,
+                          can_suspend_members=False),
     "pro": PlanLimits("pro", max_repos=10, max_files=TECH_MAX_FILES,
-                      max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES, max_members=1),
+                      max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES, max_members=1,
+                      roles=TEAMS_ROLES, can_suspend_members=False),
     "teams": PlanLimits("teams", max_repos=None, max_files=TECH_MAX_FILES,
                         max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
                         max_members=TEAMS_MAX_SEATS, roles=TEAMS_ROLES,

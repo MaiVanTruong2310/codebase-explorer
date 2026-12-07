@@ -55,6 +55,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "invite.accepted": "Nhận lời mời",
   "repo.added": "Thêm repo",
   "repo.rescanned": "Quét lại repo",
+  "repo.deleted": "Xoá repo",
   "repo.access_mode_changed": "Đổi chế độ quyền repo",
   "repo.access_granted": "Cấp quyền repo",
   "repo.access_revoked": "Thu hồi quyền repo",
@@ -71,7 +72,9 @@ const ACTION_LABEL: Record<AuditAction, string> = {
 };
 
 /** Sự kiện cần chú ý: tô màu cảnh báo. */
-const WARN = new Set<AuditAction>(["member.removed", "member.deactivated", "invite.revoked"]);
+const WARN = new Set<AuditAction>([
+  "member.removed", "member.deactivated", "invite.revoked", "repo.deleted",
+]);
 
 const FILTERS: AuditAction[] = [
   "member.account_created",
@@ -90,6 +93,7 @@ const FILTERS: AuditAction[] = [
   "invite.revoked",
   "repo.added",
   "repo.rescanned",
+  "repo.deleted",
   "repo.access_mode_changed",
   "repo.access_granted",
   "repo.access_revoked",
@@ -171,6 +175,8 @@ function describe(e: AuditEvent): string {
       return d.url ? `${str(d.name)} · ${str(d.url)}` : `${str(d.name)} · thư mục trên máy chủ`;
     case "repo.rescanned":
       return d.commit ? `${str(d.name)} · commit ${str(d.commit).slice(0, 7)}` : str(d.name);
+    case "repo.deleted":
+      return `${str(d.name)} · ${str(d.source) === "github" ? "GitHub" : "thư mục trên máy chủ"}`;
     case "repo.access_mode_changed":
       return `${str(d.name)}: ${ACCESS_MODE_LABEL[str(d.from)] ?? str(d.from)} → ${
         ACCESS_MODE_LABEL[str(d.to)] ?? str(d.to)

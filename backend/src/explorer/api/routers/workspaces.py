@@ -26,6 +26,7 @@ from ...auth.workspaces import (
     ensure_owner_remains,
     workspaces_of,
 )
+from ...billing.period import effective_plan
 from ...core.errors import NotFoundError
 from ..auth_schemas import (
     MeOut,
@@ -64,7 +65,7 @@ def _switch(session: SessionDep, account: Account, tenant_id: uuid.UUID | None) 
 def list_workspaces(session: SessionDep, account: AccountDep) -> list[WorkspaceOut]:
     current = account.tenant.id if account.tenant else None
     return [WorkspaceOut(id=r.tenant.id, name=r.tenant.name, slug=r.tenant.slug,
-                         plan=r.tenant.plan, role=workspace_role(r.membership.role),
+                         plan=effective_plan(r.tenant), role=workspace_role(r.membership.role),
                          current=r.tenant.id == current)
             for r in workspaces_of(session, account.user.id)]
 

@@ -90,6 +90,15 @@ def test_still_valid_covers_grace() -> None:
     assert not period.still_valid(past, NOW)
 
 
+def test_effective_plan_is_starter_after_grace() -> None:
+    assert period.effective_plan(Tenant(plan="pro"), NOW) == "pro"  # không có kỳ hạn
+    in_grace = Tenant(plan="teams", plan_expires_at=NOW - timedelta(days=period.GRACE_DAYS - 1))
+    assert period.effective_plan(in_grace, NOW) == "teams"
+    past = Tenant(plan="teams", plan_expires_at=NOW - timedelta(days=period.GRACE_DAYS + 1))
+    assert period.effective_plan(past, NOW) == "starter"
+    assert past.plan == "teams"  # chỉ đọc, không đổi đối tượng
+
+
 def test_renew_by_adds_grace() -> None:
     assert period.renew_by(None) is None
     assert period.renew_by(NOW) == NOW + timedelta(days=period.GRACE_DAYS)

@@ -26,6 +26,7 @@ from ...auth.rbac import MANAGER_ROLES
 from ...auth.sessions import list_sessions, now, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
 from ...billing.contracts import tenant_contract_status
+from ...billing.period import effective_plan
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...github.installations import has_active_installation
@@ -73,7 +74,8 @@ def me_out(session: SessionDep, who: Account | Principal) -> MeOut:
                  tenant_id=tenant.id if tenant else None,
                  tenant_name=tenant.name if tenant else None,
                  tenant_slug=tenant.slug if tenant else None,
-                 plan=tenant.plan if tenant else None,
+                 # /me đi qua AccountDep (không hạ gói quá hạn), nên đọc gói hiệu lực.
+                 plan=effective_plan(tenant) if tenant else None,
                  has_password=user.password_hash is not None,
                  github_login=github.login if github else None,
                  google_email=google.login if google else None,

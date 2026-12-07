@@ -26,7 +26,13 @@ const MODE_LABEL: Record<string, string> = {
   github: "Theo GitHub (chỉ chủ nhà thấy)",
 };
 
-function RepoRow({ repo, people }: { repo: Repo; people: RemoteMember[] }) {
+function RepoRow({ repo, people, everyone }: {
+  repo: Repo;
+  /** Người cấp được quyền (không gồm owner/admin và người bị khoá). */
+  people: RemoteMember[];
+  /** Mọi thành viên, để hiện tên của quyền đã cấp cho người sau đó đổi vai trò hay bị khoá. */
+  everyone: RemoteMember[];
+}) {
   const client = useQueryClient();
   const mode = repo.access_mode ?? "tenant";
   const manual = mode === "manual";
@@ -40,8 +46,8 @@ function RepoRow({ repo, people }: { repo: Repo; people: RemoteMember[] }) {
   });
   const granted = new Set((grants.data ?? []).map((g) => g.user_id));
   const nameOf = (id: string) => {
-    const m = people.find((p) => p.id === id);
-    return m ? m.name || m.email : id;
+    const m = everyone.find((p) => p.id === id);
+    return m ? m.name || m.email : "Người không còn trong workspace";
   };
   const free = people.filter((p) => !granted.has(p.id));
 
@@ -200,7 +206,7 @@ export function RepoAccessCard({ members }: { members: RemoteMember[] }) {
         ) : null}
         <ul className="ce-members-list">
           {(repos.data ?? []).map((r) => (
-            <RepoRow key={r.id} repo={r} people={people} />
+            <RepoRow key={r.id} repo={r} people={people} everyone={members} />
           ))}
         </ul>
       </CardContent>

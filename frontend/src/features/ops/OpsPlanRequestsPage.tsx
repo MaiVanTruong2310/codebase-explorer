@@ -73,12 +73,15 @@ export function OpsPlanRequestsPage() {
           : `sẽ lên gói ${PLAN_SUMMARY[req.to_plan].name} ngay.`)
       : `Từ chối yêu cầu ${req.reference} của ${req.tenant_name}?`;
     if (!window.confirm(question)) return;
-    const note = window.prompt("Ghi chú cho khách (không bắt buộc):", "") ?? null;
+    // Bấm Cancel ở ô ghi chú (prompt trả null) là huỷ cả thao tác, không duyệt hay từ chối mà
+    // thiếu ghi chú. Muốn bỏ trống ghi chú thì để ô trống rồi bấm OK.
+    const note = window.prompt("Ghi chú cho khách (không bắt buộc, để trống rồi bấm OK):", "");
+    if (note === null) return;
     setBusy(true);
     try {
       await opsFetch<OpsPlanRequest>(`/plan-requests/${req.id}/${action}`, {
         method: "POST",
-        body: JSON.stringify({ note: note?.trim() || null }),
+        body: JSON.stringify({ note: note.trim() || null }),
       });
       if (action === "approve") {
         toast.success("Đã duyệt", `${req.tenant_name} đang dùng ${PLAN_SUMMARY[req.to_plan].name}.`);
