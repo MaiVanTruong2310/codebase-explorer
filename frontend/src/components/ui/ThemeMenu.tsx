@@ -220,7 +220,12 @@ export function ThemeMenu({
     (checked ?? items[0]).focus({ preventScroll: true });
   }, [open]);
 
-  useEffect(() => () => clearTimer(), []);
+  // Gỡ menu (đổi trang) lúc đang xem thử: huỷ hẹn giờ và trả giao diện về theme đã lưu.
+  useEffect(() => () => {
+    clearTimer();
+    previewTheme(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {

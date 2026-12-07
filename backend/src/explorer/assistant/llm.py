@@ -10,6 +10,7 @@ lại `reason` ngắn (mã HTTP, loại lỗi), không chép nội dung câu h�
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
@@ -40,15 +41,28 @@ class Llm(Protocol):
 
 
 class DeepSeekLlm:
+    """Endpoint chat là hàm đồng bộ, chạy trong thread pool của Starlette (mặc định 40 luồng).
+    Mỗi lượt gọi giữ một luồng tới `timeout` giây, nên số lượt gọi cùng lúc có trần
+    `max_concurrent`: vượt trần thì không chờ mà báo bận ngay, bên gọi trả lời bằng FAQ."""
+
     def __init__(self, *, api_key: str, base_url: str, model: str, max_tokens: int,
-                 timeout: float) -> None:
+                 timeout: float, max_concurrent: int = 4) -> None:
         self._key = api_key
         self._url = f"{base_url.rstrip('/')}/chat/completions"
         self._model = model
         self._max_tokens = max_tokens
         self._timeout = httpx.Timeout(timeout, connect=5.0)
+        self._slots = threading.BoundedSemaphore(max(1, max_concurrent))
 
     def complete(self, system: str, turns: Sequence[Turn]) -> str:
+        if not self._slots.acquire(blocking=False):
+            raise AssistantUnavailableError("busy")
+        try:
+            return self._complete(system, turns)
+        finally:
+            self._slots.release()
+
+    def _complete(self, system: str, turns: Sequence[Turn]) -> str:
         payload = {
             "model": self._model,
             "messages": [{"role": "system", "content": system},
@@ -88,4 +102,5 @@ def make_llm(settings: Settings) -> Llm | None:
         model=settings.assistant_model,
         max_tokens=settings.assistant_max_output_tokens,
         timeout=settings.assistant_timeout_seconds,
+        max_concurrent=settings.assistant_max_concurrent,
     )

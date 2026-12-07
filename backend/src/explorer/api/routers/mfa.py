@@ -134,8 +134,8 @@ def mfa_disable(body: MfaDisableIn, request: Request, session: SessionDep, accou
     if not mfa.is_enabled(session, user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "xác thực 2 lớp chưa bật")
     if company_requires_mfa(session, user):
-        # Mã ổn định cho giao diện. Muốn đổi thiết bị thì đăng nhập bằng mã khôi phục rồi
-        # thiết lập lại, hoặc nhờ admin công ty.
+        # Mã ổn định cho giao diện. Muốn đổi thiết bị thì dùng `/me/mfa/change` (mã cũ hoặc
+        # mã khôi phục); mất cả hai thì nhờ admin công ty gỡ MFA.
         raise HTTPException(status.HTTP_409_CONFLICT, "mfa_required_by_company")
     _check_password(user, body.password, limiter)
     used = mfa.check_second_factor(session, user.id, code=body.code,
@@ -150,6 +150,60 @@ def mfa_disable(body: MfaDisableIn, request: Request, session: SessionDep, accou
     limiter.reset(_limit_key(user))
     notify.mfa_changed(mailer, user, enabled=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/me/mfa/change")
+def mfa_change_start(body: MfaDisableIn, request: Request, session: SessionDep,
+                     account: AccountDep, limiter: LimiterDep) -> MfaSetupOut:
+    """Bắt đầu đổi thiết bị: cần mật khẩu (nếu có) và mã từ thiết bị cũ hoặc một mã khôi
+    phục. Được cả khi công ty bắt buộc MFA, vì MFA vẫn bật suốt quá trình: secret cũ còn dùng
+    được tới khi `/me/mfa/change/confirm` nhận đúng mã từ thiết bị mới."""
+    _require_session(account.session)
+    user = account.user
+    if limiter.blocked(_limit_key(user)):
+        raise _too_many()
+    if not mfa.is_enabled(session, user.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "xác thực 2 lớp chưa bật")
+    _check_password(user, body.password, limiter)
+    used = mfa.check_second_factor(session, user.id, code=body.code,
+                                   recovery_code=body.recovery_code)
+    if used is None:
+        session.rollback()
+        raise _invalid_code(limiter, user)
+    info = mfa.start_device_change(session, user)
+    if used == "recovery":
+        record(session, "account.mfa_recovery_used", tenant_id=user.managed_tenant_id,
+               actor_id=user.id, target_id=user.id, ip=client_ip(request))
+    session.commit()
+    return MfaSetupOut(secret=info.secret, otpauth_uri=info.otpauth_uri,
+                       qr_svg=mfa.qr_data_uri(info.otpauth_uri), expires_at=info.expires_at)
+
+
+@router.post("/me/mfa/change/confirm")
+def mfa_change_confirm(body: MfaCodeIn, request: Request, session: SessionDep,
+                       account: AccountDep, limiter: LimiterDep,
+                       mailer: MailerDep) -> RecoveryCodesOut:
+    """Xác nhận mã đầu tiên từ thiết bị mới. Các phiên khác bị đăng xuất; trả bộ mã khôi
+    phục mới (bộ cũ hết hiệu lực)."""
+    current = _require_session(account.session)
+    user = account.user
+    if limiter.blocked(_limit_key(user)):
+        raise _too_many()
+    try:
+        codes = mfa.confirm_device_change(session, user, body.code)
+    except mfa.MfaError as exc:
+        session.rollback()
+        if exc.code == "mfa_invalid_code":
+            raise _invalid_code(limiter, user) from exc
+        raise
+    current.mfa_verified_at = now()
+    revoke_all(session, user.id, keep=current.id)
+    record(session, "account.mfa_device_changed", tenant_id=user.managed_tenant_id,
+           actor_id=user.id, target_id=user.id, ip=client_ip(request))
+    session.commit()
+    limiter.reset(_limit_key(user))
+    notify.mfa_changed(mailer, user, enabled=True)
+    return RecoveryCodesOut(codes=codes)
 
 
 @router.post("/me/mfa/recovery-codes")

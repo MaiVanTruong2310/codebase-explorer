@@ -191,9 +191,12 @@ def _encrypt(user_id: uuid.UUID, secret: str) -> tuple[bytes, bytes]:
 
 
 def _decrypt(row: UserMfa) -> str:
+    return _decrypt_raw(row.user_id, row.secret_nonce, row.secret_ciphertext)
+
+
+def _decrypt_raw(user_id: uuid.UUID, nonce: bytes, ciphertext: bytes) -> str:
     try:
-        plain = AESGCM(_require_key()).decrypt(row.secret_nonce, row.secret_ciphertext,
-                                               row.user_id.bytes)
+        plain = AESGCM(_require_key()).decrypt(nonce, ciphertext, user_id.bytes)
     except InvalidTag as exc:
         # Sai khoá (đổi MFA_ENCRYPTION_KEY mà chưa mã hoá lại) hoặc dữ liệu bị sửa.
         raise MfaError("mfa_key_mismatch", "không giải mã được secret xác thực 2 lớp") from exc
@@ -268,6 +271,43 @@ def confirm_setup(db: Session, user: User, code: str, *, at: datetime | None = N
     if step is None:
         raise MfaError("mfa_invalid_code", "mã xác thực không đúng")
     row.enabled_at = t
+    row.setup_expires_at = None
+    row.last_used_step = step
+    return _replace_recovery_codes(db, user.id)
+
+
+def start_device_change(db: Session, user: User, *, at: datetime | None = None) -> SetupInfo:
+    """Đổi thiết bị khi MFA đang bật: tạo secret mới chờ xác nhận, secret cũ vẫn dùng được.
+    Người gọi phải kiểm mật khẩu và mã cũ (hoặc mã khôi phục) trước."""
+    t = at or now_utc()
+    row = _row(db, user.id, lock=True)
+    if row is None or row.enabled_at is None:
+        raise MfaError("mfa_not_enabled", "xác thực 2 lớp chưa bật")
+    secret = generate_secret()
+    row.pending_ciphertext, row.pending_nonce = _encrypt(user.id, secret)
+    row.setup_expires_at = t + SETUP_TTL
+    db.flush()
+    return SetupInfo(secret, provisioning_uri(user.email, secret), t + SETUP_TTL)
+
+
+def confirm_device_change(db: Session, user: User, code: str, *,
+                          at: datetime | None = None) -> list[str]:
+    """Mã đầu tiên từ thiết bị mới đúng thì secret mới thay secret cũ. Trả bộ mã khôi phục
+    mới (bộ cũ có thể nằm cùng chỗ với thiết bị cũ)."""
+    t = at or now_utc()
+    row = _row(db, user.id, lock=True)
+    if row is None or row.enabled_at is None:
+        raise MfaError("mfa_not_enabled", "xác thực 2 lớp chưa bật")
+    if (row.pending_ciphertext is None or row.pending_nonce is None
+            or row.setup_expires_at is None or row.setup_expires_at <= t):
+        raise MfaError("mfa_setup_expired", "phiên đổi thiết bị đã hết hạn, hãy bắt đầu lại")
+    secret = _decrypt_raw(user.id, row.pending_nonce, row.pending_ciphertext)
+    step = verify_totp(secret, code, at=t, last_step=None)
+    if step is None:
+        raise MfaError("mfa_invalid_code", "mã xác thực không đúng")
+    row.secret_ciphertext, row.secret_nonce = row.pending_ciphertext, row.pending_nonce
+    row.key_version = get_settings().mfa_key_version
+    row.pending_ciphertext = row.pending_nonce = None
     row.setup_expires_at = None
     row.last_used_step = step
     return _replace_recovery_codes(db, user.id)

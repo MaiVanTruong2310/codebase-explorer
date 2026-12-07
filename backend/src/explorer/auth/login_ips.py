@@ -14,10 +14,10 @@ Chính sách (docs/design/login-ips.md):
   (giống quy tắc `rbac.can_manage_member`). Mỗi lần xem ghi một sự kiện audit.
 - IP chỉ giữ `login_ip_retention_days` ngày kể từ lần cuối thấy (`purge_expired`).
 
-Giới hạn: IP lấy từ `request.client.host`; sau proxy, uvicorn đọc `X-Forwarded-For` với
-`--forwarded-allow-ips` trong Dockerfile. Nếu máy chủ nhận được kết nối không qua proxy tin
-cậy, client có thể tự khai IP giả, nên IP ở đây là "IP mà máy chủ thấy", không phải bằng
-chứng.
+Giới hạn: IP lấy từ `request.client.host`, do `api/client_ip.py` đặt từ một header duy nhất
+mà proxy biên ghi đè (Railway: `X-Real-IP`), không bao giờ từ `X-Forwarded-For` client tự
+khai. Request đi qua rewrite của Vercel thì IP là IP máy của Vercel, không phải của người
+dùng. Vì vậy IP ở đây là "IP mà máy chủ thấy", không phải bằng chứng.
 """
 
 from __future__ import annotations

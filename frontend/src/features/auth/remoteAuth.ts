@@ -168,7 +168,10 @@ export type AuditAction =
   | "account.mfa_disabled"
   | "account.mfa_recovery_used"
   | "account.mfa_recovery_regenerated"
-  | "account.mfa_challenge_locked";
+  | "account.mfa_challenge_locked"
+  | "account.mfa_device_changed"
+  | "account.mcp_token_revoked"
+  | "member.mfa_reset";
 
 /**
  * Cách tài khoản thấy IP của chính mình (khớp `IpView`, backend auth/login_ips.py):
@@ -335,6 +338,18 @@ export interface MfaSetup {
   expires_at: string;
 }
 
+/** Một kết nối MCP đang uỷ quyền (khớp `McpGrantOut`, backend api/auth_schemas.py). */
+export interface McpGrant {
+  family_id: string;
+  client_name: string | null;
+  workspace_id: string;
+  workspace_name: string;
+  scope: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string;
+}
+
 /** Mã bước 2: đúng một trong hai (khớp `MfaVerifyIn`). */
 export type MfaProof = { code: string } | { recovery_code: string };
 
@@ -399,6 +414,21 @@ export const authApi = {
       method: "POST",
       body: JSON.stringify({ code }),
     }),
+  /** Đổi thiết bị: MFA vẫn bật, secret cũ còn dùng được tới khi xác nhận mã mới. */
+  mfaChangeStart: (proof: MfaProof, password: string | null) =>
+    call<MfaSetup>("/me/mfa/change", {
+      method: "POST",
+      body: JSON.stringify({ ...proof, password }),
+    }),
+  mfaChangeConfirm: (code: string) =>
+    call<{ codes: string[] }>("/me/mfa/change/confirm", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  // --- Kết nối MCP (Claude...) đang được uỷ quyền, backend api/routers/me.py ---
+  mcpGrants: () => call<McpGrant[]>("/me/mcp-tokens"),
+  revokeMcpGrant: (familyId: string) =>
+    call<void>(`/me/mcp-tokens/${encodeURIComponent(familyId)}`, { method: "DELETE" }),
   register: (input: {
     companyName: string;
     name: string;
@@ -473,6 +503,9 @@ export const authApi = {
     }),
   accessMatrix: () => call<AccessMatrix>("/admin/access-matrix"),
   lockdownRepos: () => call<{ changed: number }>("/admin/access/lockdown", { method: "POST" }),
+  /** Gỡ MFA của nhân viên mất thiết bị (tài khoản do công ty cấp). */
+  resetMemberMfa: (id: string) =>
+    call<void>(`/admin/users/${encodeURIComponent(id)}/mfa/reset`, { method: "POST" }),
   reissueMemberPassword: (id: string) =>
     call<MemberCredential>(`/admin/users/${encodeURIComponent(id)}/temp-password`, {
       method: "POST",

@@ -14,12 +14,13 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy.orm import Session, sessionmaker
 
 from ...assistant import service
 from ...assistant.llm import Turn
 from ...billing.pricing import latest_price_table
 from ...core.config import get_settings
-from ..deps import AssistantLimitDep, AssistantLlmDep, SessionDep, client_ip
+from ..deps import AssistantLimitDep, AssistantLlmDep, client_ip
 
 router = APIRouter(tags=["assistant"])
 
@@ -67,13 +68,18 @@ def assistant_status(llm: AssistantLlmDep) -> StatusOut:
 
 
 @router.post("/assistant/chat")
-def chat(body: ChatIn, request: Request, session: SessionDep, limiter: AssistantLimitDep,
+def chat(body: ChatIn, request: Request, limiter: AssistantLimitDep,
          llm: AssistantLlmDep) -> ChatOut:
+    """Không nhận `SessionDep`: phiên DB đó sống tới hết request, tức là giữ một kết nối trong
+    pool suốt lúc chờ DeepSeek (tới 20 giây). Bảng giá được đọc trong một phiên ngắn, đóng
+    trước khi gọi AI; số lượt gọi AI cùng lúc có trần (assistant/llm.py)."""
     if not get_settings().assistant_enabled:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy")
     if not limiter.allow("assistant", client_ip(request)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             "bạn hỏi hơi nhanh, thử lại sau ít phút nhé")
-    prices = latest_price_table(session)
+    factory: sessionmaker[Session] = request.app.state.session_factory
+    with factory() as session:
+        prices = latest_price_table(session)
     reply = service.answer([Turn(m.role, m.content) for m in body.messages], prices, llm)
     return ChatOut(reply=reply.text, source=reply.source, suggestions=list(reply.suggestions))

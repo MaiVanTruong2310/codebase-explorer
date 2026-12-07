@@ -91,7 +91,10 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     như tree-sitter.
 #   18: thêm họ ngôn ngữ C# (`.cs`); resolver Java tham số hoá bằng `Platform` (đồ thị Java
 #     không đổi).
-PIPELINE_VERSION = "19"
+#   20: C# file có nhiều namespace trùng qualname không còn lẫn metadata (override, local
+#     function, cài đặt tường minh...) giữa các namespace; dòng `#if` nằm trong chuỗi
+#     `@$"..."` nhiều dòng không còn bị coi là chỉ thị tiền xử lý.
+PIPELINE_VERSION = "20"
 
 PYTHON = "python"
 JAVA = "java"

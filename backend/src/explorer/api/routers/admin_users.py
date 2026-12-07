@@ -34,9 +34,9 @@ from ...auth.audit import (
 from ...auth.email_flow import send_invite
 from ...auth.invites import create_invite, invite_link, invite_status, list_invites, revoke_invite
 from ...auth.login_ips import is_company, member_ips
-from ...auth.provisioning import provision_member, reissue_member_password
+from ...auth.provisioning import provision_member, reissue_member_password, reset_member_mfa
 from ...auth.rbac import OWNER, can_manage_member
-from ...auth.sessions import now, revoke_all
+from ...auth.sessions import now, revoke_all, revoke_mcp_access
 from ...auth.workspaces import WorkspaceError, ensure_owner_remains, membership_of
 from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
@@ -167,6 +167,10 @@ def patch_user(user_id: uuid.UUID, body: UserPatch, request: Request, session: S
             user.is_active = new_active
             if not new_active:
                 revoke_all(session, user.id)
+        if not new_active:
+            # Token MCP của người bị khoá trong workspace này mất hiệu lực luôn (không chỉ bị
+            # chặn ở mỗi request), để mở khoá sau này không làm token cũ sống lại.
+            revoke_mcp_access(session, user.id, admin.tenant.id)
         record(session, "member.reactivated" if new_active else "member.deactivated",
                tenant_id=admin.tenant.id, actor_id=admin.user.id, target_id=user.id, ip=ip)
     session.commit()
@@ -203,6 +207,7 @@ def remove_user(user_id: uuid.UUID, request: Request, session: SessionDep, admin
         session.delete(user)
     else:
         session.delete(member)
+        revoke_mcp_access(session, user.id, admin.tenant.id)
     session.commit()
     notify.removed(mailer, recipient, admin.tenant, admin.user)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -294,6 +299,27 @@ def reissue_temp_password(user_id: uuid.UUID, body: TempPasswordIn, request: Req
         raise _provision_error(exc) from exc
     session.commit()
     return _credential(user, member, password, expires, admin)
+
+
+@router.post("/users/{user_id}/mfa/reset", status_code=status.HTTP_204_NO_CONTENT)
+def reset_mfa(user_id: uuid.UUID, request: Request, session: SessionDep,
+              admin: AdminDep) -> Response:
+    """Gỡ xác thực 2 lớp của nhân viên mất thiết bị (tài khoản do công ty cấp). Admin không gỡ
+    được MFA của chính mình qua đây (dùng mã khôi phục, hoặc nhờ owner/Operator)."""
+    user, member = _member(session, admin.tenant.id, user_id)
+    _forbid_unless_manageable(admin, member)
+    if user.id == admin.user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN,
+                            "không tự gỡ xác thực 2 lớp của mình; nhờ owner hoặc Operator")
+    try:
+        done = reset_member_mfa(session, admin.tenant, admin.user, user, ip=client_ip(request))
+    except AccountError as exc:
+        session.rollback()
+        raise _provision_error(exc) from exc
+    if not done:
+        raise HTTPException(status.HTTP_409_CONFLICT, "tài khoản chưa bật xác thực 2 lớp")
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/login-ips")

@@ -74,6 +74,9 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "account.mfa_recovery_used": "Dùng mã khôi phục",
   "account.mfa_recovery_regenerated": "Tạo lại mã khôi phục",
   "account.mfa_challenge_locked": "Khoá bước nhập mã (sai nhiều lần)",
+  "account.mfa_device_changed": "Đổi thiết bị xác thực 2 lớp",
+  "account.mcp_token_revoked": "Thu hồi kết nối MCP",
+  "member.mfa_reset": "Gỡ xác thực 2 lớp của thành viên",
 };
 
 /** Sự kiện cần chú ý: tô màu cảnh báo. */

@@ -8,7 +8,9 @@ ký hợp đồng ngoài hệ thống, rồi tạo công ty ở đây.
   là tài khoản managed với mật khẩu tạm. Mật khẩu tạm chỉ trả đúng một lần.
 - `GET /ops/companies[/{id}]`, `PUT /ops/companies/{id}/contract`: xem và đổi hạn mức hợp đồng.
 - `POST /ops/companies/{id}/owners`: cấp lại owner khi công ty mất owner (có lý do bắt buộc,
-  ghi nhật ký). Cấp mật khẩu tạm mới và thu hồi mọi phiên của tài khoản đó.
+  ghi nhật ký). Cấp mật khẩu tạm mới, gỡ MFA và thu hồi mọi phiên của tài khoản đó.
+- `POST /ops/companies/{id}/users/{user_id}/mfa/reset`: gỡ MFA của nhân viên mất thiết bị khi
+  công ty không còn admin nào gỡ được (có lý do bắt buộc).
 
 Quyền Operator kiểm tra ở `ops.require_operator`. Mọi thay đổi ghi nhật ký của workspace (hiện
 cho owner/admin công ty đó), nên công ty thấy Operator đã làm gì.
@@ -26,9 +28,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...auth import managed
+from ...auth import managed, mfa
 from ...auth.accounts import AccountError, find_user_by_email, normalize_email, unique_slug
 from ...auth.audit import record
+from ...auth.email_flow import RESET, invalidate_tokens
+from ...auth.provisioning import reset_member_mfa
 from ...auth.rbac import OWNER
 from ...auth.seats import lock_tenant, seats_used
 from ...auth.sessions import now, revoke_all
@@ -284,32 +288,33 @@ def create_company(body: CompanyCreate, request: Request, session: SessionDep,
 
     at = now()
     clean = body.name.strip()
-    tenant = Tenant(slug=unique_slug(session, clean), name=clean[:200], plan="enterprise")
-    session.add(tenant)
-    session.flush()
-    session.add(TenantDomain(tenant_id=tenant.id, domain=domain, verified_at=at,
-                             verified_by="operator"))
-    contract = TenantContract(tenant_id=tenant.id)
-    _apply_contract(contract, body)
-    session.add(contract)
-    session.flush()
+    # Mọi lần flush nằm trong try: trùng slug/domain/email với request song song có thể nổ
+    # IntegrityError ở bất kỳ lần flush nào, không chỉ lúc commit.
     try:
+        tenant = Tenant(slug=unique_slug(session, clean), name=clean[:200], plan="enterprise")
+        session.add(tenant)
+        session.flush()
+        session.add(TenantDomain(tenant_id=tenant.id, domain=domain, verified_at=at,
+                                 verified_by="operator"))
+        contract = TenantContract(tenant_id=tenant.id)
+        _apply_contract(contract, body)
+        session.add(contract)
+        session.flush()
         user, password, expires = managed.create_managed_account(
             session, tenant, email=owner_email, name=body.owner_name,
             ttl_hours=body.temp_password_ttl_hours, at=at)
         add_member(session, tenant.id, user, OWNER)
+        record(session, "platform.tenant_provisioned", tenant_id=tenant.id, target_id=user.id,
+               details={"name": tenant.name, "domain": domain, "owner": owner_email,
+                        "seat_limit": body.seat_limit, "repo_limit": body.repo_limit,
+                        "max_files": body.max_files}, ip=client_ip(request))
+        session.commit()
     except WorkspaceError as exc:
         session.rollback()
         raise _bad(exc) from exc
     except AccountError as exc:
         session.rollback()
         raise _bad(exc, _status_of(exc)) from exc
-    record(session, "platform.tenant_provisioned", tenant_id=tenant.id, target_id=user.id,
-           details={"name": tenant.name, "domain": domain, "owner": owner_email,
-                    "seat_limit": body.seat_limit, "repo_limit": body.repo_limit,
-                    "max_files": body.max_files}, ip=client_ip(request))
-    try:
-        session.commit()
     except IntegrityError as exc:
         # Công ty khác vừa xác minh cùng domain, hoặc email owner vừa được đăng ký.
         session.rollback()
@@ -400,6 +405,7 @@ def reissue_owner(tenant_id: uuid.UUID, body: OwnerIn, request: Request, session
             existing = None  # tài khoản cá nhân chưa xác minh chiếm chỗ email công ty: đã gỡ
         at = now()
         ttl = managed.ttl_hours_of(session, tenant.id)
+        mfa_reset = False
         if existing is None:
             user, password, expires = managed.create_managed_account(
                 session, tenant, email=email, name=body.name, ttl_hours=ttl, at=at)
@@ -409,6 +415,11 @@ def reissue_owner(tenant_id: uuid.UUID, body: OwnerIn, request: Request, session
             user = existing
             password, expires = managed.issue_temp_password(user, ttl_hours=ttl, at=at)
             revoke_all(session, user.id)
+            # Link "Quên mật khẩu" cũ không được dùng để bỏ qua mật khẩu tạm mới.
+            invalidate_tokens(session, user.id, RESET)
+            # Cấp lại owner là khôi phục toàn bộ tài khoản (Operator đã xác minh người nhận,
+            # ghi ở `reason`): owner mất thiết bị MFA thì cũng gỡ MFA, nếu không sẽ vẫn bị khoá.
+            mfa_reset = mfa.disable(session, user.id)
             user.is_active = True
         member = membership_of(session, tenant.id, user.id)
         if member is None:
@@ -416,10 +427,43 @@ def reissue_owner(tenant_id: uuid.UUID, body: OwnerIn, request: Request, session
         else:
             member.role = OWNER
             member.is_active = True
+        record(session, "platform.owner_reissued", tenant_id=tenant.id, target_id=user.id,
+               details={"email": email, "reason": body.reason.strip(),
+                        "mfa_reset": mfa_reset},
+               ip=client_ip(request))
+        session.commit()
     except (AccountError, WorkspaceError) as exc:
         session.rollback()
         raise _bad(exc, _status_of(exc)) from exc
-    record(session, "platform.owner_reissued", tenant_id=tenant.id, target_id=user.id,
-           details={"email": email, "reason": body.reason.strip()}, ip=client_ip(request))
-    session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise _bad(AccountError("email vừa được dùng; tải lại rồi thử lại"),
+                   status.HTTP_409_CONFLICT) from exc
     return TempCredential(email=email, temp_password=password, expires_at=expires)
+
+
+class MfaResetIn(BaseModel):
+    # Đã xác minh nhân viên với ai (ví dụ owner công ty xác nhận qua email): ghi nhật ký.
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.post("/ops/companies/{tenant_id}/users/{user_id}/mfa/reset",
+             status_code=status.HTTP_204_NO_CONTENT)
+def reset_user_mfa(tenant_id: uuid.UUID, user_id: uuid.UUID, body: MfaResetIn,
+                   request: Request, session: SessionDep, _op: OperatorDep) -> Response:
+    """Gỡ xác thực 2 lớp của một tài khoản managed của công ty khi không còn admin nào gỡ
+    được (ví dụ chính owner/admin duy nhất mất thiết bị). Thu hồi mọi phiên của người đó."""
+    tenant = _enterprise(session, tenant_id)
+    user = session.get(User, user_id)
+    if user is None or membership_of(session, tenant.id, user.id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy thành viên")
+    try:
+        done = reset_member_mfa(session, tenant, None, user, ip=client_ip(request),
+                                reason=body.reason.strip())
+    except AccountError as exc:
+        session.rollback()
+        raise _bad(exc) from exc
+    if not done:
+        raise HTTPException(status.HTTP_409_CONFLICT, "tài khoản chưa bật xác thực 2 lớp")
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

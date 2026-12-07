@@ -509,6 +509,8 @@ def add_domain(body: DomainIn, request: Request, session: SessionDep,
         domain = normalize_domain(body.domain)
     except AccountError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    # Khoá tenant để đếm giới hạn domain đúng khi hai request thêm domain song song.
+    lock_tenant(session, admin.tenant.id)
     row = session.get(TenantDomain, (admin.tenant.id, domain))
     if row is not None:
         return _domain_out(session, admin.tenant.id, row)
@@ -540,18 +542,23 @@ def verify_domain(domain: str, request: Request, session: SessionDep,
     Việc hỏi DNS có thể mất tới 5 giây: kết thúc giao dịch (trả kết nối DB về pool) trước khi
     hỏi, rồi đọc lại dòng domain sau đó."""
     _enterprise(session, admin)
-    row = _domain_row(session, admin.tenant.id, domain)
+    # Đọc id trước commit: sau commit đối tượng ORM hết hạn, đọc lại sẽ truy vấn thêm.
+    tenant_id, actor_id = admin.tenant.id, admin.user.id
+    row = _domain_row(session, tenant_id, domain)
     if row.verified_at is not None:
-        return _domain_out(session, admin.tenant.id, row)
+        return _domain_out(session, tenant_id, row)
     limiter: SendLimiter = request.app.state.dns_limiter
-    if not limiter.allow(f"dns:{admin.tenant.id}", client_ip(request)):
+    if not limiter.allow(f"dns:{tenant_id}", client_ip(request)):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
                             "đã thử xác minh nhiều lần, thử lại sau ít phút")
     name, token = dns_verify.record_name(row.domain), row.verify_token or ""
     session.commit()
     resolver: dns_verify.Resolver = request.app.state.dns
     proven = bool(token) and dns_verify.is_proven(resolver(name), token)
-    row = _domain_row(session, admin.tenant.id, domain)
+    row = _domain_row(session, tenant_id, domain)
+    if row.verified_at is not None:
+        # Request khác (bấm hai lần, hai tab) vừa xác minh xong trong lúc chờ DNS.
+        return _domain_out(session, tenant_id, row)
     if not proven or row.verify_token != token:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
                             f"chưa thấy bản ghi TXT {name} với giá trị đúng; DNS có thể cần vài "
@@ -563,11 +570,11 @@ def verify_domain(domain: str, request: Request, session: SessionDep,
     row.verified_at = now()
     row.verified_by = "dns"
     row.verify_token = None
-    record(session, "domain.verified", tenant_id=admin.tenant.id, actor_id=admin.user.id,
+    record(session, "domain.verified", tenant_id=tenant_id, actor_id=actor_id,
            details={"domain": row.domain}, ip=client_ip(request))
     # Unique index chỉ cho một công ty xác minh mỗi domain: công ty khác vừa xác minh trước.
     _commit_or_conflict(session, "domain này đã thuộc một công ty")
-    return _domain_out(session, admin.tenant.id, row)
+    return _domain_out(session, tenant_id, row)
 
 
 @router.delete("/domains/{domain}", status_code=status.HTTP_204_NO_CONTENT)

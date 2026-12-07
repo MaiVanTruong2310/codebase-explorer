@@ -27,6 +27,7 @@ from ...auth.sessions import list_sessions, now, revoke_all, revoke_session
 from ...auth.workspaces import active_membership
 from ...billing.contracts import tenant_contract_status
 from ...billing.period import effective_plan
+from ...connector import oauth_store
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
 from ...github.installations import has_active_installation
@@ -34,6 +35,7 @@ from ...store.models import User
 from ..auth_schemas import (
     LoginIpsOut,
     LoginIpsPrefIn,
+    McpGrantOut,
     MeOut,
     OnboardingIn,
     OnboardingStep,
@@ -305,6 +307,29 @@ def set_login_ips(body: LoginIpsPrefIn, session: SessionDep,
 def revoke(session_id: uuid.UUID, session: SessionDep, account: AccountDep) -> Response:
     if not revoke_session(session, account.user.id, session_id):
         raise NotFoundError("session")
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/mcp-tokens")
+def mcp_tokens(session: SessionDep, account: AccountDep) -> list[McpGrantOut]:
+    """Các kết nối MCP (Claude...) đang được uỷ quyền thay mình, ở mọi workspace."""
+    return [McpGrantOut(family_id=g.family_id, client_name=g.client_name,
+                        workspace_id=g.tenant_id, workspace_name=g.tenant_name, scope=g.scope,
+                        created_at=g.created_at, last_used_at=g.last_used_at,
+                        expires_at=g.expires_at)
+            for g in oauth_store.list_grants(session, account.user.id, now())]
+
+
+@router.delete("/mcp-tokens/{family_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_mcp_token(family_id: uuid.UUID, request: Request, session: SessionDep,
+                     account: AccountDep) -> Response:
+    """Thu hồi một kết nối MCP: access và refresh token của cả họ hết hiệu lực ngay."""
+    if not oauth_store.revoke_user_family(session, account.user.id, family_id, now()):
+        raise NotFoundError("mcp token")
+    record(session, "account.mcp_token_revoked", actor_id=account.user.id,
+           target_id=account.user.id,
+           details={"family_id": str(family_id)}, ip=client_ip(request))
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

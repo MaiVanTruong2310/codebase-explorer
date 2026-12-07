@@ -25,6 +25,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    if op.get_context().as_sql:
+        # Chế độ offline (`alembic upgrade --sql`): không có kết nối để kiểm bản trùng; nếu có
+        # trùng thì lệnh CREATE UNIQUE INDEX trong script tự báo lỗi khi chạy.
+        _create_index()
+        return
     dup = op.get_bind().execute(sa.text(
         "SELECT tenant_id, github_repo_id FROM repos WHERE github_repo_id IS NOT NULL "
         "GROUP BY tenant_id, github_repo_id HAVING count(*) > 1 LIMIT 1")).first()
@@ -32,6 +37,10 @@ def upgrade() -> None:
         raise RuntimeError(
             f"repos có bản trùng (tenant {dup[0]}, github_repo_id {dup[1]}): xoá bản thừa "
             "trước khi chạy migration này")
+    _create_index()
+
+
+def _create_index() -> None:
     op.create_index("ux_repos_tenant_github_repo", "repos", ["tenant_id", "github_repo_id"],
                     unique=True, postgresql_where=sa.text("github_repo_id IS NOT NULL"))
 

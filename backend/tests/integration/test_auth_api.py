@@ -512,9 +512,12 @@ def test_github_link_and_unlink(app_factory: Callable[[], TestClient], github: F
     assert c.delete("/api/me/identities/github").status_code == 204
     assert c.get("/api/me").json()["github_login"] is None
 
+    # Chưa đăng nhập: bị chặn ngay ở bước start, không sang GitHub.
     anon = app_factory()
-    loc = _location(github_flow(anon, "l1", mode="link"))
-    assert loc.params["error"] == "login_required"
+    res = anon.get("/api/auth/github/start", params={"mode": "link"})
+    assert res.status_code == 302
+    loc = _location(res)
+    assert loc.path == "/login" and loc.params["error"] == "login_required"
 
 
 def test_github_disabled_returns_404(app_factory: Callable[[], TestClient]) -> None:

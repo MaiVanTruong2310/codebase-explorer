@@ -4,6 +4,7 @@ log truy cập.
 - Mọi phản hồi `/api` có `Cache-Control: no-store`: hồ sơ, danh sách thành viên, đồ thị là
   dữ liệu riêng, không để CDN (Vercel) hay cache trình duyệt giữ lại.
 - `X-Content-Type-Options: nosniff`: trình duyệt không đoán lại kiểu nội dung của JSON.
+  `X-Frame-Options: DENY` và `Referrer-Policy` cho trường hợp gọi thẳng backend.
 - Log truy cập của uvicorn ghi cả query string; URL callback OAuth chứa `code` (đổi lấy
   token) và `state`. Bộ lọc thay giá trị của các tham số đó bằng `***` trước khi ghi.
 """
@@ -12,9 +13,12 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 
-from fastapi import Request, Response
+from starlette.datastructures import MutableHeaders
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Tham số trong URL không được ghi ra log (mã OAuth, state, token lời mời nếu có).
 SENSITIVE_PARAMS = ("code", "state", "token", "access_token", "id_token")
@@ -65,10 +69,49 @@ def install_log_redaction() -> None:
         logger.addFilter(RedactQueryFilter())
 
 
-async def no_store_headers(request: Request,
-                           call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-    response = await call_next(request)
-    if request.url.path.startswith("/api"):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    return response
+_API_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"x-content-type-options", b"nosniff"),
+    # Gọi thẳng backend (không qua Vercel) cũng không bị nhúng khung hay lộ URL qua Referer.
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+)
+
+
+class SecurityHeaders:
+    """Header bảo vệ cho mọi phản hồi `/api` (kể cả 401/403 của các lớp chặn bên trong).
+    ASGI thuần: `BaseHTTPMiddleware` làm hỏng phản hồi dạng stream (SSE, MCP)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/api"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["Cache-Control"] = "no-store"
+                for key, value in _API_HEADERS:
+                    name = key.decode()
+                    if name not in headers:
+                        headers[name] = value.decode()
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class OriginCheck:
+    """Chống CSRF cho request thay đổi dữ liệu (xem `allowed`). ASGI thuần."""
+
+    def __init__(self, app: ASGIApp, allowed: Callable[[Request], bool]) -> None:
+        self.app = app
+        self._allowed = allowed
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and not self._allowed(Request(scope)):
+            response = JSONResponse({"detail": "origin không được phép"}, status_code=403)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

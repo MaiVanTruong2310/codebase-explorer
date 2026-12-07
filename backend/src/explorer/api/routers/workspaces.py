@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from ...auth.accounts import AccountError
 from ...auth.audit import record
+from ...auth.sessions import revoke_mcp_access
 from ...auth.workspaces import (
     WorkspaceError,
     active_membership,
@@ -120,6 +121,7 @@ def leave_workspace(request: Request, session: SessionDep, principal: PrincipalD
            target_id=principal.user.id, details={"role": principal.role},
            ip=client_ip(request))
     session.delete(principal.membership)
+    revoke_mcp_access(session, principal.user.id, principal.tenant.id)
     session.flush()
     account = Account(principal.user, principal.session, None, None)
     return _switch(session, account, default_workspace(session, principal.user.id))

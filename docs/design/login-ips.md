@@ -37,10 +37,10 @@ Code: `backend/src/explorer/auth/login_ips.py`, migration `0016_login_ips`.
 
 ## Giới hạn
 
-- IP là "IP máy chủ thấy". Dockerfile chạy uvicorn với `--proxy-headers
-  --forwarded-allow-ips='*'`: nếu backend nhận được kết nối không qua proxy tin cậy, client có
-  thể tự khai `X-Forwarded-For` giả. Cần thu hẹp `--forwarded-allow-ips` về dải IP của proxy
-  khi triển khai.
+- IP là "IP máy chủ thấy". Uvicorn chạy `--no-proxy-headers`; `api/client_ip.py` chỉ tin
+  một header do proxy biên ghi đè (`CLIENT_IP_HEADER`, Railway: `X-Real-IP`, phải xuất hiện
+  đúng một lần và là IP hợp lệ), không đọc `X-Forwarded-For`. Request đi qua rewrite của Vercel
+  thì IP ghi được là IP máy của Vercel, không phải của người dùng.
 - Workspace nâng lên Enterprise: chỉ ghi IP từ request sau khi nâng gói, không ghi ngược quá khứ.
 - Một request bị từ chối vì thiếu quyền (ví dụ developer gọi API admin) vẫn là request trong
   workspace đó nên IP vẫn được ghi.

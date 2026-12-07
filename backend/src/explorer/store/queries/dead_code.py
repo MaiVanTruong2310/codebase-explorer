@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import func, select
 
-from ...analysis.graph import CALL_KINDS, INHERITS, REFERENCES
+from ...analysis.graph import CALL_KINDS, INHERITS, OVERRIDES, REFERENCES
 from ...analysis.kinds import FUNCTION, METHOD
 from ...analysis.test_detection import is_test_file, is_ts_test_file
 from ...tenancy import RepoScope
@@ -61,8 +61,9 @@ DEAD_CODE_LIMITATIONS = (
 _ATTRIBUTE_DECORATORS = frozenset({
     "property", "cached_property", "setter", "getter", "deleter", "abstractmethod",
     "overload", "override", "Override"})
-# Tên được Python, JVM hoặc công cụ gọi theo quy ước. `<init>`: constructor Java.
-_CONVENTION_NAMES = frozenset({"main", "<init>"})
+# Tên được Python, JVM, CLR hoặc công cụ gọi theo quy ước. `<init>`: constructor Java/C#;
+# `<clinit>`: static constructor C# (runtime gọi, không có lời gọi trong code).
+_CONVENTION_NAMES = frozenset({"main", "<init>", "<clinit>"})
 # Method React gọi trên class component; lớp cha `React.Component` nằm ngoài repo nên không có
 # cạnh OVERRIDES tới chúng.
 _REACT_LIFECYCLE = frozenset({
@@ -119,6 +120,12 @@ def dead_code(scope: RepoScope) -> DeadCode:
     called |= set(s.scalars(select(func.unnest(Ref.candidates)).where(
         Ref.tenant_id == t, Ref.repo_id == r).distinct()))
 
+    # Method có cạnh OVERRIDES đi ra ghi đè hoặc cài đặt một method trong repo, nên có thể
+    # được gọi qua kiểu cha. So tên (bên dưới) không thấy cài đặt interface tường minh của C#
+    # (`void IFoo.Run()` có tên `IFoo.Run`), cạnh OVERRIDES thì có.
+    overriding = set(s.scalars(select(Edge.source_id).where(
+        Edge.tenant_id == t, Edge.repo_id == r, Edge.kind == OVERRIDES).distinct()))
+
     bases: dict[str, list[str]] = {}
     for source, target in s.execute(select(Edge.source_id, Edge.target_id).where(
             Edge.tenant_id == t, Edge.repo_id == r, Edge.kind == INHERITS)):
@@ -134,6 +141,8 @@ def dead_code(scope: RepoScope) -> DeadCode:
     def overrides(info: NodeInfo) -> bool:
         if info.kind != METHOD or info.parent_id is None:
             return False
+        if info.id in overriding:
+            return True
         return any(info.name in methods.get(base, ())
                    for base in _ancestors(info.parent_id, bases))
 

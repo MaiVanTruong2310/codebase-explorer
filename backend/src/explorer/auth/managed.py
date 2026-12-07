@@ -118,35 +118,87 @@ def reclaim_unverified(db: Session, tenant_id: uuid.UUID, email: str) -> bool:
 
     Người ngoài có thể đăng ký `ceo@acme.com` trước khi công ty xác minh domain (sau đó thì
     `accounts.create_account` đã chặn). Tài khoản chưa xác minh email chưa chứng minh được là
-    chủ hộp thư, nên công ty sở hữu domain được lấy lại email đó. Chỉ gỡ khi tài khoản không là
-    thành viên của workspace nào có người khác: workspace chỉ có mình người đó bị xoá theo (đó
-    là dữ liệu của kẻ chiếm chỗ). Tài khoản đã xác minh email, hoặc đang ở workspace chung với
-    người khác, thì giữ nguyên và việc cấp tài khoản báo "email đã có tài khoản".
+    chủ hộp thư, nên công ty sở hữu domain được lấy lại email đó. Workspace chỉ có mình người
+    đó bị xoá theo (đó là dữ liệu của kẻ chiếm chỗ). Tài khoản đã
+    xác minh email thì giữ nguyên và việc cấp tài khoản báo "email đã có tài khoản".
 
     Trả True nếu đã gỡ, và ghi sự kiện `domain.account_reclaimed` vào nhật ký của công ty
-    `tenant_id`. Người gọi đã kiểm tra email thuộc domain đã xác minh của công ty."""
-    from .audit import record  # tránh import vòng
+    `tenant_id`. Người gọi đã kiểm tra email thuộc domain đã xác minh của công ty.
+
+    Workspace có người khác không còn chặn việc lấy lại (trước đây kẻ chiếm chỗ chỉ cần mời
+    thêm một tài khoản rác là giữ được email): kẻ chiếm chỗ bị gỡ khỏi workspace đó; nếu họ là
+    owner duy nhất thì thành viên đang hoạt động vào sớm nhất được nâng lên owner, để workspace
+    không mất chủ. Workspace chỉ có mình họ bị xoá, sau khi khoá dòng tenant; còn repo đang
+    quét thì trả False (thử lại sau) thay vì xoá dữ liệu đang được ghi."""
+    from ..github import app_auth  # tránh import vòng
+    from ..store.models import GitHubInstallation, Repo
+    from ..worker.scan_orchestrator import is_scanning
+    from .audit import record
+    from .rbac import OWNER
+    from .seats import lock_tenant
 
     user = find_user_by_email(db, email)
     if user is None or user.account_kind != "personal" or user.email_verified_at is not None:
         return False
-    solo_ids = list(db.scalars(select(Membership.tenant_id)
-                               .where(Membership.user_id == user.id)))
-    for solo_id in solo_ids:
+    memberships = list(db.scalars(select(Membership).where(Membership.user_id == user.id)
+                                  .order_by(Membership.tenant_id)))
+    solo: list[Tenant] = []
+    shared: list[Membership] = []
+    for m in memberships:
+        tenant = lock_tenant(db, m.tenant_id)
+        if tenant is None:
+            continue
         others = db.scalar(select(func.count()).select_from(Membership)
-                           .where(Membership.tenant_id == solo_id,
+                           .where(Membership.tenant_id == m.tenant_id,
                                   Membership.user_id != user.id))
         if others:
+            shared.append(m)
+            continue
+        repos = db.scalars(select(Repo).where(Repo.tenant_id == tenant.id).with_for_update())
+        if any(is_scanning(r) for r in repos):
             return False
-    for solo_id in solo_ids:
-        owned = db.get(Tenant, solo_id)
-        if owned is not None:
-            db.delete(owned)
+        solo.append(tenant)
+    for m in shared:
+        _hand_over(db, m, OWNER)
+    installations = set(db.scalars(
+        select(GitHubInstallation.installation_id)
+        .where(GitHubInstallation.tenant_id.in_([t.id for t in solo]))))
+    for owned in solo:
+        db.delete(owned)
     db.delete(user)
     db.flush()
+    app = app_auth.get_github_app()
+    if app is not None and installations:
+        still_used = set(db.scalars(select(GitHubInstallation.installation_id)
+                                    .where(GitHubInstallation.installation_id
+                                           .in_(installations))))
+        for iid in installations - still_used:
+            app.forget(iid)  # chỉ là bỏ cache; giao dịch có huỷ thì lần sau lấy token lại
     record(db, "domain.account_reclaimed", tenant_id=tenant_id,
-           details={"email": email, "workspaces_removed": len(solo_ids)})
+           details={"email": email, "workspaces_removed": len(solo),
+                    "workspaces_left": len(shared)})
     return True
+
+
+def _hand_over(db: Session, member: Membership, owner_role: str) -> None:
+    """Gỡ kẻ chiếm chỗ khỏi workspace chung; nếu họ là owner duy nhất còn hoạt động thì nâng
+    thành viên đang hoạt động vào sớm nhất lên owner."""
+    if member.role == owner_role:
+        other_owner = db.scalar(select(func.count()).select_from(Membership)
+                                .where(Membership.tenant_id == member.tenant_id,
+                                       Membership.user_id != member.user_id,
+                                       Membership.role == owner_role,
+                                       Membership.is_active.is_(True)))
+        if not other_owner:
+            # Ưu tiên người đang hoạt động; không còn ai hoạt động thì vẫn phải có owner.
+            heir = db.scalar(select(Membership)
+                             .where(Membership.tenant_id == member.tenant_id,
+                                    Membership.user_id != member.user_id)
+                             .order_by(Membership.is_active.desc(), Membership.created_at)
+                             .limit(1))
+            if heir is not None:
+                heir.role = owner_role
+    db.delete(member)
 
 
 def create_managed_account(db: Session, tenant: Tenant, *, email: str, name: str,

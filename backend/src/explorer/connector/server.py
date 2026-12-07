@@ -32,12 +32,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
+from ..auth.rate_limit import LoginLimiter
 from ..core.config import get_settings
 from . import tools
 from .principal import McpAuthError, McpPrincipal, authenticate
 
 MCP_PATH = "/api/mcp"
 PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource"
+MCP_RATE_PER_MINUTE = 120
 
 _principal: contextvars.ContextVar[McpPrincipal | None] = contextvars.ContextVar(
     "mcp_principal", default=None)
@@ -141,6 +143,10 @@ class McpEndpoint:
                  sessions: SessionFactoryGetter) -> None:
         self.manager = manager  # lấy lúc gọi: lifespan tạo session manager mới mỗi lần chạy
         self.sessions = sessions
+        # Mỗi tài khoản trong mỗi workspace: tối đa MCP_RATE_PER_MINUTE request mỗi phút. Một
+        # số tool (impact, trace) chạy truy vấn đồ thị nặng; không giới hạn thì một token bị lộ
+        # hay một agent chạy vòng lặp làm nghẽn DB của mọi người.
+        self.limiter = LoginLimiter(MCP_RATE_PER_MINUTE, 60.0)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -162,6 +168,11 @@ class McpEndpoint:
             principal = await anyio.to_thread.run_sync(check)
         except McpAuthError as exc:
             await unauthorized(exc.description)(scope, receive, send)
+            return
+        ctx = principal.context
+        if not self.limiter.hit(f"{ctx.user_id}:{ctx.tenant_id}"):
+            await JSONResponse({"detail": "gọi quá nhiều, thử lại sau ít giây"}, status_code=429,
+                               headers={"Retry-After": "60"})(scope, receive, send)
             return
         reset = _principal.set(principal)
         try:
