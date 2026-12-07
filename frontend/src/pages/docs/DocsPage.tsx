@@ -22,7 +22,7 @@ import {
   DOC_STATUS_LABEL,
   filterChapters,
 } from "../../features/docs/docsData";
-import { McpConfigGenerator } from "../../features/docs/McpConfigGenerator";
+import { McpConnectGuide } from "../../features/docs/McpConnectGuide";
 
 /** Trung tâm Tài liệu Kỹ thuật 3 cột (/docs & /docs/:slug). */
 export function DocsPage() {
@@ -313,9 +313,9 @@ export function DocsPage() {
                 </article>
               )}
 
-              {/* Trình tạo cấu hình MCP luôn sẵn sàng ngay trong <main> trên /docs và /docs/:slug */}
-              <section id="mcp-config-generator" className="ce-docs-section">
-                <McpConfigGenerator />
+              {/* Hướng dẫn kết nối MCP hiện ở mọi trang /docs và /docs/:slug */}
+              <section id="ket-noi-mcp" className="ce-docs-section">
+                <McpConnectGuide />
               </section>
             </div>
 
@@ -331,8 +331,8 @@ export function DocsPage() {
                   </li>
                 ))}
                 <li>
-                  <a href="#mcp-config-generator" className="ce-docs-toc-link">
-                    Trình tạo cấu hình MCP
+                  <a href="#ket-noi-mcp" className="ce-docs-toc-link">
+                    Kết nối Claude qua MCP
                   </a>
                 </li>
               </ul>
