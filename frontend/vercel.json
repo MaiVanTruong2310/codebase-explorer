@@ -22,7 +22,12 @@
         {
           "key": "Permissions-Policy",
           "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
-        },
+        }
+      ]
+    },
+    {
+      "source": "/((?!api/oauth/).*)",
+      "headers": [
         {
           "key": "Content-Security-Policy",
           "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
@@ -34,6 +39,10 @@
     {
       "source": "/api/:path*",
       "destination": "https://backend-production-44c7a5ba.up.railway.app/api/:path*"
+    },
+    {
+      "source": "/.well-known/:path*",
+      "destination": "https://backend-production-44c7a5ba.up.railway.app/.well-known/:path*"
     },
     {
       "source": "/(.*)",
