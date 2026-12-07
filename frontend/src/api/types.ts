@@ -148,6 +148,8 @@ export interface Repo {
   scanned_at: string | null;
   /** Commit mà đồ thị hiện có được dựng từ đó; null nếu thư mục không phải repo git. */
   commit_sha: string | null;
+  /** Ai trong workspace thấy repo: mọi thành viên, chỉ người được cấp, hoặc theo GitHub. */
+  access_mode?: "tenant" | "manual" | "github";
   pipeline_version: string | null;
   /** Tóm tắt thay đổi so với lần quét trước (backend worker/scan_changes.py). */
   changes_summary?: ScanChangesSummary | null;

@@ -23,6 +23,7 @@ import { Link } from "../../app/router";
 import { TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 import { CONSOLE_PATHS } from "./consolePaths";
 import { CredentialList, ProvisionMembersCard } from "./ProvisionMembersCard";
+import { RepoAccessCard } from "./RepoAccessCard";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
 
 /**
@@ -446,19 +447,19 @@ export function RemoteMembersPage() {
               );
             })}
           </ul>
-          <p className="ce-text-muted-sm" style={{ marginTop: 12 }}>
-            <UserIcon size={13} />{" "}
-            {isEnterprise ? (
-              <>
-                Quyền xem từng repo cấp theo nhóm hoặc theo người ở trang{" "}
-                <Link to={CONSOLE_PATHS.access}>Nhóm &amp; quyền repo</Link>.
-              </>
-            ) : (
-              'Quyền xem từng repo (chế độ "manual") hiện mới có API, chưa có giao diện cho workspace thật.'
-            )}
-          </p>
+          {isEnterprise ? (
+            <p className="ce-text-muted-sm" style={{ marginTop: 12 }}>
+              <UserIcon size={13} /> Quyền xem từng repo cấp theo nhóm hoặc theo người ở trang{" "}
+              <Link to={CONSOLE_PATHS.access}>Nhóm &amp; quyền repo</Link>.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
+
+      {/* Enterprise có trang riêng (nhóm + ma trận); các gói còn lại cấp quyền ngay tại đây. */}
+      {isEnterprise || plan.data === undefined || (members.data?.length ?? 0) < 2 ? null : (
+        <RepoAccessCard members={members.data ?? []} />
+      )}
     </div>
   );
 }

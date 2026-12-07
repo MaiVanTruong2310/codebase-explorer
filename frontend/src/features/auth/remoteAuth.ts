@@ -40,6 +40,15 @@ export interface RemoteMember {
 
 export type RepoRole = "viewer" | "maintainer";
 
+/** Một quyền xem repo cấp cho một người (khớp `RepoAccessOut`, GET /repos/{id}/access). */
+export interface RepoAccessGrant {
+  user_id: string;
+  role: RepoRole;
+  /** manual: owner/admin cấp tay; nguồn khác do hệ thống đồng bộ, không sửa ở giao diện. */
+  source: string;
+  created_at: string;
+}
+
 /** Chính sách bảo mật của công ty (khớp `PolicyOut`, backend api/routers/admin_access.py). */
 export interface CompanyPolicy {
   require_mfa: boolean;
@@ -462,6 +471,23 @@ export const authApi = {
     call<MemberCredential>(`/admin/users/${encodeURIComponent(id)}/temp-password`, {
       method: "POST",
       body: JSON.stringify({}),
+    }),
+  // --- Quyền xem từng repo (owner/admin, backend api/routers/repos.py) ---
+  setRepoAccessMode: (repoId: string, mode: "tenant" | "manual") =>
+    call<unknown>(`/repos/${encodeURIComponent(repoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ access_mode: mode }),
+    }),
+  repoAccess: (repoId: string) =>
+    call<RepoAccessGrant[]>(`/repos/${encodeURIComponent(repoId)}/access`),
+  grantRepoAccess: (repoId: string, userId: string, role: RepoRole = "viewer") =>
+    call<RepoAccessGrant>(
+      `/repos/${encodeURIComponent(repoId)}/access/${encodeURIComponent(userId)}`,
+      { method: "PUT", body: JSON.stringify({ role }) },
+    ),
+  revokeRepoAccess: (repoId: string, userId: string) =>
+    call<void>(`/repos/${encodeURIComponent(repoId)}/access/${encodeURIComponent(userId)}`, {
+      method: "DELETE",
     }),
   invites: () => call<RemoteInvite[]>("/admin/invites"),
   createInvite: (input: { email: string; role: InviteRole; name?: string }) =>
