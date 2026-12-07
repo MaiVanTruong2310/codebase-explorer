@@ -11,7 +11,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.routing import Route
 
 from ..analysis.discover import RepoTooLargeError
 from ..assistant.llm import make_llm
@@ -20,6 +22,8 @@ from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..billing.plan_requests import PlanRequestError
 from ..billing.pricing import PricingError
+from ..connector import oauth_routes
+from ..connector.server import MCP_PATH, McpEndpoint, build_server, build_session_manager
 from ..core.config import get_settings
 from ..core.errors import InvalidQueryError, NotFoundError, PlanLimitError
 from ..github.app_auth import InstallationNotLinkedError
@@ -71,14 +75,29 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        if session_factory is not None:
-            app.state.session_factory = session_factory
+        # Session manager của MCP connector cần task group sống suốt đời app. Mỗi lần chạy
+        # lifespan tạo bản mới (run() chỉ gọi được một lần; test mở nhiều client trên một app).
+        manager = build_session_manager(mcp_server)
+        app.state.mcp_manager = manager
+        async with manager.run():
+            if session_factory is not None:
+                app.state.session_factory = session_factory
+                yield
+                return
+            engine = make_engine()
+            app.state.session_factory = make_session_factory(engine)
             yield
-            return
-        engine = make_engine()
-        app.state.session_factory = make_session_factory(engine)
-        yield
-        engine.dispose()
+            engine.dispose()
+
+    def sessions() -> sessionmaker[Session]:
+        factory: sessionmaker[Session] = app.state.session_factory
+        return factory
+
+    def mcp_manager() -> StreamableHTTPSessionManager:
+        manager: StreamableHTTPSessionManager = app.state.mcp_manager
+        return manager
+
+    mcp_server = build_server(sessions)
 
     settings = get_settings()
     # Bản triển khai không mở trang tài liệu API (xem Settings.docs_enabled).
@@ -98,6 +117,7 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.state.assistant_llm = make_llm(settings)
     app.state.upstream = UpstreamCache()
     app.state.dns = doh_resolver(settings.dns_doh_url)  # test thay bằng bản giả
+    app.state.oauth_register_limiter = LoginLimiter(settings.mcp_register_max_per_ip_hour, 3600)
     if settings.dev_auth_fallback and not settings.is_local:
         log.error("DEV_AUTH_FALLBACK=true nhưng APP_BASE_URL không phải máy cục bộ: tài khoản "
                   "test bị VÔ HIỆU (mọi request không cookie trả 401). Đặt DEV_AUTH_FALLBACK="
@@ -185,7 +205,14 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     for module in (auth, mfa, me, notifications, workspaces, tenant, admin_users, admin_access,
                    repos, nodes, ops, ops_companies, contact, assistant, github):
         api.include_router(module.router)
+    # MCP connector (connector/, docs/design/mcp-server.md): OAuth ở /api/oauth/* và
+    # /.well-known/*, MCP server ở đúng đường /api/mcp (không có dấu / cuối, vì đó là URL người
+    # dùng nhập vào Claude và phải khớp `resource` trong metadata).
+    api.include_router(oauth_routes.router)
     app.include_router(api)
+    app.include_router(oauth_routes.well_known)
+    app.router.routes.append(Route(MCP_PATH, McpEndpoint(mcp_manager, sessions),
+                                   include_in_schema=False))
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:

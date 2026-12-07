@@ -18,6 +18,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 # Webhook GitHub tự kiểm chữ ký HMAC (github/webhook_verify.py), GitHub không gửi được Basic.
 EXEMPT_PATHS = frozenset({"/api/health", "/api/github/webhook"})
+# MCP connector (connector/): Claude gửi `Authorization: Bearer` và gọi OAuth từ máy chủ của
+# Anthropic, nên không qua được Basic. Các đường này tự xác thực bằng token và phiên web.
+EXEMPT_PREFIXES = ("/api/mcp", "/api/oauth/", "/.well-known/")
 REALM = 'Basic realm="codebase-explorer", charset="UTF-8"'
 
 
@@ -43,7 +46,8 @@ class BasicAuthGate:
         return hmac.compare_digest(given, self._expected)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] in self._exempt:
+        if (scope["type"] != "http" or scope["path"] in self._exempt
+                or scope["path"].startswith(EXEMPT_PREFIXES)):
             await self.app(scope, receive, send)
             return
         headers = dict(scope["headers"])

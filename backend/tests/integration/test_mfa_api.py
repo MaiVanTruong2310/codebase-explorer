@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
+# TestClient của Starlette dùng httpx2 khi gói này có mặt (SDK mcp kéo theo), nên phản
+# hồi của nó là httpx2.Response.
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -57,7 +59,7 @@ def mfa_key(monkeypatch: pytest.MonkeyPatch) -> None:
                         SecretStr(mfa.new_encryption_key()))
 
 
-def login(c: TestClient, email: str = "admin@acme.vn") -> httpx.Response:
+def login(c: TestClient, email: str = "admin@acme.vn") -> httpx2.Response:
     return c.post("/api/auth/login", json={"email": email, "password": PASSWORD})
 
 

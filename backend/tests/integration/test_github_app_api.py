@@ -13,7 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+# TestClient của Starlette dùng httpx2 khi gói này có mặt (SDK mcp kéo theo), nên phản
+# hồi của nó là httpx2.Response; httpx vẫn dùng cho MockTransport và URL.
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -94,7 +97,7 @@ def gh(app_factory: Callable[[], TestClient], monkeypatch: pytest.MonkeyPatch,
     app.dependency_overrides.clear()
 
 
-def _location(res: httpx.Response) -> httpx.URL:
+def _location(res: httpx2.Response) -> httpx.URL:
     assert res.status_code == 302, res.text
     return httpx.URL(res.headers["location"])
 
