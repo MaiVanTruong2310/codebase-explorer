@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Link, useRouter } from "../../app/router";
 import { Badge } from "../../components/ui/Badge";
@@ -14,6 +14,7 @@ import {
 } from "../auth/authStore";
 import { apiErrorMessage, authApi } from "../auth/remoteAuth";
 import { slugifyTenant, validateRequiredText } from "../auth/validation";
+import { useTenantPlan } from "../plan/plan";
 import { CONSOLE_PATHS } from "./consolePaths";
 
 /**
@@ -112,11 +113,21 @@ export function WorkspaceSettingsPage() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [confirmName, setConfirmName] = useState("");
   const [busy, setBusy] = useState<"rename" | "leave" | "delete" | null>(null);
+  const flags = useQuery({
+    queryKey: ["me", "flags", session?.userId, session?.tenantId],
+    queryFn: authApi.meFlags,
+    enabled: session !== null,
+  });
+  const plan = useTenantPlan(session !== null).data;
 
   if (!session) return null;
   const role = session.workspaceRole;
   const canEdit = isWorkspaceManager(role);
   const isOwner = role === "owner";
+  // Tài khoản công ty cấp không tự rời được (backend trả 403); chưa biết loại thì ẩn luôn.
+  const canLeave = flags.data !== undefined && flags.data.account_kind !== "managed";
+  // Workspace Enterprise chỉ Operator xoá được (backend trả 403); chưa biết gói thì ẩn.
+  const canDelete = isOwner && plan !== undefined && plan.plan !== "enterprise";
 
   // Sau khi rời hoặc xoá: nạp lại hồ sơ (phiên đã chuyển sang workspace khác hoặc không còn).
   function afterChange(message: string) {
@@ -218,22 +229,36 @@ export function WorkspaceSettingsPage() {
         </CardContent>
       </Card>
 
-      <Card variant="default" padding="md">
-        <CardHeader>
-          <CardTitle>Rời workspace</CardTitle>
-          <CardDescription>
-            Bạn mất quyền xem repo của workspace này. Owner cuối cùng phải trao vai trò owner cho
-            người khác trước khi rời.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button type="button" variant="secondary" disabled={busy !== null} onClick={leave}>
-            {busy === "leave" ? "Đang rời..." : "Rời workspace"}
-          </Button>
-        </CardContent>
-      </Card>
+      {canLeave ? (
+        <Card variant="default" padding="md">
+          <CardHeader>
+            <CardTitle>Rời workspace</CardTitle>
+            <CardDescription>
+              Bạn mất quyền xem repo của workspace này. Owner cuối cùng phải trao vai trò owner
+              cho người khác trước khi rời.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button type="button" variant="secondary" disabled={busy !== null} onClick={leave}>
+              {busy === "leave" ? "Đang rời..." : "Rời workspace"}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
 
-      {isOwner ? (
+      {flags.data?.account_kind === "managed" ? (
+        <p className="ce-text-muted-sm">
+          Tài khoản do công ty cấp không tự rời công ty được; nhờ owner hoặc admin công ty.
+        </p>
+      ) : null}
+      {isOwner && plan?.plan === "enterprise" ? (
+        <p className="ce-text-muted-sm">
+          Workspace Enterprise gắn với hợp đồng nên không xoá ở đây. Muốn chấm dứt, liên hệ
+          người phụ trách hợp đồng.
+        </p>
+      ) : null}
+
+      {canDelete ? (
         <Card variant="default" padding="md" className="ce-danger-zone">
           <CardHeader>
             <CardTitle>Xoá workspace</CardTitle>

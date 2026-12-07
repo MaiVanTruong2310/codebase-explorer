@@ -12,26 +12,36 @@ trả 404.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...auth import notify
 from ...auth.accounts import AccountError
-from ...auth.audit import MAX_PAGE, AuditAction, AuditRow, list_events, record
+from ...auth.audit import (
+    MAX_PAGE,
+    AuditAction,
+    AuditRow,
+    ip_visible,
+    list_events,
+    owner_ids,
+    record,
+)
 from ...auth.email_flow import send_invite
 from ...auth.invites import create_invite, invite_link, invite_status, list_invites, revoke_invite
 from ...auth.login_ips import is_company, member_ips
 from ...auth.provisioning import provision_member, reissue_member_password
-from ...auth.rbac import can_manage_member
+from ...auth.rbac import OWNER, can_manage_member
 from ...auth.sessions import now, revoke_all
 from ...auth.workspaces import WorkspaceError, ensure_owner_remains, membership_of
 from ...core.config import get_settings
 from ...core.errors import NotFoundError, PlanLimitError
 from ...core.plans import check_can_suspend, check_member_role, limits_of
-from ...store.models import Invite, Membership, User, UserIdentity
+from ...store.models import AuditEvent, Invite, Membership, User, UserIdentity
 from ..auth_schemas import (
     AuditEventOut,
     AuditPage,
@@ -223,10 +233,13 @@ def create_member(body: MemberCreate, request: Request, session: SessionDep,
             session, admin.tenant, admin.user, email=body.email, name=body.name,
             job_title=body.job_title, role=body.role, ttl_hours=body.ttl_hours,
             ip=client_ip(request))
+        session.commit()
     except AccountError as exc:
         session.rollback()
         raise _provision_error(exc) from exc
-    session.commit()
+    except IntegrityError as exc:
+        session.rollback()  # trùng email đua với một lần đăng ký khác
+        raise HTTPException(status.HTTP_409_CONFLICT, "email đã có tài khoản") from exc
     member = membership_of(session, admin.tenant.id, user.id)
     assert member is not None
     return _credential(user, member, password, expires, admin)
@@ -249,6 +262,12 @@ def create_members_bulk(body: MemberBulkIn, request: Request, session: SessionDe
         except (AccountError, PlanLimitError) as exc:
             rows.append(MemberBulkRow(email=item.email.strip().lower(), ok=False,
                                       error=str(exc)))
+            continue
+        except IntegrityError:
+            # Trùng email đua với một lần đăng ký khác (unique index): savepoint của dòng này
+            # đã huỷ, các dòng khác giữ nguyên.
+            rows.append(MemberBulkRow(email=item.email.strip().lower(), ok=False,
+                                      error="email đã có tài khoản"))
             continue
         member = membership_of(session, admin.tenant.id, user.id)
         assert member is not None
@@ -317,6 +336,16 @@ def _audit_out(row: AuditRow, *, show_ip: bool) -> AuditEventOut:
                          details=dict(e.details or {}), ip=e.ip if show_ip else None)
 
 
+def audit_ip_rule(session: Session, admin: Principal) -> Callable[[AuditEvent], bool]:
+    """Hàm quyết định IP của từng sự kiện có hiện cho `admin` không (auth/audit.py::ip_visible).
+    Workspace hợp tác (Teams) không cho chủ nhà xem IP của thành viên, kể cả trong nhật ký."""
+    if not is_company(admin.tenant):
+        return lambda _e: False
+    owners = owner_ids(session, admin.tenant.id)
+    viewer_is_owner = admin.role == OWNER
+    return lambda e: ip_visible(e, viewer_is_owner=viewer_is_owner, owners=owners)
+
+
 LimitParam = Query(default=50, ge=1, le=MAX_PAGE)
 BeforeParam = Query(default=None)
 ActionParam = Query(default=None)
@@ -329,9 +358,8 @@ def audit(session: SessionDep, admin: AdminDep, limit: int = LimitParam,
     """Nhật ký hoạt động của workspace đang chọn, mới nhất trước. Phân trang bằng `before`
     (id sự kiện cuối của trang trước, lấy từ `next_before`)."""
     rows = list_events(session, admin.tenant.id, limit=limit, before=before, action=action)
-    # Workspace hợp tác (Teams) không cho chủ nhà xem IP của thành viên, kể cả trong nhật ký.
-    show_ip = is_company(admin.tenant)
-    items = [_audit_out(r, show_ip=show_ip) for r in rows]
+    show_ip = audit_ip_rule(session, admin)
+    items = [_audit_out(r, show_ip=show_ip(r.event)) for r in rows]
     return AuditPage(items=items, next_before=items[-1].id if len(items) == limit else None)
 
 

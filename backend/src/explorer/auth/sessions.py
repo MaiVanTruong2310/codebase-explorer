@@ -20,7 +20,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..store.models import AuthSession, Membership, MfaChallenge, Tenant, User
+from ..store.models import AuthSession, Membership, MfaChallenge, Tenant, TenantPolicy, User
 from .login_ips import normalize_ip, purge_expired
 from .tokens import hash_token, new_token
 
@@ -49,6 +49,21 @@ def _oldest_allowed(at: datetime) -> datetime:
     return at - timedelta(days=get_settings().session_ttl_days)
 
 
+def policy_max_hours(db: Session, user: User, tenant_id: uuid.UUID | None) -> int | None:
+    """Thời gian tối đa của phiên theo chính sách công ty (`tenant_policies.session_max_hours`),
+    ngắn nhất giữa công ty của tài khoản managed và workspace Enterprise `tenant_id` của phiên.
+    None khi không công ty nào đặt."""
+    ids = {i for i in (user.managed_tenant_id, tenant_id) if i is not None}
+    if not ids:
+        return None
+    rows = db.execute(select(TenantPolicy.session_max_hours)
+                      .join(Tenant, Tenant.id == TenantPolicy.tenant_id)
+                      .where(TenantPolicy.tenant_id.in_(ids), Tenant.plan == "enterprise",
+                             TenantPolicy.session_max_hours.is_not(None))).scalars().all()
+    hours = [h for h in rows if h is not None]
+    return min(hours) if hours else None
+
+
 def create_session(db: Session, user: User, *, remember: bool, user_agent: str | None,
                    tenant_id: uuid.UUID | None = None,
                    mfa_verified: bool = False, ip: str | None = None) -> tuple[str, AuthSession]:
@@ -64,7 +79,11 @@ def create_session(db: Session, user: User, *, remember: bool, user_agent: str |
     raw, digest = new_token()
     t = now()
     addr = normalize_ip(ip)
-    row = AuthSession(tenant_id=tenant_id or default_workspace(db, user.id), user_id=user.id,
+    workspace = tenant_id or default_workspace(db, user.id)
+    cap = policy_max_hours(db, user, workspace)
+    if cap is not None:
+        ttl = min(ttl, timedelta(hours=cap))
+    row = AuthSession(tenant_id=workspace, user_id=user.id,
                       token_hash=digest, user_agent=(user_agent or "")[:300] or None,
                       expires_at=t + ttl, last_seen_at=t,
                       mfa_verified_at=t if mfa_verified else None,
@@ -105,6 +124,15 @@ def resolve_session(db: Session, raw: str, ip: str | None = None) -> ActiveSessi
             sess.tenant_id = fallback
             changed = True
         current = active_membership(db, fallback, user.id)
+    # Hạn phiên theo chính sách công ty áp cho mọi API, kể cả API cấp tài khoản (/me, thông
+    # báo, đổi mật khẩu), không chỉ API của workspace (auth/policy.py): công ty đặt 1 giờ thì
+    # cookie 3 ngày không được dùng tiếp sau 1 giờ. Đổi workspace đang chọn sang workspace có
+    # hạn ngắn hơn cũng làm phiên cũ hết hạn.
+    cap = policy_max_hours(db, user, sess.tenant_id)
+    if cap is not None and t - sess.created_at > timedelta(hours=cap):
+        sess.revoked_at = t
+        db.commit()
+        return None
     addr = normalize_ip(ip)
     if addr is not None and addr != sess.last_ip:
         sess.last_ip = addr

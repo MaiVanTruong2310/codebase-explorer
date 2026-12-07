@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { InputField, SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
 import { useAuthStore } from "../auth/authStore";
+import { authApi } from "../auth/remoteAuth";
 import { PLAN_ORDER, TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
 import { formatDate, periodInfo } from "./planPeriod";
@@ -69,7 +70,12 @@ function requestTitle(req: PlanRequest): string {
 }
 
 /** Gói đang dùng: ngày đăng ký, kỳ hạn, hạn chót gia hạn. */
-function SubscriptionCard({ plan, onRenew }: { plan: TenantPlan; onRenew?: () => void }) {
+function SubscriptionCard({ plan, contractEndsAt, onRenew }: {
+  plan: TenantPlan;
+  /** Ngày hết hạn hợp đồng Enterprise (/me/flags), null nếu hợp đồng không ghi hạn. */
+  contractEndsAt: string | null;
+  onRenew?: () => void;
+}) {
   const info = periodInfo(plan);
   const badge = info.state === "grace"
     ? <Badge variant="danger" size="sm">Đã hết hạn</Badge>
@@ -101,12 +107,20 @@ function SubscriptionCard({ plan, onRenew }: { plan: TenantPlan; onRenew?: () =>
           <div className="ce-field"><dt className="ce-label">Ngày đăng ký gói</dt>
             <dd className="ce-profile-readonly-box">
               {plan.plan_started_at ? formatDate(plan.plan_started_at) : "—"}</dd></div>
-          <div className="ce-field"><dt className="ce-label">Hết hạn</dt>
+          <div className="ce-field">
+            <dt className="ce-label">
+              {plan.plan === "enterprise" ? "Hết hạn hợp đồng" : "Hết hạn"}
+            </dt>
             <dd className="ce-profile-readonly-box">
-              {plan.plan_expires_at
-                ? `${formatDate(plan.plan_expires_at)}${info.daysLeft !== null && info.daysLeft > 0
-                  ? ` (còn ${info.daysLeft} ngày)` : ""}`
-                : plan.plan === "starter" ? "Miễn phí, không có kỳ hạn" : "Không có kỳ hạn"}
+              {plan.plan === "enterprise"
+                // Enterprise không có kỳ gói trả trước: hạn là ngày hết hạn hợp đồng
+                // (tenant_contracts.ends_at), cùng nguồn với dải cảnh báo đầu trang.
+                ? contractEndsAt ? formatDate(contractEndsAt) : "Theo hợp đồng, không ghi hạn"
+                : plan.plan_expires_at
+                  ? formatDate(plan.plan_expires_at)
+                    + (info.daysLeft !== null && info.daysLeft > 0
+                      ? ` (còn ${info.daysLeft} ngày)` : "")
+                  : plan.plan === "starter" ? "Miễn phí, không có kỳ hạn" : "Không có kỳ hạn"}
             </dd></div>
           {plan.plan_cycle ? (
             <div className="ce-field"><dt className="ce-label">Chu kỳ</dt>
@@ -219,6 +233,13 @@ export function BillingPage() {
   // Yêu cầu nâng gói, gia hạn và trạng thái thanh toán chỉ dành cho owner (backend OwnerDep);
   // người khác chỉ xem gói hiện tại, không gọi các API đó để khỏi nhận 403.
   const isOwner = useAuthStore((s) => s.session?.workspaceRole === "owner");
+  const session = useAuthStore((s) => s.session);
+  // Cùng khoá với ConsoleLayout nên dùng lại dữ liệu đã tải; cần cho ngày hết hạn hợp đồng.
+  const flags = useQuery({
+    queryKey: ["me", "flags", session?.userId, session?.tenantId],
+    queryFn: authApi.meFlags,
+    enabled: session !== null,
+  });
   const requests = useQuery({
     queryKey: PLAN_REQUESTS_KEY, queryFn: api.planRequests, enabled: isOwner,
   });
@@ -306,13 +327,15 @@ export function BillingPage() {
         <p className="ce-console-lead">
           Chưa có thanh toán tự động: tạo yêu cầu nâng gói hoặc gia hạn, chuyển khoản theo mã
           VietQR, rồi chờ đội vận hành xác nhận. Hạ gói: owner chọn gói thấp hơn ở trang{" "}
-          <a href="/pricing">Bảng giá</a> (có hiệu lực ngay). Gói Enterprise: liên hệ qua trang{" "}
-          <a href="/contact">Liên hệ</a>.
+          <a href="/pricing">Bảng giá</a> (có hiệu lực ngay).
+          {plan?.plan === "enterprise" ? null : (
+            <> Gói Enterprise: liên hệ qua trang <a href="/contact">Liên hệ</a>.</>
+          )}
         </p>
       </header>
 
       {plan ? (
-        <SubscriptionCard plan={plan}
+        <SubscriptionCard plan={plan} contractEndsAt={flags.data?.contract_ends_at ?? null}
           onRenew={isOwner && plan.renewable && !pending ? startRenew : undefined} />
       ) : null}
 
@@ -386,6 +409,11 @@ export function BillingPage() {
                   </Button>
                 </div>
               </form>
+            ) : current === "enterprise" ? (
+              <p className="ce-text-muted-sm">
+                Gói Enterprise gia hạn theo hợp đồng, không qua trang này. Liên hệ người phụ trách
+                hợp đồng của công ty để gia hạn hoặc đổi hạn mức.
+              </p>
             ) : (
               <p className="ce-text-muted-sm">
                 Gói hiện tại không tự gia hạn được. Cần Enterprise? Liên hệ qua trang Liên hệ.

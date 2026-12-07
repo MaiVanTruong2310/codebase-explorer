@@ -465,19 +465,20 @@ export function RemoteMembersPage() {
           </ul>
           {isEnterprise ? (
             <p className="ce-text-muted-sm" style={{ marginTop: 12 }}>
-              <UserIcon size={13} /> Quyền xem từng repo cấp theo nhóm hoặc theo người ở trang{" "}
+              <UserIcon size={13} /> Quyền xem repo cấp cho từng người ở thẻ &quot;Quyền xem
+              repo&quot; bên dưới, cấp theo nhóm và xem ma trận ở trang{" "}
               <Link to={CONSOLE_PATHS.access}>Nhóm &amp; quyền repo</Link>.
             </p>
           ) : null}
         </CardContent>
       </Card>
 
-      {/* Enterprise có trang riêng (nhóm + ma trận); các gói còn lại cấp quyền ngay tại đây.
-          Teams luôn hiện, kể cả khi chưa có ai, để chủ nhà khoá repo trước khi mời người đầu
-          tiên (repo ở chế độ "mọi thành viên" thì người mới vào thấy ngay). */}
-      {!familyPlan || (!isTeams && (members.data?.length ?? 0) < 2) ? null : (
-        <RepoAccessCard members={members.data ?? []} />
-      )}
+      {/* Quyền xem repo của từng người. Enterprise cấp theo người ở đây và theo nhóm ở trang
+          Nhóm & quyền repo (trang đó dẫn về đây cho phần theo người). Teams luôn hiện, kể cả khi
+          chưa có ai, để chủ nhà khoá repo trước khi mời người đầu tiên (repo ở chế độ "mọi
+          thành viên" thì người mới vào thấy ngay). */}
+      {plan.data === undefined || (!isEnterprise && !isTeams && (members.data?.length ?? 0) < 2)
+        ? null : <RepoAccessCard members={members.data ?? []} company={isEnterprise} />}
     </div>
   );
 }

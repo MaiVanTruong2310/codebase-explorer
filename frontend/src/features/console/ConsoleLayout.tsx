@@ -197,14 +197,18 @@ export function ConsoleLayout({
     queryFn: authApi.meFlags,
     enabled: session !== null,
     staleTime: 0,
-    // Màn bắt buộc MFA: kiểm tra lại định kỳ để tự vào workspace ngay khi bật xong.
-    refetchInterval: (query) => (query.state.data?.mfa_setup_required ? 4000 : false),
   });
   const forcePassword = flags.data?.must_change_password === true;
   const contractState = flags.data?.contract_state ?? null;
   const contractEndsAt = flags.data?.contract_ends_at ?? null;
   const forceMfa = flags.data?.mfa_setup_required === true;
-  const planId = useTenantPlan().data?.plan;
+  // Vừa bật MFA trên màn bắt buộc: giữ màn đó (và bộ mã khôi phục chỉ hiện một lần) tới khi
+  // người dùng bấm "Xong", dù cờ tải lại (ví dụ khi quay lại tab) đã báo không cần MFA nữa.
+  const [mfaFinishing, setMfaFinishing] = useState(false);
+  // Workspace đang bị chặn (hoặc chưa biết): không gọi API workspace, backend sẽ trả 403.
+  const locked = flags.data === undefined || forcePassword || contractState === "expired"
+    || forceMfa || mfaFinishing;
+  const planId = useTenantPlan(!locked).data?.plan;
   // Chưa biết loại tài khoản (đang tải) thì ẩn luôn, tránh chớp banner với tài khoản công ty.
   const hideVerify = flags.data === undefined || flags.data.account_kind === "managed";
   // Chưa biết cờ chính sách (đang tải hoặc lỗi) thì chưa hiện nội dung workspace: render sớm sẽ
@@ -226,8 +230,16 @@ export function ConsoleLayout({
     content = <ForcedPasswordChange onDone={() => void flags.refetch()} />;
   } else if (contractState === "expired") {
     content = <ContractExpiredScreen endsAt={contractEndsAt} />;
-  } else if (forceMfa) {
-    content = <MfaRequiredScreen />;
+  } else if (forceMfa || mfaFinishing) {
+    content = (
+      <MfaRequiredScreen
+        onEnabled={() => setMfaFinishing(true)}
+        onDone={() => {
+          setMfaFinishing(false);
+          void flags.refetch();
+        }}
+      />
+    );
   } else if (contractState === "expiring" || contractState === "grace") {
     content = (
       <>
@@ -316,7 +328,9 @@ export function ConsoleLayout({
           className={`ce-console-nav${navOpen ? " is-open" : ""}`}
           aria-label="Điều hướng console"
         >
-          {NAV_GROUPS.map((group) => (
+          {/* Đang bị chặn (đổi mật khẩu tạm, bật MFA, hợp đồng hết hạn): không cho chuyển trang,
+              chỉ còn nút đăng xuất và trang giới thiệu. */}
+          {locked ? null : NAV_GROUPS.map((group) => (
             <div key={group.title} className="ce-console-nav-group">
               <p className="ce-console-nav-title">{group.title}</p>
               {group.items

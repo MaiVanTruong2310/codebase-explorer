@@ -17,7 +17,7 @@ from starlette.routing import Route
 
 from ..analysis.discover import RepoTooLargeError
 from ..assistant.llm import make_llm
-from ..auth.dns_verify import doh_resolver
+from ..auth.dns_verify import DNS_VERIFY_PER_IP_HOUR, DNS_VERIFY_PER_TENANT_HOUR, doh_resolver
 from ..auth.mfa import MfaError, MfaUnavailableError
 from ..auth.rate_limit import LoginLimiter, SendLimiter
 from ..billing.plan_requests import PlanRequestError
@@ -117,6 +117,8 @@ def create_app(session_factory: sessionmaker[Session] | None = None) -> FastAPI:
     app.state.assistant_llm = make_llm(settings)
     app.state.upstream = UpstreamCache()
     app.state.dns = doh_resolver(settings.dns_doh_url)  # test thay bằng bản giả
+    # Mỗi lần xác minh domain gọi DNS-over-HTTPS (tối đa 5 giây): giới hạn theo workspace và IP.
+    app.state.dns_limiter = SendLimiter(DNS_VERIFY_PER_TENANT_HOUR, DNS_VERIFY_PER_IP_HOUR, 3600)
     app.state.oauth_register_limiter = LoginLimiter(settings.mcp_register_max_per_ip_hour, 3600)
     if settings.dev_auth_fallback and not settings.is_local:
         log.error("DEV_AUTH_FALLBACK=true nhưng APP_BASE_URL không phải máy cục bộ: tài khoản "

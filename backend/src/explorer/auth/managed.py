@@ -20,11 +20,11 @@ import secrets
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..store.models import Tenant, TenantContract, TenantDomain, User
-from .accounts import AccountError, create_account, normalize_email
+from ..store.models import Membership, Tenant, TenantContract, TenantDomain, User
+from .accounts import AccountError, create_account, find_user_by_email, normalize_email
 from .passwords import hash_password
 
 TTL_MIN_HOURS = 1
@@ -113,6 +113,42 @@ def temp_password_expired(user: User, at: datetime) -> bool:
             and user.temp_password_expires_at <= at)
 
 
+def reclaim_unverified(db: Session, tenant_id: uuid.UUID, email: str) -> bool:
+    """Gỡ tài khoản cá nhân chiếm chỗ email công ty, nếu chưa từng xác minh email.
+
+    Người ngoài có thể đăng ký `ceo@acme.com` trước khi công ty xác minh domain (sau đó thì
+    `accounts.create_account` đã chặn). Tài khoản chưa xác minh email chưa chứng minh được là
+    chủ hộp thư, nên công ty sở hữu domain được lấy lại email đó. Chỉ gỡ khi tài khoản không là
+    thành viên của workspace nào có người khác: workspace chỉ có mình người đó bị xoá theo (đó
+    là dữ liệu của kẻ chiếm chỗ). Tài khoản đã xác minh email, hoặc đang ở workspace chung với
+    người khác, thì giữ nguyên và việc cấp tài khoản báo "email đã có tài khoản".
+
+    Trả True nếu đã gỡ, và ghi sự kiện `domain.account_reclaimed` vào nhật ký của công ty
+    `tenant_id`. Người gọi đã kiểm tra email thuộc domain đã xác minh của công ty."""
+    from .audit import record  # tránh import vòng
+
+    user = find_user_by_email(db, email)
+    if user is None or user.account_kind != "personal" or user.email_verified_at is not None:
+        return False
+    solo_ids = list(db.scalars(select(Membership.tenant_id)
+                               .where(Membership.user_id == user.id)))
+    for solo_id in solo_ids:
+        others = db.scalar(select(func.count()).select_from(Membership)
+                           .where(Membership.tenant_id == solo_id,
+                                  Membership.user_id != user.id))
+        if others:
+            return False
+    for solo_id in solo_ids:
+        owned = db.get(Tenant, solo_id)
+        if owned is not None:
+            db.delete(owned)
+    db.delete(user)
+    db.flush()
+    record(db, "domain.account_reclaimed", tenant_id=tenant_id,
+           details={"email": email, "workspaces_removed": len(solo_ids)})
+    return True
+
+
 def create_managed_account(db: Session, tenant: Tenant, *, email: str, name: str,
                            ttl_hours: int, at: datetime) -> tuple[User, str, datetime]:
     """Tạo tài khoản managed của `tenant` kèm mật khẩu tạm; chưa thêm vào workspace (người gọi
@@ -120,9 +156,10 @@ def create_managed_account(db: Session, tenant: Tenant, *, email: str, name: str
     sai domain công ty hoặc đã có tài khoản (kể cả tài khoản cá nhân: không chuyển đổi)."""
     email = normalize_email(email)
     ensure_email_in_company_domain(db, tenant.id, email)
+    reclaim_unverified(db, tenant.id, email)
     password = generate_temp_password()
     user = create_account(db, email=email, name=name or email.split("@", 1)[0],
-                          password=password)
+                          password=password, managed=True)
     user.account_kind = "managed"
     user.managed_tenant_id = tenant.id
     user.must_change_password = True

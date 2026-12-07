@@ -229,8 +229,7 @@ export function LegalPage() {
             <h1 className="site-h1">Điều khoản sử dụng &amp; Chính sách bảo mật</h1>
             <p className="site-lead">
               Quy định minh bạch về xử lý metadata AST và cam kết Zero-Source-in-DB. Mục nào mô tả
-              tính năng chưa có (MFA bắt buộc theo workspace, SSO, KMS BYOK) đều ghi rõ là đang
-              phát triển.
+              tính năng chưa có (SSO, KMS BYOK) đều ghi rõ là đang phát triển.
             </p>
           </div>
 

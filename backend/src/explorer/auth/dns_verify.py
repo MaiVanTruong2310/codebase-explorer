@@ -26,6 +26,11 @@ RECORD_PREFIX = "_cbx-verify"
 VALUE_PREFIX = "cbx-verify="
 _TIMEOUT_SECONDS = 5.0
 _TXT_TYPE = 16
+# Số lần bấm "Xác minh" tối đa mỗi giờ (api/main.py::dns_limiter), và số domain một công ty
+# được thêm (api/routers/admin_access.py::add_domain).
+DNS_VERIFY_PER_TENANT_HOUR = 20
+DNS_VERIFY_PER_IP_HOUR = 40
+MAX_DOMAINS_PER_TENANT = 20
 
 
 def new_token() -> str:
@@ -55,9 +60,13 @@ def doh_resolver(url: str) -> Resolver:
                             headers={"accept": "application/dns-json"},
                             timeout=_TIMEOUT_SECONDS)
             res.raise_for_status()
-            answers = res.json().get("Answer") or []
+            payload = res.json()
         except (httpx.HTTPError, ValueError) as exc:
             log.warning("tra cứu DNS %s lỗi: %s", name, exc.__class__.__name__)
+            return []
+        # Phản hồi không phải object JSON (mảng, chuỗi): coi như không có bản ghi.
+        answers = payload.get("Answer") if isinstance(payload, dict) else None
+        if not isinstance(answers, list):
             return []
         values: list[str] = []
         for answer in answers:

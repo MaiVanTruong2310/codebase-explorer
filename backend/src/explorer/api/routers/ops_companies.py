@@ -17,19 +17,20 @@ cho owner/admin công ty đó), nên công ty thấy Operator đã làm gì.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...auth import managed
 from ...auth.accounts import AccountError, find_user_by_email, normalize_email, unique_slug
 from ...auth.audit import record
 from ...auth.rbac import OWNER
-from ...auth.seats import seats_used
+from ...auth.seats import lock_tenant, seats_used
 from ...auth.sessions import now, revoke_all
 from ...auth.workspaces import WorkspaceError, add_member, membership_of
 from ...billing.contracts import contract_status
@@ -37,13 +38,17 @@ from ...core.plans import TECH_MAX_FILES
 from ...store.models import (
     LEAD_STATUSES,
     ContactLead,
+    GitHubInstallation,
     Membership,
+    Repo,
     Tenant,
     TenantContract,
     TenantDomain,
     User,
 )
+from ...worker.scan_orchestrator import is_scanning
 from ..deps import SessionDep, client_ip
+from .auth import GitHubAppDep
 from .ops import OperatorDep
 
 router = APIRouter(tags=["ops"])
@@ -135,6 +140,16 @@ class ContractIn(BaseModel):
     temp_password_ttl_hours: int = Field(default=managed.TTL_DEFAULT_HOURS,
                                          ge=managed.TTL_MIN_HOURS, le=managed.TTL_MAX_HOURS)
     note: str = Field(default="", max_length=2000)
+
+    @field_validator("ends_at")
+    @classmethod
+    def _utc(cls, value: datetime | None) -> datetime | None:
+        """Không ghi múi giờ thì hiểu là UTC. DB trả thời điểm có múi giờ: so với thời điểm
+        không múi giờ luôn khác nhau, nên mỗi lần lưu đều tưởng là hạn mới và gửi lại thư
+        nhắc hết hạn."""
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value
 
 
 class CompanyCreate(ContractIn):
@@ -232,15 +247,17 @@ def list_companies(session: SessionDep, _op: OperatorDep,
                    within_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
                    ) -> list[CompanyOut]:
     """Mọi công ty Enterprise, mới nhất trước. `within_days`: chỉ công ty có hợp đồng hết hạn
-    trong ngần ấy ngày tới (kể cả đã hết hạn), hết hạn sớm nhất trước, để gia hạn kịp."""
-    tenants = session.scalars(select(Tenant).where(Tenant.plan == "enterprise")
-                              .order_by(Tenant.created_at.desc()).limit(MAX_LIST))
-    rows = [_company_out(session, t) for t in tenants]
+    trong ngần ấy ngày tới (kể cả đã hết hạn), hết hạn sớm nhất trước, để gia hạn kịp. Lọc ngay
+    trong SQL trước `MAX_LIST`, để công ty lâu năm (dễ hết hạn nhất) không bị cắt mất."""
+    stmt = select(Tenant).where(Tenant.plan == "enterprise")
     if within_days is None:
-        return rows
-    horizon = now() + timedelta(days=within_days)
-    due = [r for r in rows if r.ends_at is not None and r.ends_at <= horizon]
-    return sorted(due, key=lambda r: r.ends_at or horizon)
+        stmt = stmt.order_by(Tenant.created_at.desc())
+    else:
+        horizon = now() + timedelta(days=within_days)
+        stmt = (stmt.join(TenantContract, TenantContract.tenant_id == Tenant.id)
+                .where(TenantContract.ends_at.is_not(None), TenantContract.ends_at <= horizon)
+                .order_by(TenantContract.ends_at.asc()))
+    return [_company_out(session, t) for t in session.scalars(stmt.limit(MAX_LIST))]
 
 
 @router.get("/ops/companies/{tenant_id}")
@@ -291,10 +308,23 @@ def create_company(body: CompanyCreate, request: Request, session: SessionDep,
            details={"name": tenant.name, "domain": domain, "owner": owner_email,
                     "seat_limit": body.seat_limit, "repo_limit": body.repo_limit,
                     "max_files": body.max_files}, ip=client_ip(request))
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        # Công ty khác vừa xác minh cùng domain, hoặc email owner vừa được đăng ký.
+        session.rollback()
+        raise _bad(AccountError("domain hoặc email owner vừa được dùng; tải lại rồi thử lại"),
+                   status.HTTP_409_CONFLICT) from exc
     return CompanyCreated(company=_company_out(session, tenant),
                           owner=TempCredential(email=owner_email, temp_password=password,
                                                expires_at=expires))
+
+
+def _contract_terms(seat_limit: int | None, repo_limit: int | None, max_files: int | None,
+                    ends_at: datetime | None, ttl_hours: int | None) -> dict[str, object]:
+    return {"seat_limit": seat_limit, "repo_limit": repo_limit, "max_files": max_files,
+            "ends_at": ends_at.isoformat() if ends_at else None,
+            "temp_password_ttl_hours": ttl_hours}
 
 
 @router.put("/ops/companies/{tenant_id}/contract")
@@ -305,13 +335,14 @@ def update_contract(tenant_id: uuid.UUID, body: ContractIn, request: Request,
     if contract is None:
         contract = TenantContract(tenant_id=tenant.id)
         session.add(contract)
-    before = {"seat_limit": contract.seat_limit, "repo_limit": contract.repo_limit,
-              "max_files": contract.max_files}
+    before = _contract_terms(contract.seat_limit, contract.repo_limit, contract.max_files,
+                             contract.ends_at, contract.temp_password_ttl_hours)
     _apply_contract(contract, body)
     record(session, "platform.contract_updated", tenant_id=tenant.id,
            details={"from": before,
-                    "to": {"seat_limit": body.seat_limit, "repo_limit": body.repo_limit,
-                           "max_files": body.max_files}}, ip=client_ip(request))
+                    "to": _contract_terms(body.seat_limit, body.repo_limit, body.max_files,
+                                          body.ends_at, body.temp_password_ttl_hours)},
+           ip=client_ip(request))
     session.commit()
     return _company_out(session, tenant)
 
@@ -322,16 +353,33 @@ class CompanyDelete(BaseModel):
 
 @router.delete("/ops/companies/{tenant_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_company(tenant_id: uuid.UUID, body: CompanyDelete, request: Request,
-                   session: SessionDep, _op: OperatorDep) -> Response:
+                   session: SessionDep, _op: OperatorDep, app: GitHubAppDep) -> Response:
     """Xoá công ty Enterprise cùng mọi dữ liệu và tài khoản nhân viên của nó (không hoàn tác
-    được). Phải gõ đúng tên công ty. Nhật ký ghi ở cấp nền tảng vì công ty không còn."""
+    được). Phải gõ đúng tên công ty. Nhật ký ghi ở cấp nền tảng vì công ty không còn.
+
+    409 khi còn repo đang quét (như xoá một repo, api/routers/repos.py::delete_repo). Sau khi
+    xoá, bỏ token GitHub App đang cache của các installation không còn workspace nào dùng."""
     tenant = _enterprise(session, tenant_id)
     if body.confirm_name.strip() != tenant.name:
         raise _bad(AccountError("tên xác nhận không khớp"))
+    if lock_tenant(session, tenant.id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy công ty Enterprise")
+    repos = session.scalars(select(Repo).where(Repo.tenant_id == tenant.id).with_for_update())
+    if any(is_scanning(r) for r in repos):
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "công ty còn repo đang quét, thử lại sau")
+    installations = set(session.scalars(select(GitHubInstallation.installation_id)
+                                        .where(GitHubInstallation.tenant_id == tenant.id)))
     record(session, "platform.tenant_deleted", details={"name": tenant.name, "slug": tenant.slug},
            ip=client_ip(request))
     session.delete(tenant)
     session.commit()
+    if app is not None:
+        still_used = set(session.scalars(
+            select(GitHubInstallation.installation_id)
+            .where(GitHubInstallation.installation_id.in_(installations))))
+        for iid in installations - still_used:
+            app.forget(iid)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -346,6 +394,10 @@ def reissue_owner(tenant_id: uuid.UUID, body: OwnerIn, request: Request, session
     try:
         email = normalize_email(body.email)
         existing = find_user_by_email(session, email)
+        if (existing is not None and existing.account_kind == "personal"
+                and managed.email_domain(email) in managed.verified_domains(session, tenant.id)
+                and managed.reclaim_unverified(session, tenant.id, email)):
+            existing = None  # tài khoản cá nhân chưa xác minh chiếm chỗ email công ty: đã gỡ
         at = now()
         ttl = managed.ttl_hours_of(session, tenant.id)
         if existing is None:

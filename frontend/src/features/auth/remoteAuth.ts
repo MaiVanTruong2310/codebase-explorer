@@ -122,6 +122,11 @@ export type AuditAction =
   | "workspace.renamed"
   | "workspace.plan_changed"
   | "workspace.plan_expired"
+  | "workspace.policy_changed"
+  | "domain.added"
+  | "domain.verified"
+  | "domain.removed"
+  | "domain.account_reclaimed"
   | "billing.plan_requested"
   | "billing.plan_request_cancelled"
   | "billing.plan_request_approved"
@@ -646,6 +651,9 @@ const OAUTH_ERRORS: Record<string, string> = {
   email_exists:
     "Email này đã có tài khoản. Đăng nhập bằng mật khẩu, rồi liên kết trong phần cài đặt tài khoản.",
   account_disabled: "Tài khoản đã bị vô hiệu hoá. Liên hệ admin của workspace.",
+  company_domain:
+    "Email này thuộc domain của một công ty dùng gói Enterprise. "
+    + "Liên hệ quản trị công ty để được cấp tài khoản.",
   managed_no_link:
     "Tài khoản do công ty cấp chỉ đăng nhập bằng email và mật khẩu, không dùng GitHub hay Google cá nhân.",
   invite_invalid: "Lời mời không còn hiệu lực.",

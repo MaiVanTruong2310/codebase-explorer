@@ -118,6 +118,11 @@ def prepare_password_reset(db: Session, email: str) -> MailMessage | None:
     user = find_user_by_email(db, address)
     if user is None or not user.is_active:
         return None
+    if user.must_change_password:
+        # Tài khoản đang ở mật khẩu tạm do công ty cấp (chưa kích hoạt, hoặc mật khẩu tạm đã
+        # hết hạn): không tự kích hoạt qua "Quên mật khẩu", phải nhờ admin cấp lại mật khẩu tạm
+        # (auth/managed.py). Vẫn trả None như email không có tài khoản, không lộ trạng thái.
+        return None
     minutes = get_settings().password_reset_ttl_minutes
     raw = issue_token(db, user, RESET, timedelta(minutes=minutes))
     return templates.reset_password(user.email, user.name, _link("/reset-password", raw),

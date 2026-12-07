@@ -24,12 +24,16 @@ const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyl
 
 export function ConsoleLoginIpsPage() {
   const isRemote = useAuthStore((s) => s.session !== null);
+  // Đổi workspace thì tải lại: dữ liệu cũ là IP của thành viên workspace trước.
+  const tenantId = useAuthStore((s) => s.session?.tenantId ?? null);
   const [data, setData] = useState<WorkspaceLoginIps | null>(null);
   const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     if (!isRemote) return;
     let alive = true;
+    setData(null);
+    setError(null);
     authApi
       .memberLoginIps()
       .then((d) => alive && setData(d))
@@ -37,7 +41,7 @@ export function ConsoleLoginIpsPage() {
     return () => {
       alive = false;
     };
-  }, [isRemote]);
+  }, [isRemote, tenantId]);
 
   const planBlocked =
     error instanceof ApiError && error.status === 403 && error.message === "company_plan_required";

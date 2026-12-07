@@ -46,10 +46,12 @@ def test_member_changes_are_logged_and_notified(app_factory: Callable[[], TestCl
     member = app_factory()
     me = invite_and_accept(owner, member, "dev@acme.vn", role="developer")
     dev_id = me["id"]
-    # Mới nhất trước: cấp tài khoản, tạo workspace. register() đặt gói Enterprise thẳng trong DB
-    # (force_plan) nên không có sự kiện đổi gói; Enterprise cấp tài khoản thay cho lời mời.
-    assert _actions(owner) == ["member.account_created", "workspace.created"]
-    created = _events(owner)[0]
+    # Mới nhất trước: nhân viên đổi mật khẩu tạm, cấp tài khoản, tạo workspace. register() đặt
+    # gói Enterprise thẳng trong DB (force_plan) nên không có sự kiện đổi gói; Enterprise cấp
+    # tài khoản thay cho lời mời. Sự kiện tài khoản của nhân viên nằm trong nhật ký công ty.
+    assert _actions(owner) == ["account.password_changed", "member.account_created",
+                               "workspace.created"]
+    created = _events(owner)[1]
     assert created["actor"]["email"] == "owner@acme.vn"
     assert created["target"]["email"] == "dev@acme.vn"
     assert created["details"] == {"email": "dev@acme.vn", "role": "developer"}

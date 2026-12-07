@@ -15,6 +15,7 @@ import {
   ShieldCheckIcon,
 } from "../../components/ui/Icons";
 import { InputField, SelectField, TextareaField } from "../../components/ui/InputField";
+import { PlannedTag } from "../../components/ui/PlannedTag";
 import { toast } from "../../components/ui/Toast";
 import { useAuthStore } from "../../features/auth/authStore";
 import { validateEmail, validateRequiredText } from "../../features/auth/validation";
@@ -256,7 +257,11 @@ export function ContactPage() {
                   <div className="site-cluster site-cluster--sm">
                     <KeyIcon size={17} />
                     <CardTitle as="h3">Triển khai Enterprise KMS BYOK</CardTitle>
+                    <PlannedTag label="Đang phát triển" />
                   </div>
+                  <CardDescription>
+                    KMS BYOK và bản VPC/self-host chưa phát hành; có thể trao đổi trước về yêu cầu.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ul className="ce-docs-list">
@@ -288,8 +293,8 @@ export function ContactPage() {
                   </div>
                   <CardTitle as="h2">Đã nhận yêu cầu thành công</CardTitle>
                   <CardDescription>
-                    Cảm ơn {receipt.name}. Yêu cầu tư vấn của bạn đã được ghi nhận ở chế độ mô
-                    phỏng phía client (không gửi dữ liệu qua mạng).
+                    Cảm ơn {receipt.name}. Yêu cầu đã được gửi tới máy chủ; chúng tôi sẽ liên hệ
+                    lại qua {receipt.email}. Giữ mã tham chiếu để tra cứu.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
