@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 
 from ..store.models import User, UserIdentity
 from . import mfa
-from .accounts import AccountError, create_account, find_user_by_email
+from .accounts import COMPANY_DOMAIN_MESSAGE, AccountError, create_account, find_user_by_email
 from .audit import record
 from .email_flow import mark_verified
 from .invites import accept_invite, find_pending, join_invite
@@ -189,6 +189,8 @@ def login_with_identity(db: Session, provider: Provider, ext: ExternalIdentity, 
     try:
         user = create_account(db, email=email, name=ext.name or email, password=None)
     except AccountError as exc:
+        if str(exc) == COMPANY_DOMAIN_MESSAGE:
+            raise IdentityLoginError("company_domain") from exc
         raise IdentityLoginError("email_exists") from exc
     mark_verified(user)
     # Chưa có workspace: trang hoàn tất hồ sơ hỏi tên workspace (onboarding.py).

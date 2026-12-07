@@ -41,6 +41,10 @@ function errorText(error: unknown): string {
     if (error.status === 403 && error.message === "reauth_required") {
       return "Vì lý do bảo mật, hãy đăng xuất rồi đăng nhập lại bằng GitHub/Google, sau đó bật MFA trong vòng 10 phút.";
     }
+    if (error.status === 409 && error.message === "mfa_required_by_company") {
+      return "Công ty bắt buộc xác thực 2 lớp nên không tắt được. "
+        + "Đổi điện thoại thì dùng mã khôi phục hoặc nhờ admin công ty.";
+    }
     if (error.status === 429) return "Nhập sai quá nhiều lần. Thử lại sau ít phút.";
     if (error.status >= 500) return "Máy chủ đang lỗi. Thử lại sau.";
     return error.message.charAt(0).toUpperCase() + error.message.slice(1) + ".";
@@ -78,7 +82,14 @@ function downloadCodes(codes: string[], email: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function MfaSettingsCard() {
+/**
+ * `onEnabled`: gọi ngay khi vừa bật MFA (trước khi hiện mã khôi phục). `onDone`: gọi khi bấm
+ * "Xong" ở bước mã khôi phục. Dùng ở màn bắt buộc MFA (console/EnterpriseGate.tsx).
+ */
+export function MfaSettingsCard({ onEnabled, onDone }: {
+  onEnabled?: () => void;
+  onDone?: () => void;
+} = {}) {
   const session = useAuthStore((s) => s.session);
   const applyRemoteSession = useAuthStore((s) => s.applyRemoteSession);
 
@@ -167,6 +178,7 @@ export function MfaSettingsCard() {
     }
     void run(async () => {
       const res = await authApi.mfaEnable(code.trim());
+      onEnabled?.();
       reset("codes");
       setCodes(res.codes);
       setSaved(false);
@@ -427,6 +439,7 @@ export function MfaSettingsCard() {
                   disabled={!saved} onClick={() => {
                     setCodes(null);
                     reset();
+                    onDone?.();
                   }}>
                   Xong
                 </Button>

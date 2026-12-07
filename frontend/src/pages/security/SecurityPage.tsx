@@ -280,8 +280,9 @@ export function SecurityPage() {
             </h1>
             <p className="site-lead">
               Chúng tôi không lưu nội dung code, cách ly từng workspace ở mọi bảng, và đặt giới
-              hạn cho mỗi lần quét và mỗi lần đọc. Chưa có MFA bắt buộc và SSO doanh nghiệp. Phần
-              nào đang phát triển được ghi rõ là <PlannedTag />.
+              hạn cho mỗi lần quét và mỗi lần đọc. Workspace Enterprise bắt buộc được MFA cho cả
+              công ty; chưa có SSO doanh nghiệp. Phần nào đang phát triển được ghi rõ là{" "}
+              <PlannedTag />.
             </p>
           </div>
 

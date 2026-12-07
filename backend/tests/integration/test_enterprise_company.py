@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from test_auth_api import register
+from test_auth_api import register, register_verified
 
 from explorer.auth.workspaces import WorkspaceError, add_member
 from explorer.core.config import get_settings
@@ -133,10 +133,12 @@ def test_provision_validation_rolls_back(app_factory: Factory, no_fallback: None
     assert post(domain="gmail.com", owner_email="a@gmail.com").status_code == 400
     assert post(domain="khong-hop-le").status_code == 400
     assert post(owner_email="owner@khac.vn").status_code == 400  # email ngoài domain công ty
-    register(app_factory(), email="owner@acme.vn", plan="starter")  # tài khoản cá nhân có sẵn
+    # Tài khoản cá nhân có sẵn, đã xác minh email (chưa xác minh thì bị thu hồi, xem
+    # test_enterprise_hardening.py).
+    register_verified(app_factory(), "owner@acme.vn")
     assert post().status_code == 409  # không chuyển tài khoản cá nhân thành managed
     # Lỗi thì không tạo gì: chỉ còn workspace của tài khoản cá nhân.
-    assert session.scalars(select(Tenant.plan)).all() == ["starter"]
+    assert session.scalars(select(Tenant.plan)).all() == ["teams"]
 
     assert post(owner_email="boss@acme.vn").status_code == 201
     assert post(owner_email="boss2@acme.vn", name="Khác").status_code == 409  # domain đã có chủ
@@ -217,7 +219,10 @@ def test_expired_temp_password_and_owner_reissue(app_factory: Factory, no_fallba
     # Email ngoài domain công ty, hoặc tài khoản cá nhân: từ chối.
     assert operator.post(url, headers=OPS, json={
         "email": "x@khac.vn", "reason": "Đã xác minh với người ký hợp đồng"}).status_code == 400
-    register(app_factory(), email="ca-nhan@acme.vn", plan="starter")
+    # Tài khoản cá nhân đã xác minh email (tạo trước khi công ty xác minh domain; sau đó thì
+    # không đăng ký được nữa).
+    session.add(User(email="ca-nhan@acme.vn", email_verified_at=datetime.now(UTC)))
+    session.commit()
     assert operator.post(url, headers=OPS, json={
         "email": "ca-nhan@acme.vn",
         "reason": "Đã xác minh với người ký hợp đồng"}).status_code == 409

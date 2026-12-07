@@ -11,8 +11,8 @@ import { CONSOLE_PATHS } from "./consolePaths";
  * Chọn workspace ở thanh trên console, giống bộ chọn tổ chức của Supabase: danh sách
  * workspace của tài khoản (vai trò ở từng nơi), dấu ở workspace đang chọn, và lối tạo
  * workspace mới. Chuyển workspace đổi `sessions.tenant_id` ở backend rồi nạp lại hồ sơ;
- * App xoá bộ đệm dữ liệu khi tenantId đổi.
- *
+ * App xoá bộ đệm dữ liệu khi tenantId đổi. Tài khoản do công ty cấp không thấy lối tạo
+ * workspace mới.
  */
 export function WorkspaceSwitcher() {
   const session = useAuthStore((s) => s.session);
@@ -28,6 +28,11 @@ export function WorkspaceSwitcher() {
     queryFn: authApi.workspaces,
     enabled: open,
     staleTime: 10_000,
+  });
+  const flags = useQuery({
+    queryKey: ["me", "flags", session?.userId, session?.tenantId],
+    queryFn: authApi.meFlags,
+    enabled: session !== null,
   });
 
   useEffect(() => {
@@ -47,6 +52,8 @@ export function WorkspaceSwitcher() {
   }, [open]);
 
   if (!session) return null;
+  // Tài khoản công ty cấp không tạo workspace riêng được (backend trả 400); chưa biết thì ẩn.
+  const canCreate = flags.data !== undefined && flags.data.account_kind !== "managed";
 
   const label = (
     <>
@@ -117,16 +124,18 @@ export function WorkspaceSwitcher() {
             </button>
           ))}
           <div className="ce-ws-menu-sep" />
-          <button
-            type="button"
-            className="ce-ws-item ce-ws-item--action"
-            onClick={() => {
-              setOpen(false);
-              navigate(CONSOLE_PATHS.newWorkspace);
-            }}
-          >
-            + Tạo workspace mới
-          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              className="ce-ws-item ce-ws-item--action"
+              onClick={() => {
+                setOpen(false);
+                navigate(CONSOLE_PATHS.newWorkspace);
+              }}
+            >
+              + Tạo workspace mới
+            </button>
+          ) : null}
           <button
             type="button"
             className="ce-ws-item ce-ws-item--action"

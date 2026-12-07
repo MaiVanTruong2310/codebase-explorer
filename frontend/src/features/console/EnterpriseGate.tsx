@@ -31,8 +31,15 @@ export function ContractExpiredScreen({ endsAt }: { endsAt: string | null }) {
   );
 }
 
-/** Công ty bắt buộc xác thực 2 lớp: thiết lập MFA trước khi dùng workspace. */
-export function MfaRequiredScreen() {
+/**
+ * Công ty bắt buộc xác thực 2 lớp: thiết lập MFA trước khi dùng workspace. `onEnabled` báo vừa
+ * bật xong (ConsoleLayout giữ màn này để bộ mã khôi phục không biến mất), `onDone` khi người
+ * dùng bấm "Xong" sau khi đã lưu mã.
+ */
+export function MfaRequiredScreen({ onEnabled, onDone }: {
+  onEnabled?: () => void;
+  onDone?: () => void;
+}) {
   return (
     <div className="ce-console-page">
       <header className="ce-console-hero">
@@ -42,7 +49,7 @@ export function MfaRequiredScreen() {
           bên dưới; xong là vào được workspace.
         </p>
       </header>
-      <MfaSettingsCard />
+      <MfaSettingsCard onEnabled={onEnabled} onDone={onDone} />
     </div>
   );
 }

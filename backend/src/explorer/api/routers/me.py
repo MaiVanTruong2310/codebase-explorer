@@ -13,7 +13,7 @@ from ...auth.avatar import MAX_AVATAR_BYTES, InvalidAvatarError, validate_avatar
 from ...auth.email_flow import is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.login_ips import IpView, is_company_member, own_view, present
-from ...auth.managed import clear_temp_password
+from ...auth.managed import clear_temp_password, temp_password_expired
 from ...auth.onboarding import (
     OnboardingError,
     complete_onboarding,
@@ -228,6 +228,10 @@ def change_password(body: PasswordChangeIn, request: Request, session: SessionDe
         limiter.fail(key, ip_key)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "mật khẩu hiện tại không đúng")
     limiter.reset(key)
+    if temp_password_expired(user, now()):
+        # Đăng nhập lúc mật khẩu tạm còn hạn rồi đợi quá hạn: không kích hoạt được bằng mật
+        # khẩu tạm đã hết hạn, như ở /auth/login. Nhờ admin cấp lại.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "temp_password_expired")
     if user.must_change_password and body.new_password == body.current_password:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "mật khẩu mới phải khác mật khẩu tạm")
@@ -237,8 +241,8 @@ def change_password(body: PasswordChangeIn, request: Request, session: SessionDe
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     clear_temp_password(user)  # tự đặt mật khẩu mới: hết trạng thái mật khẩu tạm
     revoke_all(session, user.id, keep=current)
-    record(session, "account.password_changed", actor_id=user.id, target_id=user.id,
-           ip=client_ip(request))
+    record(session, "account.password_changed", tenant_id=user.managed_tenant_id,
+           actor_id=user.id, target_id=user.id, ip=client_ip(request))
     session.commit()
     notify.password_changed(mailer, user, via_reset=False)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

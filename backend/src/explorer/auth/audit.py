@@ -27,7 +27,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from ..notifications import service as notifications
-from ..store.models import AuditEvent, User
+from ..store.models import AuditEvent, Membership, User
 
 AuditAction = Literal[
     # Workspace
@@ -76,6 +76,8 @@ AuditAction = Literal[
     "domain.added",
     "domain.verified",
     "domain.removed",
+    # Gỡ tài khoản cá nhân chưa xác minh chiếm chỗ email công ty (auth/managed.py)
+    "domain.account_reclaimed",
     # GitHub App
     "github.connected",
     "github.disconnected",
@@ -129,12 +131,31 @@ class AuditRow:
     target: User | None
 
 
+def owner_ids(db: Session, tenant_id: uuid.UUID) -> set[uuid.UUID]:
+    """Owner (kể cả đang bị khoá) của workspace; dùng cho `ip_visible`."""
+    return set(db.scalars(select(Membership.user_id)
+                          .where(Membership.tenant_id == tenant_id,
+                                 Membership.role == "owner")))
+
+
+def ip_visible(event: AuditEvent, *, viewer_is_owner: bool, owners: set[uuid.UUID]) -> bool:
+    """Người xem nhật ký có được thấy IP của sự kiện không. Ẩn IP của Operator nền tảng
+    (`platform.*`, ghi vào nhật ký công ty khi cấp công ty, đổi hợp đồng, cấp lại owner), và
+    với admin thì ẩn IP của owner, cùng quy tắc với danh sách IP đăng nhập (auth/login_ips.py:
+    admin không xem IP của owner). Người gọi còn tự kiểm tra workspace có được xem IP không."""
+    if event.action.startswith("platform."):
+        return False
+    return viewer_is_owner or event.actor_user_id not in owners
+
+
 def list_events(db: Session, tenant_id: uuid.UUID, *, limit: int = 50,
-                before: uuid.UUID | None = None,
-                action: str | None = None) -> list[AuditRow]:
+                before: uuid.UUID | None = None, action: str | None = None,
+                since: datetime | None = None,
+                until: datetime | None = None) -> list[AuditRow]:
     """Sự kiện của workspace, mới nhất trước. `before` là id sự kiện cuối của trang trước
     (phân trang theo (created_at, id)); id không thuộc workspace này thì coi như không có
-    và trả trang đầu, không lộ sự kiện của workspace khác."""
+    và trả trang đầu, không lộ sự kiện của workspace khác. `since` / `until` (có múi giờ)
+    lọc theo thời điểm ngay trong SQL."""
     actor = aliased(User)
     target = aliased(User)
     query = (select(AuditEvent, actor, target)
@@ -143,6 +164,10 @@ def list_events(db: Session, tenant_id: uuid.UUID, *, limit: int = 50,
              .where(AuditEvent.tenant_id == tenant_id))
     if action is not None:
         query = query.where(AuditEvent.action == action)
+    if since is not None:
+        query = query.where(AuditEvent.created_at >= since)
+    if until is not None:
+        query = query.where(AuditEvent.created_at <= until)
     if before is not None:
         cursor = db.execute(select(AuditEvent.created_at, AuditEvent.id)
                             .where(AuditEvent.tenant_id == tenant_id,

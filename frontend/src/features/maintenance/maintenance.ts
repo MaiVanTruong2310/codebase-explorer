@@ -66,6 +66,21 @@ export class OpsApiError extends Error {
   }
 }
 
+/**
+ * Lỗi kiểm tra dữ liệu của FastAPI (422, `detail` là mảng `{loc, msg}`): ghép thành một dòng
+ * "trường: lỗi" thay vì chỉ "Unprocessable Entity".
+ */
+function validationText(items: unknown[]): string | null {
+  const parts = items.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { loc, msg } = item as { loc?: unknown; msg?: unknown };
+    if (typeof msg !== "string") return [];
+    const field = Array.isArray(loc) ? loc.filter((p) => p !== "body").join(".") : "";
+    return [field ? `${field}: ${msg}` : msg];
+  });
+  return parts.length > 0 ? parts.join("; ") : null;
+}
+
 /** Gọi /api/ops bằng phiên Operator (cookie). 401: phiên đã hết, phải đăng nhập lại. */
 export async function opsFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
@@ -76,6 +91,7 @@ export async function opsFetch<T>(path: string, init: RequestInit = {}): Promise
     try {
       const body = (await res.json()) as { detail?: unknown };
       if (typeof body.detail === "string") detail = body.detail;
+      else if (Array.isArray(body.detail)) detail = validationText(body.detail) ?? detail;
     } catch {
       // giữ statusText
     }

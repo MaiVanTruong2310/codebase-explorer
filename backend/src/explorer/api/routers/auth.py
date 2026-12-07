@@ -200,8 +200,8 @@ def reset_password_with_token(body: ResetPasswordIn, request: Request, session: 
         session.rollback()
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "link đặt lại mật khẩu không hợp lệ, đã dùng hoặc đã hết hạn")
-    record(session, "account.password_reset", actor_id=user.id, target_id=user.id,
-           ip=client_ip(request))
+    record(session, "account.password_reset", tenant_id=user.managed_tenant_id,
+           actor_id=user.id, target_id=user.id, ip=client_ip(request))
     session.commit()
     notify.password_changed(mailer, user, via_reset=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -22,6 +22,17 @@ import { validateEmail } from "../auth/validation";
 
 const ROLES: InviteRole[] = ["developer", "read_only", "admin"];
 const MAX_BULK = 100;
+/** Khớp giới hạn của backend (ttl_hours 1..168). */
+const MAX_TTL_HOURS = 168;
+
+/** Hạn mật khẩu tạm: null = dùng mặc định hợp đồng; "invalid" khi không phải số nguyên 1..168. */
+function ttlHours(value: string): number | null | "invalid" {
+  const text = value.trim();
+  if (!text) return null;
+  if (!/^\d+$/.test(text)) return "invalid";
+  const n = Number(text);
+  return n >= 1 && n <= MAX_TTL_HOURS ? n : "invalid";
+}
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
 function parseCsv(text: string): { rows: MemberCreateInput[]; error: string | null } {
@@ -135,6 +146,7 @@ export function ProvisionMembersCard({
   const [role, setRole] = useState<InviteRole>("developer");
   const [ttl, setTtl] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [ttlError, setTtlError] = useState<string | null>(null);
   const [csv, setCsv] = useState("");
   const [csvError, setCsvError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -145,14 +157,16 @@ export function ProvisionMembersCard({
     event.preventDefault();
     const err = validateEmail(email);
     setEmailError(err);
-    if (err) return;
+    const hours = ttlHours(ttl);
+    setTtlError(hours === "invalid" ? `Nhập số giờ nguyên từ 1 đến ${MAX_TTL_HOURS}.` : null);
+    if (err || hours === "invalid") return;
     setBusy(true);
     try {
       const cred = await authApi.createManagedMember({
         email: email.trim(),
         name: name.trim(),
         role,
-        ...(ttl.trim() ? { ttl_hours: Number(ttl) } : {}),
+        ...(hours === null ? {} : { ttl_hours: hours }),
       });
       setIssued([cred]);
       setFailed([]);
@@ -174,8 +188,16 @@ export function ProvisionMembersCard({
     try {
       const out = await authApi.createManagedMembers(parsed.rows);
       setIssued(out.results.flatMap((r) => (r.ok && r.credential ? [r.credential] : [])));
-      setFailed(out.results.filter((r) => !r.ok).map((r) => ({ email: r.email, error: r.error ?? "Lỗi" })));
-      setCsv("");
+      const bad = out.results.filter((r) => !r.ok);
+      setFailed(bad.map((r) => ({ email: r.email, error: r.error ?? "Lỗi" })));
+      // Giữ lại các dòng lỗi trong ô để sửa rồi gửi lại; dòng đã tạo thì bỏ đi.
+      const badEmails = new Set(bad.map((r) => r.email.toLowerCase()));
+      setCsv(
+        parsed.rows
+          .filter((r) => badEmails.has(r.email.trim().toLowerCase()))
+          .map((r) => [r.email, r.name, r.role].join(", "))
+          .join("\n"),
+      );
       onChanged();
     } catch (e) {
       setCsvError(apiErrorMessage(e));
@@ -223,10 +245,14 @@ export function ProvisionMembersCard({
             label="Hạn mật khẩu tạm (giờ)"
             type="number"
             min={1}
-            max={168}
+            max={MAX_TTL_HOURS}
             placeholder="mặc định của hợp đồng"
             value={ttl}
-            onChange={(e) => setTtl(e.target.value)}
+            error={ttlError}
+            onChange={(e) => {
+              setTtl(e.target.value);
+              if (ttlError) setTtlError(null);
+            }}
           />
           <div className="ce-members-invite-submit">
             <Button type="submit" variant="primary" disabled={busy || seatsFull}>

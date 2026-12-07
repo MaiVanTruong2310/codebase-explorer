@@ -10,11 +10,12 @@ import { toast } from "../../components/ui/Toast";
 import { type RemoteMember, apiErrorMessage, authApi } from "../auth/remoteAuth";
 
 /**
- * Quyền xem từng repo cho workspace không phải Enterprise (Teams). Dùng API sẵn có của backend
- * (api/routers/repos.py): đổi chế độ `tenant` (mọi thành viên thấy) / `manual` (chỉ người được
- * cấp), và cấp hay thu hồi quyền xem cho từng người. Chủ nhà và admin luôn thấy mọi repo, nên
- * chỉ các thành viên còn lại mới cần được cấp. Repo private mới thêm vào mặc định ở `manual`.
- * Enterprise dùng trang "Nhóm & quyền repo" vì có nhóm và ma trận.
+ * Quyền xem từng repo theo từng người. Dùng API sẵn có của backend (api/routers/repos.py): đổi
+ * chế độ `tenant` (mọi thành viên thấy) / `manual` (chỉ người được cấp), và cấp hay thu hồi
+ * quyền xem cho từng người. Chủ nhà (owner) và admin luôn thấy mọi repo, nên chỉ các thành
+ * viên còn lại mới cần được cấp. Repo private mới thêm vào (mọi repo mới ở Enterprise) mặc định
+ * ở `manual`. Enterprise còn cấp theo nhóm ở trang "Nhóm & quyền repo"; quyền qua nhóm hiện ở
+ * đây nhưng chỉ gỡ được ở trang đó.
  */
 
 const REPOS_KEY = ["repos"] as const;
@@ -124,7 +125,8 @@ function RepoRow({ repo, people, everyone }: {
           ) : null}
           {(grants.data ?? []).length === 0 && grants.isSuccess ? (
             <span className="ce-text-muted-sm">
-              Chưa cấp cho ai: chỉ chủ nhà thấy repo này. Chọn người bên dưới để cho họ xem.
+              Chưa cấp cho ai: chỉ chủ nhà (owner/admin) thấy repo này. Chọn người bên dưới để
+              cho họ xem.
             </span>
           ) : null}
           <div className="site-cluster site-cluster--sm">
@@ -181,7 +183,11 @@ function RepoRow({ repo, people, everyone }: {
   );
 }
 
-export function RepoAccessCard({ members }: { members: RemoteMember[] }) {
+export function RepoAccessCard({ members, company = false }: {
+  members: RemoteMember[];
+  /** Workspace Enterprise: lời dẫn theo vai trò owner/admin và nhắc trang nhóm. */
+  company?: boolean;
+}) {
   const repos = useQuery({ queryKey: REPOS_KEY, queryFn: api.repos });
   // Chủ nhà và admin luôn thấy mọi repo; khoá tài khoản thì không cần cấp.
   const people = members.filter((m) => m.role !== "owner" && m.role !== "admin" && m.is_active);
@@ -191,8 +197,12 @@ export function RepoAccessCard({ members }: { members: RemoteMember[] }) {
       <CardHeader>
         <CardTitle>Quyền xem repo</CardTitle>
         <CardDescription>
-          Chủ nhà luôn thấy mọi repo. Với thành viên, mỗi repo hoặc mở cho tất cả, hoặc chỉ những
-          người bạn chọn. Repo private mới thêm mặc định chỉ chủ nhà thấy.
+          {company
+            ? "Owner và admin luôn thấy mọi repo. Với thành viên khác, mỗi repo hoặc mở cho "
+              + "tất cả, hoặc chỉ những người được cấp (ở đây, hoặc qua nhóm ở trang Nhóm & quyền repo). "
+              + "Repo mới mặc định chỉ owner/admin thấy."
+            : "Chủ nhà luôn thấy mọi repo. Với thành viên, mỗi repo hoặc mở cho tất cả, hoặc chỉ "
+              + "những người bạn chọn. Repo private mới thêm mặc định chỉ chủ nhà thấy."}
         </CardDescription>
       </CardHeader>
       <CardContent>

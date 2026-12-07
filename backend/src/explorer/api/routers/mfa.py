@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from ...auth import mfa, notify
 from ...auth.audit import record
 from ...auth.passwords import verify_password
+from ...auth.policy import company_requires_mfa
 from ...auth.sessions import now, revoke_all
 from ...core.config import get_settings
 from ...store.models import AuthSession, User
@@ -113,8 +114,9 @@ def mfa_enable(body: MfaCodeIn, request: Request, session: SessionDep, account: 
         raise
     current.mfa_verified_at = now()
     revoke_all(session, user.id, keep=current.id)
-    record(session, "account.mfa_enabled", actor_id=user.id, target_id=user.id,
-           ip=client_ip(request))
+    # Tài khoản managed: sự kiện bảo mật tài khoản ghi vào nhật ký của công ty quản lý nó.
+    record(session, "account.mfa_enabled", tenant_id=user.managed_tenant_id, actor_id=user.id,
+           target_id=user.id, ip=client_ip(request))
     session.commit()
     limiter.reset(_limit_key(user))
     notify.mfa_changed(mailer, user, enabled=True)
@@ -131,6 +133,10 @@ def mfa_disable(body: MfaDisableIn, request: Request, session: SessionDep, accou
         raise _too_many()
     if not mfa.is_enabled(session, user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "xác thực 2 lớp chưa bật")
+    if company_requires_mfa(session, user):
+        # Mã ổn định cho giao diện. Muốn đổi thiết bị thì đăng nhập bằng mã khôi phục rồi
+        # thiết lập lại, hoặc nhờ admin công ty.
+        raise HTTPException(status.HTTP_409_CONFLICT, "mfa_required_by_company")
     _check_password(user, body.password, limiter)
     used = mfa.check_second_factor(session, user.id, code=body.code,
                                    recovery_code=body.recovery_code)
@@ -138,8 +144,8 @@ def mfa_disable(body: MfaDisableIn, request: Request, session: SessionDep, accou
         session.rollback()
         raise _invalid_code(limiter, user)
     mfa.disable(session, user.id)
-    record(session, "account.mfa_disabled", actor_id=user.id, target_id=user.id,
-           details={"via": used}, ip=client_ip(request))
+    record(session, "account.mfa_disabled", tenant_id=user.managed_tenant_id, actor_id=user.id,
+           target_id=user.id, details={"via": used}, ip=client_ip(request))
     session.commit()
     limiter.reset(_limit_key(user))
     notify.mfa_changed(mailer, user, enabled=False)
@@ -160,8 +166,8 @@ def mfa_regenerate(body: MfaCodeIn, request: Request, session: SessionDep,
         session.rollback()
         raise _invalid_code(limiter, user)
     codes = mfa.regenerate_recovery_codes(session, user.id)
-    record(session, "account.mfa_recovery_regenerated", actor_id=user.id, target_id=user.id,
-           ip=client_ip(request))
+    record(session, "account.mfa_recovery_regenerated", tenant_id=user.managed_tenant_id,
+           actor_id=user.id, target_id=user.id, ip=client_ip(request))
     session.commit()
     return RecoveryCodesOut(codes=codes)
 
@@ -203,8 +209,8 @@ def mfa_verify(body: MfaVerifyIn, request: Request, response: Response, session:
     if used is None:
         locked = mfa.fail_challenge(challenge)
         if locked:
-            record(session, "account.mfa_challenge_locked", actor_id=user.id,
-                   target_id=user.id, details={"method": challenge.method},
+            record(session, "account.mfa_challenge_locked", tenant_id=user.managed_tenant_id,
+                   actor_id=user.id, target_id=user.id, details={"method": challenge.method},
                    ip=client_ip(request))
         session.commit()
         limiter.fail(_limit_key(user))
@@ -213,8 +219,8 @@ def mfa_verify(body: MfaVerifyIn, request: Request, response: Response, session:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "mã xác thực không đúng")
     mfa.consume_challenge(challenge)
     if used == "recovery":
-        record(session, "account.mfa_recovery_used", actor_id=user.id, target_id=user.id,
-               ip=client_ip(request))
+        record(session, "account.mfa_recovery_used", tenant_id=user.managed_tenant_id,
+               actor_id=user.id, target_id=user.id, ip=client_ip(request))
     limiter.reset(_limit_key(user))
     me = start_session(session, request, response, user, challenge.remember,
                        tenant_id=challenge.tenant_id, mfa_verified=True)  # commit

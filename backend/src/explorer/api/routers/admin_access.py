@@ -17,12 +17,13 @@ import csv
 import io
 import json
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...auth import dns_verify, mfa
@@ -30,7 +31,9 @@ from ...auth.accounts import AccountError
 from ...auth.audit import AuditAction, list_events, record
 from ...auth.managed import normalize_domain
 from ...auth.policy import members_without_mfa, policy_of
+from ...auth.rate_limit import SendLimiter
 from ...auth.rbac import ADMIN, MAINTAINER, OWNER
+from ...auth.seats import lock_tenant
 from ...auth.sessions import now
 from ...billing.contracts import limits_for, tenant_contract_status
 from ...core.errors import NotFoundError
@@ -48,6 +51,7 @@ from ...store.models import (
 )
 from ..auth_schemas import RepoAccessIn
 from ..deps import AdminDep, Principal, SessionDep, client_ip
+from .admin_users import audit_ip_rule
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -57,6 +61,16 @@ EXPORT_PAGE = 100
 
 def _enterprise(session: Session, admin: Principal) -> None:
     require_access_groups(limits_for(session, admin.tenant))
+
+
+def _commit_or_conflict(session: Session, message: str) -> None:
+    """Commit; vi phạm ràng buộc duy nhất (hai request cùng lúc vượt qua bước kiểm tra trước) thì
+    409 thay vì 500."""
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, message) from exc
 
 
 # --- Nhóm ---
@@ -130,13 +144,12 @@ def create_group(body: GroupIn, request: Request, session: SessionDep,
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "tên nhóm cần ít nhất 2 ký tự")
     if _name_taken(session, admin.tenant.id, name):
         raise HTTPException(status.HTTP_409_CONFLICT, "đã có nhóm cùng tên")
-    group = MemberGroup(tenant_id=admin.tenant.id, name=name,
+    group = MemberGroup(id=uuid.uuid4(), tenant_id=admin.tenant.id, name=name,
                         description=body.description.strip())
     session.add(group)
-    session.flush()
     record(session, "group.created", tenant_id=admin.tenant.id, actor_id=admin.user.id,
            details={"group_id": str(group.id), "name": name}, ip=client_ip(request))
-    session.commit()
+    _commit_or_conflict(session, "đã có nhóm cùng tên")
     return _group_out(session, group)
 
 
@@ -158,7 +171,7 @@ def patch_group(group_id: uuid.UUID, body: GroupPatch, request: Request, session
     record(session, "group.updated", tenant_id=admin.tenant.id, actor_id=admin.user.id,
            details={"group_id": str(group.id), "from": old, "name": group.name},
            ip=client_ip(request))
-    session.commit()
+    _commit_or_conflict(session, "đã có nhóm cùng tên")
     return _group_out(session, group)
 
 
@@ -188,7 +201,9 @@ def add_group_member(group_id: uuid.UUID, user_id: uuid.UUID, request: Request,
         record(session, "group.member_added", tenant_id=admin.tenant.id,
                actor_id=admin.user.id, target_id=user_id,
                details={"group_id": str(group.id), "name": group.name}, ip=client_ip(request))
-    session.commit()
+    # Hai request thêm cùng người cùng lúc (trùng khoá chính), hoặc người đó vừa bị gỡ khỏi
+    # workspace (khoá ngoại).
+    _commit_or_conflict(session, "thành viên đã ở trong nhóm hoặc không còn trong workspace")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -231,7 +246,7 @@ def grant_group_repo(group_id: uuid.UUID, repo_id: uuid.UUID, body: RepoAccessIn
                details={"group_id": str(group.id), "group": group.name,
                         "repo_id": str(repo.id), "name": repo.name, "role": body.role,
                         "from": old}, ip=client_ip(request))
-    session.commit()
+    _commit_or_conflict(session, "quyền của nhóm trên repo vừa được đổi; tải lại rồi thử lại")
     return _group_out(session, group)
 
 
@@ -469,7 +484,9 @@ def _domain_out(session: Session, tenant_id: uuid.UUID, row: TenantDomain) -> Do
 
 
 def _domain_row(session: Session, tenant_id: uuid.UUID, domain: str) -> TenantDomain:
-    row = session.get(TenantDomain, (tenant_id, domain.strip().lower()))
+    # Chuẩn hoá như `normalize_domain` (`acme.com.` và `@acme.com` là `acme.com`), nhưng không
+    # chặn domain miễn phí hay sai định dạng: chỉ để tìm dòng đã có.
+    row = session.get(TenantDomain, (tenant_id, domain.strip().lower().lstrip("@").rstrip(".")))
     if row is None:
         raise NotFoundError("domain")
     return row
@@ -499,12 +516,18 @@ def add_domain(body: DomainIn, request: Request, session: SessionDep,
                       .where(TenantDomain.domain == domain,
                              TenantDomain.verified_at.is_not(None))):
         raise HTTPException(status.HTTP_409_CONFLICT, "domain này đã thuộc một công ty")
+    count = session.scalar(select(func.count()).select_from(TenantDomain)
+                           .where(TenantDomain.tenant_id == admin.tenant.id)) or 0
+    if count >= dns_verify.MAX_DOMAINS_PER_TENANT:
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            f"tối đa {dns_verify.MAX_DOMAINS_PER_TENANT} domain; xoá domain "
+                            "không dùng trước")
     row = TenantDomain(tenant_id=admin.tenant.id, domain=domain,
                        verify_token=dns_verify.new_token())
     session.add(row)
     record(session, "domain.added", tenant_id=admin.tenant.id, actor_id=admin.user.id,
            details={"domain": domain}, ip=client_ip(request))
-    session.commit()
+    _commit_or_conflict(session, "domain vừa được thêm; tải lại trang")
     return _domain_out(session, admin.tenant.id, row)
 
 
@@ -512,17 +535,27 @@ def add_domain(body: DomainIn, request: Request, session: SessionDep,
 def verify_domain(domain: str, request: Request, session: SessionDep,
                   admin: AdminDep) -> DomainOut:
     """Hỏi DNS xem bản ghi TXT đã có chưa. 422 khi chưa thấy bản ghi đúng (DNS có thể chưa kịp
-    cập nhật; thử lại sau)."""
+    cập nhật; thử lại sau). 429 khi bấm quá nhiều lần (`dns_limiter`).
+
+    Việc hỏi DNS có thể mất tới 5 giây: kết thúc giao dịch (trả kết nối DB về pool) trước khi
+    hỏi, rồi đọc lại dòng domain sau đó."""
     _enterprise(session, admin)
     row = _domain_row(session, admin.tenant.id, domain)
     if row.verified_at is not None:
         return _domain_out(session, admin.tenant.id, row)
+    limiter: SendLimiter = request.app.state.dns_limiter
+    if not limiter.allow(f"dns:{admin.tenant.id}", client_ip(request)):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đã thử xác minh nhiều lần, thử lại sau ít phút")
+    name, token = dns_verify.record_name(row.domain), row.verify_token or ""
+    session.commit()
     resolver: dns_verify.Resolver = request.app.state.dns
-    token = row.verify_token or ""
-    if not token or not dns_verify.is_proven(resolver(dns_verify.record_name(row.domain)), token):
+    proven = bool(token) and dns_verify.is_proven(resolver(name), token)
+    row = _domain_row(session, admin.tenant.id, domain)
+    if not proven or row.verify_token != token:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            f"chưa thấy bản ghi TXT {dns_verify.record_name(row.domain)} với "
-                            "giá trị đúng; DNS có thể cần vài phút để cập nhật")
+                            f"chưa thấy bản ghi TXT {name} với giá trị đúng; DNS có thể cần vài "
+                            "phút để cập nhật")
     if session.scalar(select(TenantDomain.domain)
                       .where(TenantDomain.domain == row.domain,
                              TenantDomain.verified_at.is_not(None))):
@@ -532,7 +565,8 @@ def verify_domain(domain: str, request: Request, session: SessionDep,
     row.verify_token = None
     record(session, "domain.verified", tenant_id=admin.tenant.id, actor_id=admin.user.id,
            details={"domain": row.domain}, ip=client_ip(request))
-    session.commit()
+    # Unique index chỉ cho một công ty xác minh mỗi domain: công ty khác vừa xác minh trước.
+    _commit_or_conflict(session, "domain này đã thuộc một công ty")
     return _domain_out(session, admin.tenant.id, row)
 
 
@@ -540,6 +574,9 @@ def verify_domain(domain: str, request: Request, session: SessionDep,
 def delete_domain(domain: str, request: Request, session: SessionDep,
                   admin: AdminDep) -> Response:
     _enterprise(session, admin)
+    # Khoá dòng tenant như khi cấp tài khoản (auth/provisioning.py đếm seat dưới cùng khoá), để
+    # không xoá domain đúng lúc một tài khoản mới trên domain đó đang được tạo.
+    lock_tenant(session, admin.tenant.id)
     row = _domain_row(session, admin.tenant.id, domain)
     if _domain_out(session, admin.tenant.id, row).accounts > 0:
         raise HTTPException(status.HTTP_409_CONFLICT,
@@ -561,6 +598,14 @@ def _csv_safe(value: str) -> str:
     return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    """Thời điểm không có múi giờ (`?since=2026-01-01T00:00`) hiểu là UTC; so sánh thời điểm có
+    và không có múi giờ làm Python lỗi (500)."""
+    if value is None or value.tzinfo is not None:
+        return value
+    return value.replace(tzinfo=UTC)
+
+
 @router.get("/audit/export")
 def export_audit(request: Request, session: SessionDep, admin: AdminDep,
                  format: Literal["csv", "json"] = "csv",
@@ -568,28 +613,25 @@ def export_audit(request: Request, session: SessionDep, admin: AdminDep,
                  until: Annotated[datetime | None, Query()] = None,
                  action: Annotated[AuditAction | None, Query()] = None) -> Response:
     """Xuất nhật ký của workspace (mới nhất trước), tối đa `MAX_EXPORT` dòng. `since` / `until`
-    lọc theo thời gian. Việc xuất cũng được ghi vào nhật ký."""
+    lọc theo thời gian (không ghi múi giờ thì hiểu là UTC), lọc ngay trong SQL. IP ẩn theo cùng
+    quy tắc với trang nhật ký (`audit_ip_rule`). Việc xuất cũng được ghi vào nhật ký."""
     _enterprise(session, admin)
+    since, until = _aware(since), _aware(until)
+    show_ip = audit_ip_rule(session, admin)
     rows: list[dict[str, object]] = []
     before: uuid.UUID | None = None
-    done = False
-    while not done and len(rows) < MAX_EXPORT:
+    while len(rows) < MAX_EXPORT:
         page = list_events(session, admin.tenant.id, limit=EXPORT_PAGE, before=before,
-                           action=action)
+                           action=action, since=since, until=until)
         if not page:
             break
         for item in page:
             e = item.event
-            if until is not None and e.created_at > until:
-                continue
-            if since is not None and e.created_at < since:
-                done = True  # đi từ mới tới cũ: phần còn lại đều cũ hơn
-                break
             rows.append({
                 "time": e.created_at.isoformat(), "action": e.action,
                 "actor": item.actor.email if item.actor else None,
                 "target": item.target.email if item.target else None,
-                "ip": e.ip, "details": dict(e.details or {})})
+                "ip": e.ip if show_ip(e) else None, "details": dict(e.details or {})})
             if len(rows) >= MAX_EXPORT:
                 break
         before = page[-1].event.id

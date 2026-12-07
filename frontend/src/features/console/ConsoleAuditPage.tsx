@@ -27,6 +27,11 @@ const ACTION_LABEL: Record<AuditAction, string> = {
   "workspace.renamed": "Đổi tên workspace",
   "workspace.plan_changed": "Đổi gói",
   "workspace.plan_expired": "Gói hết hạn, về Starter",
+  "workspace.policy_changed": "Đổi chính sách bảo mật",
+  "domain.added": "Thêm domain công ty",
+  "domain.verified": "Xác minh domain công ty",
+  "domain.removed": "Gỡ domain công ty",
+  "domain.account_reclaimed": "Gỡ tài khoản chiếm email công ty",
   "billing.plan_requested": "Yêu cầu nâng gói",
   "billing.plan_request_cancelled": "Huỷ yêu cầu nâng gói",
   "billing.plan_request_approved": "Nâng gói được duyệt",
@@ -74,6 +79,7 @@ const ACTION_LABEL: Record<AuditAction, string> = {
 /** Sự kiện cần chú ý: tô màu cảnh báo. */
 const WARN = new Set<AuditAction>([
   "member.removed", "member.deactivated", "invite.revoked", "repo.deleted",
+  "domain.account_reclaimed",
 ]);
 
 const FILTERS: AuditAction[] = [
@@ -102,6 +108,11 @@ const FILTERS: AuditAction[] = [
   "workspace.renamed",
   "workspace.plan_changed",
   "workspace.plan_expired",
+  "workspace.policy_changed",
+  "domain.added",
+  "domain.verified",
+  "domain.removed",
+  "domain.account_reclaimed",
   "billing.plan_requested",
   "billing.plan_request_approved",
   "billing.plan_request_rejected",
@@ -125,6 +136,17 @@ function str(value: unknown): string {
 function role(value: unknown): string {
   const v = str(value);
   return v in WORKSPACE_ROLE_LABEL ? WORKSPACE_ROLE_LABEL[v as WorkspaceRole] : v;
+}
+
+/** Chính sách công ty ({require_mfa, session_max_hours}) thành chữ ngắn. */
+function policyText(value: unknown): string {
+  if (typeof value !== "object" || value === null) return "?";
+  const p = value as { require_mfa?: unknown; session_max_hours?: unknown };
+  const mfa = p.require_mfa === true ? "bắt buộc MFA" : "không bắt buộc MFA";
+  const hours = typeof p.session_max_hours === "number"
+    ? `phiên tối đa ${p.session_max_hours} giờ`
+    : "phiên không giới hạn";
+  return `${mfa}, ${hours}`;
 }
 
 /** Mô tả một dòng bằng chữ; chỉ dùng giá trị backend đã lưu trong `details`. */
@@ -196,6 +218,18 @@ function describe(e: AuditEvent): string {
     case "workspace.plan_changed":
     case "workspace.plan_expired":
       return `${str(d.from)} → ${str(d.to)}`;
+    case "workspace.policy_changed":
+      return `${policyText(d.from)} → ${policyText(d.to)}`;
+    case "domain.added":
+    case "domain.verified":
+    case "domain.removed":
+      return str(d.domain);
+    case "domain.account_reclaimed":
+      return `${str(d.email)} · chưa xác minh email${
+        typeof d.workspaces_removed === "number" && d.workspaces_removed > 0
+          ? ` · xoá ${d.workspaces_removed} workspace riêng`
+          : ""
+      }`;
     case "billing.plan_requested":
     case "billing.plan_request_cancelled":
     case "billing.plan_request_approved":

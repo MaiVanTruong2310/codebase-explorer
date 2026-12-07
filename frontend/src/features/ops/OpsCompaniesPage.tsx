@@ -47,14 +47,49 @@ interface Credential {
 
 const TIME_FMT = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" });
 
+/** Dữ liệu Operator nhập sai: báo ngay, không gửi lên máy chủ. */
+class InputError extends Error {}
+
 function errorText(error: unknown): string {
-  return error instanceof OpsApiError ? error.message : "Không kết nối được máy chủ.";
+  if (error instanceof OpsApiError || error instanceof InputError) return error.message;
+  return "Không kết nối được máy chủ.";
 }
 
-/** Ô số để trống nghĩa là dùng mặc định của gói (null). */
-function optionalInt(value: string): number | null {
+/**
+ * Ô số để trống nghĩa là dùng mặc định của gói (null). Chỉ nhận số nguyên dương viết liền
+ * ("1000"); "1,000" hay "50 seat" báo lỗi. Trước đây `Number(...)` ra NaN, JSON biến NaN thành
+ * null và hợp đồng âm thầm thành không giới hạn.
+ */
+function optionalInt(value: string, label: string): number | null {
   const trimmed = value.trim();
-  return trimmed === "" ? null : Number(trimmed);
+  if (trimmed === "") return null;
+  if (!/^\d+$/.test(trimmed) || Number(trimmed) < 1) {
+    throw new InputError(
+      `${label} phải là số nguyên dương, viết liền không dấu phẩy (ví dụ 1000).`,
+    );
+  }
+  return Number(trimmed);
+}
+
+/**
+ * Ngày hết hạn hợp đồng theo ngày UTC: hiện bằng phần ngày UTC của `ends_at` và lưu là
+ * 23:59:59 UTC của ngày đó, nên mở rồi lưu lại không làm lệch ngày ở mọi múi giờ. Ngày không
+ * có thật (2026-02-31) báo lỗi thay vì tràn sang tháng sau.
+ */
+function contractEnd(value: string): string | null {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  const date = match ? new Date(`${trimmed}T23:59:59Z`) : null;
+  if (
+    !match || date === null || Number.isNaN(date.getTime())
+    || date.getUTCFullYear() !== Number(match[1])
+    || date.getUTCMonth() + 1 !== Number(match[2])
+    || date.getUTCDate() !== Number(match[3])
+  ) {
+    throw new InputError("Ngày hết hạn không hợp lệ, cần dạng YYYY-MM-DD và là ngày có thật.");
+  }
+  return date.toISOString();
 }
 
 async function copy(text: string) {
@@ -138,10 +173,10 @@ export function OpsCompaniesPage() {
           domain: domain.trim(),
           owner_email: ownerEmail.trim(),
           owner_name: ownerName.trim(),
-          seat_limit: optionalInt(seats),
-          repo_limit: optionalInt(repos),
-          max_files: optionalInt(files),
-          temp_password_ttl_hours: Number(ttl) || 72,
+          seat_limit: optionalInt(seats, "Số seat"),
+          repo_limit: optionalInt(repos, "Số repo"),
+          max_files: optionalInt(files, "Số file tối đa"),
+          temp_password_ttl_hours: optionalInt(ttl, "Hạn mật khẩu tạm") ?? 72,
           note: note.trim(),
         }),
       });
@@ -206,27 +241,30 @@ export function OpsCompaniesPage() {
     const repoInput = window.prompt("Số repo tối đa (để trống: không giới hạn):", company.repo_limit?.toString() ?? "");
     if (repoInput === null) return;
     const endInput = window.prompt(
-      "Ngày hết hạn hợp đồng, dạng YYYY-MM-DD (để trống: không có hạn). Gia hạn là nhập ngày mới:",
-      company.ends_at ? company.ends_at.slice(0, 10) : "",
+      "Ngày hết hạn hợp đồng (UTC), dạng YYYY-MM-DD (để trống: không có hạn). "
+        + "Gia hạn là nhập ngày mới:",
+      company.ends_at ? new Date(company.ends_at).toISOString().slice(0, 10) : "",
     );
     if (endInput === null) return;
-    const endsAt = endInput.trim() ? new Date(`${endInput.trim()}T23:59:59`) : null;
-    if (endsAt !== null && Number.isNaN(endsAt.getTime())) {
-      setError("Ngày hết hạn không hợp lệ, cần dạng YYYY-MM-DD.");
+    let body: string;
+    try {
+      body = JSON.stringify({
+        seat_limit: optionalInt(seatInput, "Số seat"),
+        repo_limit: optionalInt(repoInput, "Số repo"),
+        max_files: company.max_files,
+        ends_at: contractEnd(endInput),
+        temp_password_ttl_hours: company.temp_password_ttl_hours,
+        note: company.note,
+      });
+    } catch (err) {
+      handle(err);
       return;
     }
     setBusy(true);
     try {
       await opsFetch<Company>(`/companies/${company.id}/contract`, {
         method: "PUT",
-        body: JSON.stringify({
-          seat_limit: optionalInt(seatInput),
-          repo_limit: optionalInt(repoInput),
-          max_files: company.max_files,
-          ends_at: endsAt ? endsAt.toISOString() : null,
-          temp_password_ttl_hours: company.temp_password_ttl_hours,
-          note: company.note,
-        }),
+        body,
       });
       toast.success("Đã cập nhật hợp đồng", company.name);
       await load();

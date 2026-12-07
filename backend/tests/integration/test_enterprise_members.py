@@ -77,8 +77,16 @@ def test_provision_rules(app_factory: Factory, no_fallback: None, ops: None) -> 
     assert create(role="owner").status_code == 422  # owner chỉ do Operator cấp
     assert create().status_code == 201
     assert create().status_code == 409  # trùng email
-    # Tài khoản cá nhân dùng email công ty: không chuyển thành managed.
-    register(app_factory(), email="ca-nhan@acme.vn", plan="starter")
+    # Đăng ký cá nhân bằng email công ty bị chặn khi domain đã xác minh.
+    personal = app_factory().post("/api/auth/register", json={
+        "company_name": "X", "name": "x", "email": "ca-nhan@acme.vn",
+        "password": "mat-khau-du-dai-1", "accept_terms": True})
+    assert personal.status_code == 400
+    # Tài khoản cá nhân đã xác minh, có từ trước khi xác minh domain: không chuyển thành managed.
+    factory = owner.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as db:
+        db.add(User(email="ca-nhan@acme.vn", email_verified_at=datetime.now(UTC)))
+        db.commit()
     assert create(email="ca-nhan@acme.vn").status_code == 409
 
     # Lời mời bị tắt ở Enterprise; Teams thì không có cấp tài khoản.
