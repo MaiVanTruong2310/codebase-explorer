@@ -68,12 +68,13 @@ import "../../styles/pages-auth.css";
 import { PasswordStrengthMeter } from "../register/PasswordStrengthMeter";
 import { LoginIpsCard } from "../../features/auth/LoginIpsCard";
 import { MfaSettingsCard } from "../../features/auth/MfaSettingsCard";
+import { McpConnectTab } from "../../features/console/McpConnectTab";
 
 /**
  * Trung tâm tài khoản (/profile, ProtectedRoute). Bốn tab:
  *   1. Hồ sơ cá nhân (tên, chức danh, giao diện)
  *   2. Bảo mật & MFA (đổi mật khẩu, bật/tắt MFA có xác minh, phiên đăng nhập của chính mình)
- *   3. MCP token cá nhân (sắp có: MCP server chưa phát hành)
+ *   3. Kết nối MCP (connector OAuth cho Claude; features/console/McpConnectTab.tsx)
  *   4. Workspace & gói dịch vụ (tên workspace, thành viên, gói, tích hợp; chỉ admin được sửa)
  *
  * Quy tắc nghiệp vụ theo backend/README.md: tài khoản do admin công ty tạo; admin cấp quyền
@@ -82,12 +83,9 @@ import { MfaSettingsCard } from "../../features/auth/MfaSettingsCard";
  */
 
 type ProfileTabId = "profile" | "security" | "tokens" | "billing";
-type McpClientKind = "claude" | "cursor" | "curl";
 
+// Id "tokens" giữ nguyên để link cũ (?tab=tokens) vẫn mở đúng tab Kết nối MCP.
 const VALID_TABS: readonly ProfileTabId[] = ["profile", "security", "tokens", "billing"];
-
-/** Token MCP chưa phát hành: cấu hình xem trước dùng chỗ giữ chỗ, không phải token thật. */
-const TOKEN_PLACEHOLDER = "ce_mcp_live_<YOUR_TOKEN>";
 
 function copyTextFallback(text: string): boolean {
   try {
@@ -121,40 +119,6 @@ async function copyToClipboard(text: string, label: string) {
   } else {
     toast.warn("Không thể tự động sao chép", "Vui lòng chọn và sao chép thủ công.");
   }
-}
-
-function buildMcpSnippet(client: McpClientKind, tenantSlug: string, tokenSample: string): string {
-  const endpoint = `https://mcp.codebase-explorer.local/t/${tenantSlug}/mcp`;
-  if (client === "claude") {
-    return JSON.stringify(
-      {
-        mcpServers: {
-          "codebase-explorer": {
-            type: "http",
-            url: endpoint,
-            headers: { Authorization: `Bearer ${tokenSample}` },
-          },
-        },
-      },
-      null,
-      2,
-    );
-  }
-  if (client === "cursor") {
-    return JSON.stringify(
-      {
-        mcpServers: {
-          "codebase-explorer": {
-            url: endpoint,
-            headers: { "X-Tenant-Slug": tenantSlug, Authorization: `Bearer ${tokenSample}` },
-          },
-        },
-      },
-      null,
-      2,
-    );
-  }
-  return `curl -sS -X POST "${endpoint}" \\\n  -H "Authorization: Bearer ${tokenSample}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"tool":"impact","node_id":"app/api.py::handle_checkout","depth":2}'`;
 }
 
 /** `embedded`: hiển thị bên trong console (không header/footer của trang giới thiệu). */
@@ -212,8 +176,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     next?: string | null;
     confirm?: string | null;
   }>({});
-
-  const [mcpClient, setMcpClient] = useState<McpClientKind>("claude");
 
   if (!session) {
     return null;
@@ -370,8 +332,6 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       })
       .finally(() => setSaving(false));
   }
-
-  const tokenSampleForSnippet = TOKEN_PLACEHOLDER;
 
   const tabItems: TabItem[] = [
     {
@@ -568,66 +528,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
     },
     {
       id: "tokens",
-      label: "MCP token",
-      badge: <PlannedTag label="Sắp có" />,
-      content: (
-        <div className="site-stack">
-          <div className="ce-callout ce-callout--warn">
-            <InfoIcon size={17} />
-            <span>
-              <PlannedTag label="MCP server sắp có" />{" "}
-              Chưa tạo được token vì máy chủ MCP chưa phát hành. Khi có, token cá nhân của bạn
-              sẽ được tạo và lưu ở máy chủ tại đây.
-            </span>
-          </div>
-
-          <Card variant="default" padding="md">
-            <CardHeader>
-              <CardTitle>Cấu hình kết nối (xem trước)</CardTitle>
-              <CardDescription>
-                Cấu hình gắn sẵn workspace <code className="site-mono">@{session.tenantSlug}</code>,
-                dùng được khi MCP server phát hành.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="site-stack">
-                <div className="site-cluster site-cluster--sm" role="group" aria-label="Chọn MCP Client">
-                  {(
-                    [
-                      { id: "claude", label: "Claude Code" },
-                      { id: "cursor", label: "Cursor" },
-                      { id: "curl", label: "cURL" },
-                    ] as { id: McpClientKind; label: string }[]
-                  ).map((client) => (
-                    <Button
-                      key={client.id}
-                      type="button"
-                      size="sm"
-                      aria-pressed={mcpClient === client.id}
-                      variant={mcpClient === client.id ? "primary" : "secondary"}
-                      onClick={() => setMcpClient(client.id)}
-                    >
-                      {client.label}
-                    </Button>
-                  ))}
-                </div>
-
-                <CodeBlock
-                  language={mcpClient === "curl" ? "bash" : "json"}
-                  filename={
-                    mcpClient === "claude"
-                      ? ".mcp.json"
-                      : mcpClient === "cursor"
-                        ? ".cursor/mcp.json"
-                        : "mcp-impact-call.sh"
-                  }
-                  code={buildMcpSnippet(mcpClient, session.tenantSlug, tokenSampleForSnippet)}
-                />
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      ),
+      label: "Kết nối MCP",
+      content: <McpConnectTab />,
     },
     {
       id: "billing",

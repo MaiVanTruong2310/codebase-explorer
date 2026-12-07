@@ -459,12 +459,12 @@ CE_SQS_QUEUE_URL=<url hàng đợi>`,
     title: "MCP & tham chiếu REST API",
     shortTitle: "MCP & API Reference",
     summary:
-      "Node ảo cho tool, resource và prompt của MCP server; MCP server để AI agent đọc đồ thị; và bảng endpoint REST API.",
+      "Node ảo cho tool, resource và prompt của MCP server; MCP server để Claude đọc đồ thị; và bảng endpoint REST API.",
     badge: "07 · MCP & API",
     status: "partial",
     statusNote:
-      "Đã có: nhận diện MCP trong code và REST API. Sắp có: MCP server cho Claude Code, Cursor và token theo scope.",
-    keywords: ["mcp", "mcp_calls", "dispatches", "api", "rest", "token", "scope", "claude", "cursor"],
+      "Đã có: nhận diện MCP trong code, REST API, MCP server cho Claude và Claude Code (đăng nhập OAuth, 4 tool chỉ đọc). Sắp có: các tool phân tích nâng cao, token cá nhân.",
+    keywords: ["mcp", "mcp_calls", "dispatches", "api", "rest", "token", "scope", "claude", "oauth", "connector"],
     sections: [
       {
         id: "node-ao-mcp-tool-resource",
@@ -548,16 +548,25 @@ CE_SQS_QUEUE_URL=<url hàng đợi>`,
         ],
       },
       {
-        id: "scope-va-bao-mat-token",
-        heading: "3. MCP server và token theo scope",
-        planned: true,
+        id: "mcp-server-cho-claude",
+        heading: "3. MCP server cho Claude",
         paragraphs: [
-          "MCP server sẽ cho Claude Code, Cursor hay VS Code đọc đồ thị của bạn. Mỗi token gắn một scope tối thiểu:",
+          "Địa chỉ MCP server là /api/mcp trên cùng domain với ứng dụng (Streamable HTTP). Claude đăng nhập bằng OAuth 2.0: tự đăng ký client, mở trang đồng ý để bạn chọn workspace, rồi nhận token có PKCE và refresh token xoay vòng. Không cần tạo token bằng tay. Cách kết nối từng bước nằm ở cuối trang.",
+          "Mỗi lần gọi tool, máy chủ kiểm lại bạn còn trong workspace, tài khoản còn hoạt động, gói dịch vụ và quyền xem từng repo. Tool chỉ trả tên, đường dẫn, số dòng và cạnh gọi; không trả mã nguồn hay docstring.",
         ],
         bullets: [
-          "read:graph: cây thư mục, tìm kiếm và đồ thị gọi.",
-          "read:impact: read:graph cộng impact, trace và tests-for.",
-          "read:all: thêm đọc code (≤ 2.000 dòng) và dead-code.",
+          "list_repos: các repo bạn xem được trong workspace đã chọn.",
+          "search_nodes: tìm file, lớp, hàm theo tên.",
+          "get_node: một node và các node con trực tiếp.",
+          "get_neighbors: nơi gọi và được gọi quanh một node, kèm mức tin cậy và giới hạn của cách suy ra.",
+        ],
+      },
+      {
+        id: "mcp-sap-co",
+        heading: "4. Sắp có cho MCP",
+        planned: true,
+        paragraphs: [
+          "Các tool impact, tests-for, trace, dead-code và architecture qua MCP (scope read:impact); trang xem và thu hồi từng kết nối; token cá nhân cho ứng dụng không hỗ trợ đăng nhập OAuth.",
         ],
       },
     ],

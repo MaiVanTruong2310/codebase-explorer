@@ -81,7 +81,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       },
       {
         to: `${CONSOLE_PATHS.settings}?tab=tokens`,
-        label: "MCP token",
+        label: "Kết nối MCP",
         icon: <KeyIcon size={16} />,
         tab: "tokens",
       },
