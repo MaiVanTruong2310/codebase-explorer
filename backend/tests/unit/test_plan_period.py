@@ -61,6 +61,35 @@ def test_legacy_paid_plan_without_expiry_starts_now() -> None:
     assert tenant.plan_seats == 7 and tenant.plan_cycle == "monthly"
 
 
+def test_teams_renewal_same_seats_continues_from_expiry() -> None:
+    expires = NOW + timedelta(days=20)
+    tenant = Tenant(plan="teams", plan_started_at=NOW - timedelta(days=10),
+                    plan_expires_at=expires, plan_seats=5)
+    req = _req("teams", "teams", seats=5)
+    period.apply_approved(tenant, req, NOW)
+    assert req.period_start == expires and tenant.plan_seats == 5
+
+
+def test_teams_more_seats_mid_period_starts_now() -> None:
+    # Thêm seat có hiệu lực ngay: không được nối tiếp kỳ cũ (dùng thêm seat miễn phí).
+    signed = NOW - timedelta(days=10)
+    tenant = Tenant(plan="teams", plan_started_at=signed,
+                    plan_expires_at=NOW + timedelta(days=300), plan_seats=2)
+    req = _req("teams", "teams", seats=50)
+    period.apply_approved(tenant, req, NOW)
+    assert req.period_start == NOW
+    assert tenant.plan_expires_at == period.add_months(NOW, 1)
+    assert tenant.plan_seats == 50 and tenant.plan_started_at == signed
+
+
+def test_still_valid_covers_grace() -> None:
+    assert not period.still_valid(Tenant(plan="pro"), NOW)
+    in_grace = Tenant(plan="pro", plan_expires_at=NOW - timedelta(days=period.GRACE_DAYS - 1))
+    assert period.still_valid(in_grace, NOW)
+    past = Tenant(plan="pro", plan_expires_at=NOW - timedelta(days=period.GRACE_DAYS + 1))
+    assert not period.still_valid(past, NOW)
+
+
 def test_renew_by_adds_grace() -> None:
     assert period.renew_by(None) is None
     assert period.renew_by(NOW) == NOW + timedelta(days=period.GRACE_DAYS)

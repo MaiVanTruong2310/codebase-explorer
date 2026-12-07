@@ -293,9 +293,12 @@ export function BillingPage() {
             </CardTitle>
             <CardDescription>
               Số tiền tính theo bảng giá hiện hành và chốt khi tạo yêu cầu.{" "}
-              {renewing
+              {renewing && target === "teams" && plan?.plan_seats && seats > plan.plan_seats
+                ? "Thêm seat: số seat mới có hiệu lực ngay nên kỳ mới bắt đầu khi được duyệt, "
+                  + "phần còn lại của kỳ hiện tại không được quy đổi."
+                : renewing
                 ? "Kỳ mới nối tiếp ngày hết hạn hiện tại (nếu gói còn hạn hoặc đang trong thời "
-                  + "gian ân hạn)."
+                  + "gian ân hạn). Gói còn hạn thì không giảm được số seat."
                 : plan?.plan_expires_at
                   ? "Nâng gói giữa kỳ: kỳ mới bắt đầu khi được duyệt, phần còn lại của kỳ hiện "
                     + "tại không được quy đổi."

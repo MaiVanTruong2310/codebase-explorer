@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from test_auth_api import register
+from test_auth_api import PASSWORD, register
 
 from explorer.billing import period
 from explorer.core.config import get_settings
@@ -169,6 +169,68 @@ def test_expire_all_sweeps_idle_workspaces(app_factory: Callable[[], TestClient]
     assert plans[ids[0]] == "starter"
     assert sorted(plans.values()) == ["pro", "starter"]
     assert period.expire_all(session) == []
+
+
+def _invite(owner: TestClient, email: str) -> Any:
+    return owner.post("/api/admin/invites", json={"email": email, "role": "developer"})
+
+
+def test_teams_seats_are_enforced(app_factory: Callable[[], TestClient],
+                                  no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+    _buy(owner, ops, plan="teams", cycle="annual", seats=3)
+    plan = _plan(owner)
+    assert plan["max_members"] == 3 and plan["seats_used"] == 1
+
+    # Hạn mức là số seat đã trả, không phải trần 500.
+    assert _invite(owner, "a@acme.vn").status_code == 201
+    assert _invite(owner, "b@acme.vn").status_code == 201
+    res = _invite(owner, "c@acme.vn")
+    assert res.status_code == 403, res.text
+
+    # Gia hạn không được ít seat hơn số đang dùng, cũng không giảm seat khi gói còn hạn.
+    res = owner.post("/api/tenant/plan-requests",
+                     json={"plan": "teams", "cycle": "monthly", "seats": 2})
+    assert res.status_code == 400 and res.json()["code"] == "seats_below_usage", res.text
+    tenant_id = owner.get("/api/me").json()["tenant_id"]
+    factory = owner.app.state.session_factory  # type: ignore[attr-defined]
+    with factory() as db:
+        tenant = db.get(Tenant, uuid.UUID(tenant_id))
+        assert tenant is not None
+        tenant.plan_seats = 10  # giả lập kỳ đã trả nhiều seat hơn số đang dùng
+        db.commit()
+    res = owner.post("/api/tenant/plan-requests",
+                     json={"plan": "teams", "cycle": "monthly", "seats": 5})
+    assert res.status_code == 400 and res.json()["code"] == "seats_below_paid", res.text
+
+    # Thêm seat giữa kỳ: kỳ mới bắt đầu lúc duyệt, không nối tiếp kỳ năm đang chạy.
+    expires = _ts(_plan(owner)["plan_expires_at"])
+    more = _buy(owner, ops, plan="teams", cycle="monthly", seats=20)
+    assert _ts(more["period_start"]) < expires
+    plan = _plan(owner)
+    assert plan["max_members"] == 20
+    assert _ts(plan["plan_expires_at"]) == period.add_months(_ts(more["period_start"]), 1)
+
+
+def test_accept_invite_after_expiry_uses_starter_limits(
+        app_factory: Callable[[], TestClient], no_fallback: None, billing: None) -> None:
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", plan="starter")
+    ops = app_factory()
+    _buy(owner, ops, plan="teams", seats=3)
+    res = _invite(owner, "late@acme.vn")
+    assert res.status_code == 201, res.text
+    token = res.json()["link"].rsplit("/", 1)[1]
+    # Quá hạn chót gia hạn nhưng chưa có request nào của workspace hạ gói.
+    _set_expiry(owner, datetime.now(UTC) - timedelta(days=period.GRACE_DAYS + 1))
+
+    # Nhận lời mời phải thấy gói đã hết (Starter, 1 người), không dùng hạn mức Teams.
+    member = app_factory()
+    res = member.post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
+    assert res.status_code == 403, res.text
+    assert _plan(owner)["plan"] == "starter"
 
 
 def test_downgrade_to_starter_clears_period(app_factory: Callable[[], TestClient],

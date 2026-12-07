@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from explorer.analysis.discover.limits import DEFAULT_MAX_FILES
+from explorer.billing.contracts import teams_seat_limit
 from explorer.core.errors import PlanLimitError
 from explorer.core.plans import (
     ADVANCED_FEATURES,
@@ -23,6 +24,14 @@ from explorer.core.plans import (
     require_feature,
 )
 from explorer.store.queries import MAX_DEPTH
+
+
+def test_teams_seat_limit_uses_paid_seats() -> None:
+    assert teams_seat_limit(25) == 25
+    assert teams_seat_limit(1) == 2  # tối thiểu TEAMS_MIN_SEATS
+    assert teams_seat_limit(10_000) == TEAMS_MAX_SEATS
+    # Workspace Teams cũ chưa có số seat đã trả: giữ mức trần như trước.
+    assert teams_seat_limit(None) == TEAMS_MAX_SEATS
 
 
 def test_tech_limits_match_backend_constants() -> None:

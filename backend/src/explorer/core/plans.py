@@ -5,9 +5,9 @@ Hạn mức phải khớp mô tả trên trang Bảng giá
 bên kia.
 
 Số người (seat) = thành viên (kể cả đang bị khoá, vì khoá giữ chỗ để mở lại) + lời mời đang
-chờ chưa hết hạn. Kiểm tra khi tạo lời mời và khi nhận lời mời (auth/seats.py). Teams
-chưa có thanh toán nên chưa mua được số seat cụ thể: dùng mức trần 500 của bảng giá. Workspace
-đã vượt hạn mức từ trước (hạ gói, hoặc có trước khi áp seat) giữ nguyên thành viên, chỉ không
+chờ chưa hết hạn. Kiểm tra khi tạo lời mời và khi nhận lời mời (auth/seats.py). `PLANS` ghi
+mức trần 500 của Teams; hạn mức thật là số seat đã trả (billing/contracts.py::limits_for).
+Workspace đã vượt hạn mức từ trước (hạ gói, hoặc có trước khi áp seat) giữ nguyên thành viên, chỉ không
 mời thêm được.
 
 Router gọi các hàm `require_*` / `check_*`; vi phạm ném `PlanLimitError`, app trả 403.
@@ -36,8 +36,8 @@ ADVANCED_FEATURES: frozenset[Feature] = frozenset(get_args(Feature))
 # không phụ thuộc `analysis` và `store`.
 TECH_MAX_FILES = 20_000
 TECH_MAX_DEPTH = 10
-# Trần seat của Teams trên bảng giá ("2 – 500 seat"); khi có thanh toán thì thay bằng số seat
-# đã mua của workspace.
+# Trần seat của Teams trên bảng giá ("2 – 500 seat"). Hạn mức của từng workspace là số seat
+# đã mua (`tenants.plan_seats`, billing/contracts.py::teams_seat_limit).
 TEAMS_MAX_SEATS = 500
 # Teams chỉ có chủ nhà (owner) và thành viên (developer).
 TEAMS_ROLES: frozenset[str] = frozenset({"owner", "developer"})

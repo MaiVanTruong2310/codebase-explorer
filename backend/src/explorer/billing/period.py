@@ -5,6 +5,10 @@
 - Duyệt gia hạn (cùng gói): nếu gói còn hạn hoặc đang trong thời gian ân hạn, kỳ mới nối tiếp
   ngày hết hạn cũ, nên trả sớm không mất ngày nào. Nếu gói đã về Starter hoặc chưa có kỳ hạn,
   kỳ mới bắt đầu lúc duyệt. Ngày đăng ký gói giữ nguyên khi gói vẫn còn.
+- Teams: số seat của lần duyệt mới nhất (`plan_seats`) là hạn mức seat, có hiệu lực ngay. Vì
+  vậy gia hạn với nhiều seat hơn khi gói còn hạn được tính như nâng gói (kỳ mới bắt đầu lúc
+  duyệt), còn gia hạn với ít seat hơn khi gói còn hạn bị chặn ngay lúc tạo yêu cầu
+  (billing/plan_requests.py::create), để không mất seat đã trả của kỳ đang chạy.
 - Một kỳ dài 1 hoặc 12 tháng theo lịch (`add_months`): 31/01 + 1 tháng = 28 hoặc 29/02.
 - Quá `plan_expires_at` + `GRACE_DAYS` ngày mà chưa gia hạn thì workspace về Starter
   (`expire_if_due`). Repo và thành viên giữ nguyên, như khi tự hạ gói.
@@ -48,13 +52,24 @@ def renew_by(expires_at: datetime | None) -> datetime | None:
     return expires_at + GRACE if expires_at is not None else None
 
 
+def still_valid(tenant: Tenant, now: datetime) -> bool:
+    """Gói trả phí còn hạn hoặc đang trong thời gian ân hạn."""
+    expires = tenant.plan_expires_at
+    return expires is not None and now < expires + GRACE
+
+
 def apply_approved(tenant: Tenant, req: PlanRequest, now: datetime) -> None:
     """Cấp kỳ cho yêu cầu vừa duyệt và cập nhật gói của workspace (người gọi đã khoá dòng
     tenant và đã kiểm tra yêu cầu đang chờ)."""
     expires = tenant.plan_expires_at
     same_plan = tenant.plan == req.to_plan
-    still_valid = expires is not None and now < expires + GRACE
-    start = expires if same_plan and still_valid and expires is not None else now
+    valid = still_valid(tenant, now)
+    # Teams thêm seat giữa kỳ: số seat mới có hiệu lực ngay nên kỳ mới cũng bắt đầu ngay, như
+    # nâng gói. Nếu nối tiếp kỳ cũ thì phần còn lại của kỳ cũ được dùng thêm seat miễn phí.
+    more_seats = (req.to_plan == "teams" and tenant.plan_seats is not None
+                  and req.seats > tenant.plan_seats)
+    continues = same_plan and valid and not more_seats
+    start = expires if continues and expires is not None else now
     if not (same_plan and tenant.plan_started_at is not None):
         tenant.plan_started_at = now
     cycle: BillingCycle = "annual" if req.cycle == "annual" else "monthly"
