@@ -7,8 +7,10 @@
   kỳ mới bắt đầu lúc duyệt. Ngày đăng ký gói giữ nguyên khi gói vẫn còn.
 - Teams: số seat của lần duyệt mới nhất (`plan_seats`) là hạn mức seat, có hiệu lực ngay. Vì
   vậy gia hạn với nhiều seat hơn khi gói còn hạn được tính như nâng gói (kỳ mới bắt đầu lúc
-  duyệt), còn gia hạn với ít seat hơn khi gói còn hạn bị chặn ngay lúc tạo yêu cầu
-  (billing/plan_requests.py::create), để không mất seat đã trả của kỳ đang chạy.
+  duyệt), còn gia hạn với ít seat hơn khi kỳ đã trả chưa kết thúc bị chặn ngay lúc tạo yêu
+  cầu (billing/plan_requests.py::create), để không mất seat đã trả của kỳ đang chạy. Thêm seat
+  bằng chu kỳ ngắn hơn phần còn lại của kỳ cũng bị chặn (`shortens_paid_period`), vì kỳ mới
+  sẽ kết thúc trước ngày hết hạn đã trả.
 - Một kỳ dài 1 hoặc 12 tháng theo lịch (`add_months`): 31/01 + 1 tháng = 28 hoặc 29/02.
 - Quá `plan_expires_at` + `GRACE_DAYS` ngày mà chưa gia hạn thì workspace về Starter
   (`expire_if_due`). Repo và thành viên giữ nguyên, như khi tự hạ gói.
@@ -68,6 +70,32 @@ def still_valid(tenant: Tenant, now: datetime) -> bool:
     return expires is not None and now < expires + GRACE
 
 
+def in_paid_period(tenant: Tenant, now: datetime) -> bool:
+    """Đang trong kỳ đã trả tiền, không tính thời gian ân hạn (kỳ đã kết thúc nhưng chưa hạ
+    gói)."""
+    expires = tenant.plan_expires_at
+    return expires is not None and now < expires
+
+
+def adds_seats(tenant: Tenant, to_plan: str, seats: int) -> bool:
+    """Yêu cầu Teams thêm seat so với số seat đã trả: số seat mới có hiệu lực ngay."""
+    return (to_plan == "teams" and tenant.plan == "teams" and tenant.plan_seats is not None
+            and seats > tenant.plan_seats)
+
+
+def shortens_paid_period(tenant: Tenant, to_plan: str, cycle: str, seats: int,
+                         now: datetime) -> bool:
+    """Thêm seat giữa kỳ bằng chu kỳ ngắn hơn phần còn lại của kỳ đã trả (đang gói năm còn
+    11 tháng mà mua thêm seat theo tháng): kỳ mới bắt đầu lúc duyệt (`apply_approved`) nên
+    ngày hết hạn bị kéo lùi và mất phần đã trả. Người tạo yêu cầu phải chọn chu kỳ đủ dài."""
+    expires = tenant.plan_expires_at
+    if expires is None or not in_paid_period(tenant, now) or not adds_seats(tenant, to_plan,
+                                                                              seats):
+        return False
+    months = MONTHS["annual" if cycle == "annual" else "monthly"]
+    return add_months(now, months) < expires
+
+
 def apply_approved(tenant: Tenant, req: PlanRequest, now: datetime) -> None:
     """Cấp kỳ cho yêu cầu vừa duyệt và cập nhật gói của workspace (người gọi đã khoá dòng
     tenant và đã kiểm tra yêu cầu đang chờ)."""
@@ -76,8 +104,8 @@ def apply_approved(tenant: Tenant, req: PlanRequest, now: datetime) -> None:
     valid = still_valid(tenant, now)
     # Teams thêm seat giữa kỳ: số seat mới có hiệu lực ngay nên kỳ mới cũng bắt đầu ngay, như
     # nâng gói. Nếu nối tiếp kỳ cũ thì phần còn lại của kỳ cũ được dùng thêm seat miễn phí.
-    more_seats = (req.to_plan == "teams" and tenant.plan_seats is not None
-                  and req.seats > tenant.plan_seats)
+    # Chu kỳ ngắn hơn phần còn lại của kỳ cũ bị chặn từ lúc tạo yêu cầu (`shortens_paid_period`).
+    more_seats = adds_seats(tenant, req.to_plan, req.seats)
     continues = same_plan and valid and not more_seats
     start = expires if continues and expires is not None else now
     if not (same_plan and tenant.plan_started_at is not None):

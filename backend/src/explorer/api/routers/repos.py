@@ -239,8 +239,15 @@ def delete_repo(request: Request, scope: ScopeDep, session: SessionDep,
     theo (khoá ngoại ON DELETE CASCADE). Không đụng tới mã nguồn: repo cục bộ vẫn nằm trên máy
     chủ, repo GitHub vẫn ở GitHub. Dùng khi hạ gói và vượt số repo, hoặc khi không cần nữa.
 
-    Repo đang quét thì 409, để không xoá giữa chừng một giao dịch ghi đồ thị."""
-    repo = scope.repo
+    Repo đang quét thì 409, để không xoá giữa chừng một giao dịch ghi đồ thị. Khoá dòng `repos`
+    rồi đọc lại trạng thái: `_claim` của lượt quét (worker/scan_orchestrator.py) là UPDATE trên
+    cùng dòng nên chờ khoá này, còn bản `scope.repo` đọc trước đó có thể đã cũ. Hai request xoá
+    cùng lúc: request sau chờ khoá rồi thấy dòng đã mất nên trả 404."""
+    repo = session.scalar(
+        select(Repo).where(Repo.tenant_id == scope.tenant_id, Repo.id == scope.repo_id)
+        .with_for_update().execution_options(populate_existing=True))
+    if repo is None:
+        raise NotFoundError("repo")
     if is_scanning(repo):
         raise HTTPException(status.HTTP_409_CONFLICT, "repo đang được quét, thử lại sau")
     record(session, "repo.deleted", tenant_id=scope.tenant_id, actor_id=admin.user.id,

@@ -22,6 +22,7 @@ import { isWorkspaceManager, useAuthStore } from "../../features/auth/authStore"
 import {
   PlanLockedView,
   PlanSwitcher,
+  TENANT_PLAN_KEY,
   hasFeature,
   useTenantPlan,
 } from "../../features/plan/plan";
@@ -84,8 +85,13 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
     mutationFn: () => api.deleteRepo(repoId),
     onSuccess: () => {
       toast.success("Đã xoá repo", repo.data?.name ?? "");
+      // Gỡ cache của repo vừa xoá (mọi khoá dạng [loại, repoId, ...]) thay vì invalidate toàn
+      // bộ: các query của trang này còn mounted tới lần render sau nên sẽ refetch và nhận 404.
+      client.removeQueries({ predicate: (q) => q.queryKey[1] === repoId });
       openRepo(null);
-      void client.invalidateQueries();
+      void client.invalidateQueries({ queryKey: ["repos"] });
+      void client.invalidateQueries({ queryKey: TENANT_PLAN_KEY });
+      void client.invalidateQueries({ queryKey: ["admin", "audit"] });
     },
     onError: (err) => toast.error("Không xoá được repo", err.message),
   });

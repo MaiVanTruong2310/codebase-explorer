@@ -16,9 +16,11 @@ Gia hạn là một yêu cầu cho chính gói đang dùng (`from_plan == to_pla
 Kỳ hạn được cấp khi duyệt: billing/period.py.
 
 Teams: số seat của yêu cầu được duyệt là hạn mức seat của workspace (billing/contracts.py).
-Khi tạo yêu cầu, số seat phải đủ cho người đang dùng, và gia hạn khi gói còn hạn không được
-giảm seat (`_check_teams_seats`). Giới hạn: chưa tính bù tiền (proration) khi thêm seat giữa
-kỳ; thêm seat thì kỳ mới bắt đầu lúc duyệt (billing/period.py).
+Khi tạo yêu cầu, số seat phải đủ cho người đang dùng, gia hạn khi kỳ đã trả chưa kết thúc
+không được giảm seat (`_check_teams_seats`), và thêm seat không được dùng chu kỳ ngắn hơn phần
+còn lại của kỳ (`_check_cycle`). Lúc duyệt kiểm tra lại số seat đang dùng và chu kỳ.
+Giới hạn: chưa tính bù tiền (proration) khi thêm seat giữa kỳ; thêm seat thì kỳ mới bắt đầu
+lúc duyệt (billing/period.py).
 """
 
 from __future__ import annotations
@@ -134,6 +136,7 @@ def create(db: Session, tenant: Tenant, *, actor_id: uuid.UUID, plan: PlanId,
     billed_seats = max(seats, TEAMS_MIN_SEATS) if plan == "teams" else 1
     if plan == "teams":
         _check_teams_seats(db, tenant, billed_seats)
+        _check_cycle(tenant, cycle, billed_seats, datetime.now(UTC))
     # Giá đang áp dụng do Operator phát hành (billing/pricing.py); chốt vào amount_vnd ngay.
     amount = upgrade_amount_vnd(plan, cycle, billed_seats, pricing.latest_price_table(db))
     req = PlanRequest(tenant_id=tenant.id, requested_by=actor_id, from_plan=tenant.plan,
@@ -153,21 +156,34 @@ def create(db: Session, tenant: Tenant, *, actor_id: uuid.UUID, plan: PlanId,
 
 
 def _check_teams_seats(db: Session, tenant: Tenant, billed_seats: int) -> None:
-    """Số seat mua cho Teams phải đủ cho người đang dùng, và gia hạn khi gói còn hạn không
-    được giảm seat (hạn mức seat đổi ngay lúc duyệt nên sẽ mất seat đã trả của kỳ đang chạy;
-    billing/period.py). Người gọi đã khoá dòng tenant."""
+    """Số seat mua cho Teams phải đủ cho người đang dùng, và gia hạn khi kỳ đã trả chưa kết
+    thúc không được giảm seat (hạn mức seat đổi ngay lúc duyệt nên sẽ mất seat đã trả của kỳ
+    đang chạy; billing/period.py). Trong thời gian ân hạn kỳ đã kết thúc nên được giảm seat.
+    Người gọi đã khoá dòng tenant."""
+    _check_usage(db, tenant, billed_seats)
+    paid = tenant.plan_seats
+    if (tenant.plan == "teams" and paid is not None and billed_seats < paid
+            and period.in_paid_period(tenant, datetime.now(UTC))):
+        raise PlanRequestError(
+            f"Kỳ hiện tại đã trả {paid} seat; khi kỳ chưa kết thúc chỉ gia hạn được với ít nhất "
+            f"{paid} seat. Muốn giảm seat, gia hạn sau khi kỳ hiện tại kết thúc.",
+            "seats_below_paid")
+
+
+def _check_usage(db: Session, tenant: Tenant, billed_seats: int) -> None:
     used = seats_used(db, tenant.id)
     if billed_seats < used:
         raise PlanRequestError(
             f"Workspace đang dùng {used} seat (thành viên và lời mời đang chờ); cần mua ít nhất "
             f"{used} seat, hoặc gỡ bớt thành viên, thu hồi lời mời trước.", "seats_below_usage")
-    paid = tenant.plan_seats
-    if (tenant.plan == "teams" and paid is not None and billed_seats < paid
-            and period.still_valid(tenant, datetime.now(UTC))):
+
+
+def _check_cycle(tenant: Tenant, cycle: str, billed_seats: int, now: datetime) -> None:
+    if period.shortens_paid_period(tenant, "teams", cycle, billed_seats, now):
         raise PlanRequestError(
-            f"Kỳ hiện tại đã trả {paid} seat; khi gói còn hạn chỉ gia hạn được với ít nhất "
-            f"{paid} seat. Muốn giảm seat, gia hạn sau khi kỳ hiện tại kết thúc.",
-            "seats_below_paid")
+            "Kỳ đã trả còn dài hơn chu kỳ đã chọn; thêm seat bằng chu kỳ này sẽ kéo lùi ngày hết "
+            "hạn. Chọn chu kỳ năm, hoặc thêm seat sau khi kỳ hiện tại gần kết thúc.",
+            "cycle_shortens_period")
 
 
 def cancel(db: Session, tenant_id: uuid.UUID, request_id: uuid.UUID, *, actor_id: uuid.UUID,
@@ -206,6 +222,16 @@ def approve(db: Session, request_id: uuid.UUID, *, note: str | None,
         # cầu cũ này sẽ hạ gói. Operator từ chối rồi hoàn tiền thay vì hạ gói.
         raise PlanRequestError(
             f"Workspace đã ở gói {tenant.plan}, cao hơn gói của yêu cầu này.", "plan_outdated", 409)
+    if req.to_plan == "teams":
+        # Kiểm tra lại như lúc tạo: trong lúc chờ duyệt, workspace Teams cũ chưa có `plan_seats`
+        # (hạn mức là trần TEAMS_MAX_SEATS) vẫn thêm được thành viên vượt số seat của yêu cầu.
+        # Operator báo owner gỡ bớt thành viên rồi duyệt lại, hoặc từ chối và hoàn tiền.
+        try:
+            _check_usage(db, tenant, req.seats)
+            _check_cycle(tenant, req.cycle, req.seats, now)
+        except PlanRequestError as exc:
+            exc.status = 409
+            raise
     old = tenant.plan
     period.apply_approved(tenant, req, now)
     req.status = "approved"

@@ -82,6 +82,28 @@ def test_teams_more_seats_mid_period_starts_now() -> None:
     assert tenant.plan_seats == 50 and tenant.plan_started_at == signed
 
 
+def test_shortens_paid_period_only_when_adding_seats_mid_period() -> None:
+    annual = Tenant(plan="teams", plan_expires_at=NOW + timedelta(days=330), plan_seats=5)
+    assert period.shortens_paid_period(annual, "teams", "monthly", 6, NOW)
+    assert not period.shortens_paid_period(annual, "teams", "annual", 6, NOW)
+    # Không thêm seat (gia hạn nối tiếp ngày hết hạn) thì không kéo lùi.
+    assert not period.shortens_paid_period(annual, "teams", "monthly", 5, NOW)
+    # Kỳ sắp hết, ngắn hơn một tháng: gói tháng không kéo lùi.
+    ending = Tenant(plan="teams", plan_expires_at=NOW + timedelta(days=10), plan_seats=5)
+    assert not period.shortens_paid_period(ending, "teams", "monthly", 6, NOW)
+    # Kỳ đã kết thúc (đang ân hạn): không còn gì để mất.
+    grace = Tenant(plan="teams", plan_expires_at=NOW - timedelta(days=1), plan_seats=5)
+    assert not period.shortens_paid_period(grace, "teams", "monthly", 6, NOW)
+
+
+def test_in_paid_period_excludes_grace() -> None:
+    assert period.in_paid_period(Tenant(plan="pro", plan_expires_at=NOW + timedelta(hours=1)),
+                                 NOW)
+    assert not period.in_paid_period(Tenant(plan="pro", plan_expires_at=NOW - timedelta(hours=1)),
+                                     NOW)
+    assert not period.in_paid_period(Tenant(plan="pro"), NOW)
+
+
 def test_still_valid_covers_grace() -> None:
     assert not period.still_valid(Tenant(plan="pro"), NOW)
     in_grace = Tenant(plan="pro", plan_expires_at=NOW - timedelta(days=period.GRACE_DAYS - 1))
