@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
 import { InputField, SelectField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
+import { useAuthStore } from "../auth/authStore";
 import { PLAN_ORDER, TENANT_PLAN_KEY, useTenantPlan } from "../plan/plan";
 import { PLAN_SUMMARY, formatVnd } from "../pricing/pricingData";
 import { formatDate, periodInfo } from "./planPeriod";
@@ -29,6 +30,15 @@ const BILLING_STATUS_KEY = ["billing-status"] as const;
 /** Gói tự mua được; Enterprise báo giá theo hợp đồng (trang Liên hệ). */
 const PURCHASABLE: ApiPlanId[] = ["pro", "teams"];
 const TEAMS_MIN_SEATS = 2;
+// Phải khớp backend core/plans.py::TEAMS_MAX_SEATS.
+const TEAMS_MAX_SEATS = 500;
+
+/** Số seat hợp lệ: số nguyên trong [TEAMS_MIN_SEATS, TEAMS_MAX_SEATS]; giá trị không phải số
+ * (ô trống, `?seats=abc`) về mức tối thiểu. */
+function clampSeats(value: number): number {
+  if (!Number.isFinite(value)) return TEAMS_MIN_SEATS;
+  return Math.min(TEAMS_MAX_SEATS, Math.max(TEAMS_MIN_SEATS, Math.trunc(value)));
+}
 
 const STATUS: Record<PlanRequestStatus, { label: string; variant: BadgeVariant }> = {
   pending: { label: "Chờ duyệt", variant: "warn" },
@@ -197,8 +207,15 @@ export function BillingPage() {
   const client = useQueryClient();
   const [params] = useSearchParams();
   const plan = useTenantPlan().data;
-  const requests = useQuery({ queryKey: PLAN_REQUESTS_KEY, queryFn: api.planRequests });
-  const billing = useQuery({ queryKey: BILLING_STATUS_KEY, queryFn: api.billingStatus });
+  // Yêu cầu nâng gói, gia hạn và trạng thái thanh toán chỉ dành cho owner (backend OwnerDep);
+  // người khác chỉ xem gói hiện tại, không gọi các API đó để khỏi nhận 403.
+  const isOwner = useAuthStore((s) => s.session?.workspaceRole === "owner");
+  const requests = useQuery({
+    queryKey: PLAN_REQUESTS_KEY, queryFn: api.planRequests, enabled: isOwner,
+  });
+  const billing = useQuery({
+    queryKey: BILLING_STATUS_KEY, queryFn: api.billingStatus, enabled: isOwner,
+  });
   const unavailable = billing.data?.available === false;
 
   const wanted = params.get("plan");
@@ -206,8 +223,11 @@ export function BillingPage() {
     wanted === "teams" || wanted === "pro" ? wanted : null);
   const [cycle, setCycle] = useState<BillingCycleId>(
     params.get("cycle") === "annual" ? "annual" : "monthly");
-  const [seats, setSeats] = useState<number>(
-    Math.max(TEAMS_MIN_SEATS, Number(params.get("seats")) || TEAMS_MIN_SEATS));
+  // Giữ nguyên chuỗi người dùng đang gõ; chỉ kẹp về [2, 500] khi rời ô hoặc khi gửi, để gõ
+  // "10" từ ô trống không bị nhảy thành 2 rồi 20.
+  const [seatsText, setSeatsText] = useState<string>(
+    String(clampSeats(Number(params.get("seats")))));
+  const seats = clampSeats(Number(seatsText));
 
   const current = plan?.plan;
   // Gói thấp hơn gói hiện tại không mua được (hạ gói không cần trả tiền); gói hiện tại là
@@ -258,7 +278,7 @@ export function BillingPage() {
     if (!plan) return;
     setPicked(plan.plan);
     if (plan.plan_cycle) setCycle(plan.plan_cycle);
-    if (plan.plan === "teams" && plan.plan_seats) setSeats(plan.plan_seats);
+    if (plan.plan === "teams" && plan.plan_seats) setSeatsText(String(plan.plan_seats));
     document.getElementById("billing-form")?.scrollIntoView({ behavior: "smooth" });
   };
 
@@ -268,14 +288,22 @@ export function BillingPage() {
         <h1 className="ce-console-h1">Gói dịch vụ và thanh toán</h1>
         <p className="ce-console-lead">
           Chưa có thanh toán tự động: tạo yêu cầu nâng gói hoặc gia hạn, chuyển khoản theo mã
-          VietQR, rồi chờ đội vận hành xác nhận. Hạ gói hoặc gói Enterprise: liên hệ qua trang{" "}
+          VietQR, rồi chờ đội vận hành xác nhận. Hạ gói: owner chọn gói thấp hơn ở trang{" "}
+          <a href="/pricing">Bảng giá</a> (có hiệu lực ngay). Gói Enterprise: liên hệ qua trang{" "}
           <a href="/contact">Liên hệ</a>.
         </p>
       </header>
 
       {plan ? (
         <SubscriptionCard plan={plan}
-          onRenew={plan.renewable && !pending ? startRenew : undefined} />
+          onRenew={isOwner && plan.renewable && !pending ? startRenew : undefined} />
+      ) : null}
+
+      {!isOwner ? (
+        <div className="ce-callout ce-callout--info" role="status">
+          Chỉ owner của workspace nâng gói, gia hạn và xem lịch sử thanh toán. Liên hệ owner nếu
+          cần đổi gói.
+        </div>
       ) : null}
 
       {requests.error ? (
@@ -315,6 +343,7 @@ export function BillingPage() {
             {target ? (
               <form className="site-stack site-stack--sm" onSubmit={(e) => {
                 e.preventDefault();
+                setSeatsText(String(seats)); // hiện đúng số seat sẽ tính tiền
                 create.mutate();
               }}>
                 <div className="ce-profile-form-grid">
@@ -326,10 +355,10 @@ export function BillingPage() {
                     onChange={(e) => setCycle(e.target.value as BillingCycleId)} />
                   {target === "teams" ? (
                     <InputField id="billing-seats" label="Số seat" type="number"
-                      min={TEAMS_MIN_SEATS} max={500} value={seats}
-                      hint={`Tối thiểu ${TEAMS_MIN_SEATS} seat.`}
-                      onChange={(e) => setSeats(Math.max(TEAMS_MIN_SEATS,
-                        Math.min(500, Number(e.target.value) || TEAMS_MIN_SEATS)))} />
+                      min={TEAMS_MIN_SEATS} max={TEAMS_MAX_SEATS} step={1} value={seatsText}
+                      hint={`Từ ${TEAMS_MIN_SEATS} tới ${TEAMS_MAX_SEATS} seat.`}
+                      onChange={(e) => setSeatsText(e.target.value)}
+                      onBlur={() => setSeatsText(String(seats))} />
                   ) : null}
                 </div>
                 <div>
