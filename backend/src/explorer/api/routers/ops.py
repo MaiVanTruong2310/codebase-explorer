@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ...auth.audit import record
-from ...billing import payee, plan_requests, pricing
+from ...billing import payee, period, plan_requests, pricing
 from ...core.config import get_settings
 from ...ops import operator_auth, overview
 from ...ops.keys import key_matches
@@ -290,7 +290,8 @@ def _ops_out(session: Session, req: PlanRequest) -> OpsPlanRequestOut:
     user = session.get(User, req.requested_by) if req.requested_by else None
     base = PlanRequestOut.model_validate(req).model_dump()
     return OpsPlanRequestOut(**base, tenant_id=tenant.id, tenant_name=tenant.name,
-                             tenant_slug=tenant.slug, tenant_plan=tenant.plan,
+                             tenant_slug=tenant.slug,
+                             tenant_plan=period.effective_plan(tenant),
                              requested_by_email=user.email if user else None)
 
 

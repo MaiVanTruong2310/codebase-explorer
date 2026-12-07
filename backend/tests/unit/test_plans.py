@@ -115,3 +115,16 @@ def test_teams_is_owner_and_member_only() -> None:
     with pytest.raises(PlanLimitError):
         check_can_suspend(PLANS["teams"])
     check_can_suspend(PLANS["enterprise"])
+
+
+@pytest.mark.parametrize("plan", ["starter", "pro"])
+def test_lower_plans_do_not_unlock_enterprise_roles(plan: str) -> None:
+    """Workspace hạ từ Teams/Enterprise còn thành viên cũ: Starter/Pro không mở admin,
+    read_only hay khoá thành viên (trước đây kế thừa mặc định 'mọi vai trò')."""
+    limits = limits_of(plan)
+    check_member_role(limits, "developer")
+    for role in ("admin", "read_only"):
+        with pytest.raises(PlanLimitError):
+            check_member_role(limits, role)
+    with pytest.raises(PlanLimitError):
+        check_can_suspend(limits)

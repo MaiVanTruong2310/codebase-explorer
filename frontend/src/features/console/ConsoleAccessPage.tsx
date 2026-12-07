@@ -245,7 +245,17 @@ export function ConsoleAccessPage() {
     create.mutate();
   }
 
-  if (!isRemote || (plan.data && !isEnterprise)) {
+  if (isRemote && plan.isPending) {
+    // Chưa biết gói thì chưa gắn các thẻ Enterprise (PolicyCard, DomainsCard tự gọi API và nhận
+    // 403 nếu workspace không phải Enterprise).
+    return (
+      <div className="ce-console-page">
+        <p className="ce-text-muted-sm" role="status">Đang tải...</p>
+      </div>
+    );
+  }
+
+  if (!isRemote || !isEnterprise) {
     return (
       <div className="ce-console-page">
         <header className="ce-console-hero">

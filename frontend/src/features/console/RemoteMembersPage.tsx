@@ -158,11 +158,23 @@ export function RemoteMembersPage() {
   const isTeams = plan.data?.plan === "teams";
   // Enterprise: nhân viên vào bằng tài khoản admin cấp (mật khẩu tạm), không dùng lời mời.
   const isEnterprise = plan.data?.plan === "enterprise";
-  const inviteRoles = isTeams ? INVITE_ROLES.filter((r) => r === "developer") : INVITE_ROLES;
-  const allRoles = isTeams ? ALL_ROLES.filter((r) => r === "owner" || r === "developer") : ALL_ROLES;
+  // Mọi gói trừ Enterprise chỉ có owner và developer, không khoá được thành viên (core/plans.py).
+  // Starter/Pro thường một người, nhưng workspace hạ từ Teams vẫn còn thành viên cũ.
+  const familyPlan = plan.data !== undefined && !isEnterprise;
+  const inviteRoles = familyPlan ? INVITE_ROLES.filter((r) => r === "developer") : INVITE_ROLES;
+  const allRoles = familyPlan
+    ? ALL_ROLES.filter((r) => r === "owner" || r === "developer") : ALL_ROLES;
   const roleLabel = (r: WorkspaceRole): string =>
-    isTeams ? (r === "owner" ? "Chủ nhà" : r === "developer" ? "Thành viên" : WORKSPACE_ROLE_LABEL[r])
+    familyPlan
+      ? (r === "owner" ? "Chủ nhà" : r === "developer" ? "Thành viên" : WORKSPACE_ROLE_LABEL[r])
       : WORKSPACE_ROLE_LABEL[r];
+  /** Lựa chọn vai trò của một người. Vai trò cũ không còn trong gói (admin/read_only còn lại
+   * sau khi hạ từ Enterprise) vẫn hiện, chỉ không chọn lại được; thiếu nó thì `<select>` hiện
+   * nhầm lựa chọn đầu tiên ("Chủ nhà"). */
+  const roleChoices = (m: RemoteMember): { role: WorkspaceRole; legacy: boolean }[] => {
+    const base = (canManage(m) ? roleOptions : allRoles).map((r) => ({ role: r, legacy: false }));
+    return base.some((o) => o.role === m.role) ? base : [...base, { role: m.role, legacy: true }];
+  };
 
   // Admin không đụng được owner; chỉ owner trao vai trò owner.
   const canManage = (m: RemoteMember) => iAmOwner || m.role !== "owner";
@@ -388,13 +400,15 @@ export function RemoteMembersPage() {
                         update.mutate({ id: m.id, patch: { role: e.target.value as WorkspaceRole } })
                       }
                     >
-                      {(canManage(m) ? roleOptions : allRoles).map((r) => (
-                        <option key={r} value={r}>
-                          {roleLabel(r)}
+                      {roleChoices(m).map((o) => (
+                        <option key={o.role} value={o.role} disabled={o.legacy}>
+                          {o.legacy
+                            ? `${WORKSPACE_ROLE_LABEL[o.role]} (vai trò cũ)`
+                            : roleLabel(o.role)}
                         </option>
                       ))}
                     </select>
-                    {isTeams && m.is_active ? null : (
+                    {familyPlan && m.is_active ? null : (
                       <Button
                         type="button"
                         variant="ghost"
@@ -458,8 +472,10 @@ export function RemoteMembersPage() {
         </CardContent>
       </Card>
 
-      {/* Enterprise có trang riêng (nhóm + ma trận); các gói còn lại cấp quyền ngay tại đây. */}
-      {isEnterprise || plan.data === undefined || (members.data?.length ?? 0) < 2 ? null : (
+      {/* Enterprise có trang riêng (nhóm + ma trận); các gói còn lại cấp quyền ngay tại đây.
+          Teams luôn hiện, kể cả khi chưa có ai, để chủ nhà khoá repo trước khi mời người đầu
+          tiên (repo ở chế độ "mọi thành viên" thì người mới vào thấy ngay). */}
+      {!familyPlan || (!isTeams && (members.data?.length ?? 0) < 2) ? null : (
         <RepoAccessCard members={members.data ?? []} />
       )}
     </div>

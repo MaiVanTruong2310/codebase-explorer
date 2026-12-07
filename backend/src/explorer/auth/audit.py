@@ -58,6 +58,7 @@ AuditAction = Literal[
     # Repo
     "repo.added",
     "repo.rescanned",
+    "repo.deleted",
     "repo.access_mode_changed",
     "repo.access_granted",
     "repo.access_revoked",

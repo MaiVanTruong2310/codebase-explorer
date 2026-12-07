@@ -144,6 +144,8 @@ export function RegisterPage() {
   const initialPlan = normalizeSelfServePlan(rawPlan, storePlan);
   const initialCycle: BillingCycle =
     rawCycle === "annual" ? "annual" : rawCycle === "monthly" ? "monthly" : storeCycle;
+  // Số seat chọn ở /pricing (Teams); trang thanh toán tự kẹp về khoảng hợp lệ.
+  const requestedSeats = Number(searchParams.get("seats")) || undefined;
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -265,7 +267,7 @@ export function RegisterPage() {
         // Workspace mới bắt đầu ở Starter. Gói trả phí phải chuyển khoản và chờ Operator duyệt,
         // nên đưa người đăng ký tới trang nâng gói với gói vừa chọn.
         const target = plan !== "starter"
-          ? billingPath(plan, cycle)
+          ? billingPath(plan, cycle, plan === "teams" ? requestedSeats : undefined)
           : withGitHubConnectStep(me, resolveSafeReturnTo(searchParams.get("returnTo")));
         setCompleted(true);
         const go = () => navigate(target, { replace: true });

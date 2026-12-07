@@ -11,11 +11,13 @@ Thứ tự đọc:
 
 Số tài khoản không phải bí mật (nó được in trên mã QR cho người chuyển), nhưng nhật ký chỉ
 ghi 4 số cuối. Giá trị được kiểm tra bằng `vietqr.validate` khi lưu, nên dòng trong DB luôn
-tạo được mã QR. Biến môi trường thì chỉ được kiểm tra khi tạo mã.
+tạo được mã QR. Biến môi trường được chuẩn hoá và kiểm tra giống vậy mỗi lần đọc; sai thì
+coi như chưa cấu hình.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
@@ -25,6 +27,8 @@ from sqlalchemy.orm import Session
 from ..core.config import get_settings
 from ..store.models import PlatformSetting
 from . import vietqr
+
+log = logging.getLogger(__name__)
 
 KEY = "billing_payee"
 MAX_NAME = 100
@@ -69,9 +73,19 @@ def from_settings(db: Session) -> Payee | None:
 
 
 def from_env() -> Payee | None:
+    """Tài khoản trong biến môi trường, chuẩn hoá và kiểm tra như `save`. Sai thì coi như chưa
+    cấu hình (None), để `plan_requests.create` dừng trước khi tạo yêu cầu thay vì tạo một yêu
+    cầu đang chờ mà không hiện được mã QR."""
     s = get_settings()
-    bank_bin, account_no = s.billing_bank_bin.strip(), s.billing_account_no.strip()
+    bank_bin = s.billing_bank_bin.strip()
+    account_no = s.billing_account_no.strip().replace(" ", "")
     if not bank_bin or not account_no:
+        return None
+    try:
+        vietqr.validate(vietqr.Transfer(bank_bin=bank_bin, account_no=account_no,
+                                        amount_vnd=1, memo="CEX"))
+    except vietqr.VietQRError as exc:
+        log.warning("BILLING_BANK_BIN/BILLING_ACCOUNT_NO không hợp lệ, bỏ qua: %s", exc)
         return None
     return Payee(bank_bin=bank_bin, account_no=account_no,
                  bank_name=_clean_name(s.billing_bank_name),

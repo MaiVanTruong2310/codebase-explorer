@@ -95,11 +95,11 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "đường dẫn không phải thư mục")
     path = path.resolve()
     name = body.name or path.name
-    _reserve_repo_slot(session, ctx)
+    limits = _reserve_repo_slot(session, ctx, plan)
     _ensure_name_free(session, ctx, name)
     repo = create_repo(session, ctx, name, str(path))
-    repo.access_mode = default_access_mode(admin.tenant.plan)
-    return _scan_new(session, admin, repo, plan, client_ip(request))
+    repo.access_mode = default_access_mode(limits.plan)
+    return _scan_new(session, admin, repo, limits, client_ip(request))
 
 
 # Mã lỗi ổn định để giao diện đưa người dùng tới bước "Kết nối GitHub".
@@ -145,7 +145,7 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
                                                     Repo.github_repo_id == info.id)):
                 raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm")
     name = body.name or source.name
-    _reserve_repo_slot(session, ctx)
+    limits = _reserve_repo_slot(session, ctx, plan)
     _ensure_name_free(session, ctx, name)
     try:
         repo = create_repo(session, ctx, name, None, source_url=source.url, source_ref=ref,
@@ -156,8 +156,8 @@ def add_github_repo(body: RepoGitHubCreate, request: Request, session: SessionDe
         session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "repo này đã được thêm") from None
     repo.github_installation_id, repo.github_repo_id = installation_id, github_repo_id
-    repo.access_mode = "manual" if private else default_access_mode(admin.tenant.plan)
-    return _scan_new(session, admin, repo, plan, client_ip(request))
+    repo.access_mode = "manual" if private else default_access_mode(limits.plan)
+    return _scan_new(session, admin, repo, limits, client_ip(request))
 
 
 def default_access_mode(plan: str) -> str:
@@ -166,16 +166,19 @@ def default_access_mode(plan: str) -> str:
     return "manual" if plan == "enterprise" else "tenant"
 
 
-def _reserve_repo_slot(session: Session, ctx: TenantContext) -> None:
+def _reserve_repo_slot(session: Session, ctx: TenantContext, plan: PlanLimits) -> PlanLimits:
     """Giữ chỗ cho repo mới: khoá dòng `tenants` rồi đếm lại và kiểm hạn mức, trong cùng giao
     dịch với việc tạo repo (khoá giữ tới commit). Chỉ đếm không khoá thì nhiều request thêm repo
     song song cùng thấy "còn chỗ" và vượt hạn mức. Gọi SAU các lời gọi mạng (GitHub API) để
-    không giữ khoá trong lúc chờ."""
+    không giữ khoá trong lúc chờ. Trả hạn mức mới nhất để lần quét đầu dùng đúng số file."""
     # Đọc lại tenant sau khoá (populate_existing + scalar) và tính hạn mức từ gói MỚI NHẤT: gói
     # lấy lúc bắt đầu request có thể đã đổi (Operator duyệt hoặc hạ gói) trong lúc chờ khoá.
     tenant = lock_tenant(session, ctx.tenant_id)
-    if tenant is not None:
-        check_new_repo(limits_for(session, tenant), count_repos(session, ctx))
+    if tenant is None:
+        return plan
+    limits = limits_for(session, tenant)
+    check_new_repo(limits, count_repos(session, ctx))
+    return limits
 
 
 def _ensure_name_free(session: Session, ctx: TenantContext, name: str) -> None:
@@ -227,6 +230,26 @@ def patch_repo(body: RepoPatch, request: Request, scope: ScopeDep, session: Sess
                         "to": body.access_mode}, ip=client_ip(request))
     session.commit()
     return RepoOut.model_validate(scope.repo)
+
+
+@router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_repo(request: Request, scope: ScopeDep, session: SessionDep,
+                admin: AdminDep) -> Response:
+    """Xoá repo khỏi workspace (owner/admin): đồ thị, lần quét, quyền xem của repo đều xoá
+    theo (khoá ngoại ON DELETE CASCADE). Không đụng tới mã nguồn: repo cục bộ vẫn nằm trên máy
+    chủ, repo GitHub vẫn ở GitHub. Dùng khi hạ gói và vượt số repo, hoặc khi không cần nữa.
+
+    Repo đang quét thì 409, để không xoá giữa chừng một giao dịch ghi đồ thị."""
+    repo = scope.repo
+    if is_scanning(repo):
+        raise HTTPException(status.HTTP_409_CONFLICT, "repo đang được quét, thử lại sau")
+    record(session, "repo.deleted", tenant_id=scope.tenant_id, actor_id=admin.user.id,
+           details={"repo_id": str(scope.repo_id), "name": repo.name,
+                    "source": "github" if repo.source_url else "local"},
+           ip=client_ip(request))
+    session.delete(repo)
+    session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{repo_id}/scan")

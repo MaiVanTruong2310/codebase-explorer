@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..billing.period import effective_plan
 from ..core.plans import MONTHS
 from ..store.models import Membership, PlanRequest, Tenant, User, UserMfa
 
@@ -75,11 +76,11 @@ def _latest_approved(db: Session) -> dict[uuid.UUID, PlanRequest]:
     return latest
 
 
-def _estimate(tenant: Tenant, req: PlanRequest | None) -> tuple[str | None, int | None]:
-    """(chu kỳ, doanh thu tháng ước tính) của một workspace."""
-    if tenant.plan == "enterprise":
+def _estimate(plan: str, req: PlanRequest | None) -> tuple[str | None, int | None]:
+    """(chu kỳ, doanh thu tháng ước tính) của một workspace đang ở gói `plan`."""
+    if plan == "enterprise":
         return None, None
-    if tenant.plan == "starter" or req is None or req.to_plan != tenant.plan:
+    if plan == "starter" or req is None or req.to_plan != plan:
         return None, 0
     months = MONTHS.get(req.cycle, 1)  # type: ignore[call-overload]
     return req.cycle, round(req.amount_vnd / months)
@@ -90,12 +91,16 @@ def platform_overview(db: Session) -> list[TenantOverview]:
     tenants = db.scalars(select(Tenant).order_by(Tenant.created_at.desc()).limit(MAX_TENANTS))
     counts = _member_counts(db)
     approved = _latest_approved(db)
+    now = datetime.now(UTC)
     out: list[TenantOverview] = []
     for t in tenants:
         total, active, admins, mfa = counts.get(t.id, (0, 0, 0, 0))
-        cycle, mrr = _estimate(t, approved.get(t.id))
+        # Gói hiệu lực: workspace quá hạn mà chưa ai chạy `expire_if_due` (không có request,
+        # cron chưa chạy) tính là Starter, không thổi phồng doanh thu và số workspace trả phí.
+        plan = effective_plan(t, now)
+        cycle, mrr = _estimate(plan, approved.get(t.id))
         out.append(TenantOverview(
-            tenant_id=t.id, name=t.name, slug=t.slug, created_at=t.created_at, plan=t.plan,
+            tenant_id=t.id, name=t.name, slug=t.slug, created_at=t.created_at, plan=plan,
             members=total, active_members=active, admins=admins, mfa_members=mfa,
             cycle=cycle, mrr=mrr,
         ))

@@ -52,7 +52,8 @@ export const PLAN_SUMMARY: Record<PlanId, PlanSummary> = {
     repoLimit: "10 repo",
     fileLimit: "≤ 20.000 file mỗi repo",
     seats: "1 người dùng",
-    analysis: "Impact, tests-for, trace, dead-code và architecture, độ sâu 1..10.",
+    analysis:
+      "Impact, tests-for, trace, dead-code và architecture; impact/trace tới độ sâu 10, call graph tới 4.",
     support: "Email, phản hồi ≤ 24 giờ làm việc",
   },
   teams: {
@@ -60,7 +61,7 @@ export const PLAN_SUMMARY: Record<PlanId, PlanSummary> = {
     repoLimit: "Không giới hạn repo",
     fileLimit: "≤ 20.000 file mỗi repo",
     seats: "2 – 500 seat",
-    analysis: "Mọi tính năng của Pro; nhiều thành viên và phân quyền theo repo sắp có.",
+    analysis: "Mọi tính năng của Pro; nhiều thành viên, chủ nhà chọn ai được xem repo nào.",
     support: "Ưu tiên, phản hồi ≤ 8 giờ làm việc",
   },
   enterprise: {
@@ -138,7 +139,7 @@ export const PRICING_TIERS: PricingTier[] = [
     ctaLabel: "Chọn gói Pro",
     features: [
       { text: "10 repo, tối đa 20.000 file mỗi repo" },
-      { text: "Impact, tests-for, trace, dead-code, architecture (độ sâu 1..10)" },
+      { text: "Impact, tests-for, trace, dead-code, architecture (impact/trace tới độ sâu 10)" },
       { text: "Nhận diện tool / resource / prompt của MCP server" },
       { text: "Hỗ trợ qua email, phản hồi ≤ 24 giờ làm việc" },
       { text: "Đồng bộ tự động theo nhánh GitHub", planned: true },
@@ -217,10 +218,10 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
       },
       {
         criterion: "Độ sâu duyệt đồ thị",
-        starter: "≤ 3",
-        pro: "1..10",
-        teams: "1..10",
-        enterprise: "1..10",
+        starter: "Call graph ≤ 3",
+        pro: "Call graph ≤ 4, impact/trace ≤ 10",
+        teams: "Call graph ≤ 4, impact/trace ≤ 10",
+        enterprise: "Call graph ≤ 4, impact/trace ≤ 10",
       },
       {
         criterion: "Impact, tests-for & trace",
@@ -372,7 +373,7 @@ export const PRICING_FAQS: PricingFaqItem[] = [
     id: "faq-teams-seat",
     question: "Cách tính chi phí theo seat của gói Teams?",
     answer:
-      "Tối thiểu 2 seat, tối đa 500 seat trên bảng ước tính. Thanh toán theo năm giảm 20%: từ 690.000đ xuống 552.000đ mỗi seat mỗi tháng.",
+      "Tối thiểu 2 seat, tối đa 500 seat. Số seat đã trả là số người tối đa của workspace (thành viên và lời mời đang chờ). Thanh toán theo năm có giá mỗi seat thấp hơn; giá theo tháng và theo năm đang áp dụng hiện trên thẻ Teams và bảng ước tính ở trên.",
   },
   {
     id: "faq-zero-source",

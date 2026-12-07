@@ -52,6 +52,16 @@ def renew_by(expires_at: datetime | None) -> datetime | None:
     return expires_at + GRACE if expires_at is not None else None
 
 
+def effective_plan(tenant: Tenant, now: datetime | None = None) -> str:
+    """Gói đang có hiệu lực, cho các chỗ chỉ đọc (/me, danh sách workspace, trang Operator):
+    quá hạn chót gia hạn thì là Starter dù `expire_if_due` chưa chạy. Không ghi DB, nên dùng
+    được trong request GET mà không đổi gói ngầm; việc hạ gói thật vẫn ở `expire_if_due`."""
+    expires = tenant.plan_expires_at
+    if expires is not None and (now or datetime.now(UTC)) >= expires + GRACE:
+        return DEFAULT_PLAN
+    return tenant.plan
+
+
 def still_valid(tenant: Tenant, now: datetime) -> bool:
     """Gói trả phí còn hạn hoặc đang trong thời gian ân hạn."""
     expires = tenant.plan_expires_at
