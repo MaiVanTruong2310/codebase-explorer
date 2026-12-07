@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import json
 import uuid
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -52,7 +53,8 @@ AUTHORIZE_PARAMS = ("response_type", "client_id", "redirect_uri", "scope", "stat
 _HTML_HEADERS = {"X-Frame-Options": "DENY",
                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
                                             "form-action 'self' https: http://localhost:* "
-                                            "http://127.0.0.1:*; frame-ancestors 'none'",
+                                            "http://127.0.0.1:* http://[::1]:*; "
+                                            "frame-ancestors 'none'",
                  "Referrer-Policy": "no-referrer"}
 
 
@@ -125,11 +127,17 @@ async def register(request: Request) -> Response:
     _enabled()
     limiter = request.app.state.oauth_register_limiter
     ip = client_ip(request)
-    if limiter.blocked(ip):
+    # Đếm mọi lần thử (kể cả lỗi) và kiểm-ghi một bước, trước khi đọc thân hay đụng DB.
+    if not limiter.hit(ip):
         return JSONResponse({"error": "slow_down", "error_description": "thử lại sau"},
                             status_code=status.HTTP_429_TOO_MANY_REQUESTS)
+    raw = b""
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > MAX_FORM_BYTES:
+            return _oauth_error(OAuthError("invalid_client_metadata", "request quá lớn"))
     try:
-        body = await request.json()
+        body = json.loads(raw)
     except ValueError:
         return _oauth_error(OAuthError("invalid_client_metadata", "thân request phải là JSON"))
     if not isinstance(body, dict):
@@ -139,7 +147,8 @@ async def register(request: Request) -> Response:
     if method != "none":
         return _oauth_error(OAuthError("invalid_client_metadata",
                                        "chỉ hỗ trợ public client (token_endpoint_auth_method=none)"))
-    if not isinstance(grants, list) or not set(grants) <= {"authorization_code", "refresh_token"}:
+    if (not isinstance(grants, list) or not all(isinstance(g, str) for g in grants)
+            or not set(grants) <= {"authorization_code", "refresh_token"}):
         return _oauth_error(OAuthError("invalid_client_metadata", "grant_types không hỗ trợ"))
     uris = body.get("redirect_uris")
     name = body.get("client_name")
@@ -148,6 +157,8 @@ async def register(request: Request) -> Response:
         with request.app.state.session_factory() as db:
             client = store.register_client(db, uris if isinstance(uris, list) else [],
                                            name if isinstance(name, str) else None)
+            # Mỗi lần đăng ký mới cũng dọn dữ liệu OAuth đã hết hạn (không cần job riêng).
+            store.purge_stale(db, now())
             db.commit()
             return {"client_id": client.client_id,
                     "client_id_issued_at": int(now().timestamp()),
@@ -161,7 +172,6 @@ async def register(request: Request) -> Response:
         result = await run_in_threadpool(work)
     except OAuthError as exc:
         return _oauth_error(exc)
-    limiter.fail(ip)  # đếm số lần đăng ký thành công theo IP
     return JSONResponse(result, status_code=status.HTTP_201_CREATED)
 
 
@@ -303,6 +313,10 @@ async def authorize_decision(request: Request) -> Response:
                 tenant_id = uuid.UUID(form.get("tenant_id", ""))
             except ValueError:
                 return _error_page("Workspace không hợp lệ.")
+            if active.user.must_change_password:
+                # Người cầm mật khẩu tạm không được tạo trước token dùng được sau khi chủ thật
+                # đổi mật khẩu.
+                return _error_page("Hãy đổi mật khẩu tạm trên Codebase Explorer trước.")
             member = active_membership(db, tenant_id, active.user.id)
             if member is None:
                 return _error_page("Bạn không thuộc workspace này.")

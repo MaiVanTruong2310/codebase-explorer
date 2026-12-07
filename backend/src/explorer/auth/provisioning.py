@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 
 from ..core.errors import PlanLimitError
 from ..store.models import INVITE_ROLES, Tenant, User
+from . import mfa
 from .accounts import AccountError
 from .audit import record
+from .email_flow import RESET, invalidate_tokens
 from .managed import clamp_ttl, create_managed_account, issue_temp_password, ttl_hours_of
 from .seats import ensure_seat_available
 from .sessions import now, revoke_all
@@ -63,6 +65,33 @@ def reissue_member_password(db: Session, tenant: Tenant, actor: User, target: Us
     ttl = clamp_ttl(ttl_hours) if ttl_hours else ttl_hours_of(db, tenant.id)
     password, expires = issue_temp_password(target, ttl_hours=ttl, at=now())
     revoke_all(db, target.id)
+    # Link "Quên mật khẩu" phát trước đó không được dùng để bỏ qua mật khẩu tạm mới.
+    invalidate_tokens(db, target.id, RESET)
     record(db, "member.temp_password_issued", tenant_id=tenant.id, actor_id=actor.id,
            target_id=target.id, details={"email": target.email}, ip=ip)
     return password, expires
+
+
+def reset_member_mfa(db: Session, tenant: Tenant, actor: User | None, target: User, *,
+                     ip: str | None, reason: str | None = None) -> bool:
+    """Gỡ xác thực 2 lớp của tài khoản managed của công ty khi nhân viên mất thiết bị và mã
+    khôi phục. Mọi phiên và kết nối MCP bị thu hồi; nếu công ty bắt buộc MFA, lần đăng nhập
+    sau người đó phải thiết lập lại trước khi vào workspace. `actor` None là Operator.
+
+    Chỉ cho tài khoản do chính công ty cấp: tài khoản cá nhân là của người dùng, admin công ty
+    gỡ MFA của nó thì thành chiếm tài khoản. False nếu tài khoản vốn chưa bật MFA. Không
+    commit."""
+    require_enterprise(tenant)
+    if target.account_kind != "managed" or target.managed_tenant_id != tenant.id:
+        raise AccountError("chỉ gỡ xác thực 2 lớp cho tài khoản do công ty cấp")
+    if not mfa.disable(db, target.id):
+        return False
+    revoke_all(db, target.id)
+    details: dict[str, object] = {"email": target.email}
+    if actor is None:
+        details["by"] = "operator"
+    if reason:
+        details["reason"] = reason
+    record(db, "member.mfa_reset", tenant_id=tenant.id,
+           actor_id=actor.id if actor else None, target_id=target.id, details=details, ip=ip)
+    return True

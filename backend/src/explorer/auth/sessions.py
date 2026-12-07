@@ -20,7 +20,16 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
-from ..store.models import AuthSession, Membership, MfaChallenge, Tenant, TenantPolicy, User
+from ..store.models import (
+    AuthSession,
+    McpToken,
+    Membership,
+    MfaChallenge,
+    OAuthCode,
+    Tenant,
+    TenantPolicy,
+    User,
+)
 from .login_ips import normalize_ip, purge_expired
 from .tokens import hash_token, new_token
 
@@ -164,13 +173,30 @@ def revoke_by_token(db: Session, raw: str) -> None:
 def revoke_all(db: Session, user_id: uuid.UUID, *, keep: uuid.UUID | None = None) -> None:
     """Thu hồi mọi phiên (trừ `keep`) và huỷ các bước chờ MFA đang mở: bước chờ tạo trước lúc đổi
     hoặc đặt lại mật khẩu vẫn còn hạn vài phút và nếu giữ lại thì hoàn tất được
-    `/auth/mfa/verify` để mở phiên mới."""
+    `/auth/mfa/verify` để mở phiên mới. Thu hồi luôn token MCP và mã uỷ quyền chưa dùng: kẻ đã
+    lấy được token (hoặc kịp tạo token bằng mật khẩu cũ / phiên chưa qua MFA) mất quyền ngay
+    khi chủ tài khoản đổi mật khẩu, bật MFA hay bị cấp lại mật khẩu tạm."""
     db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user_id))
     stmt = (update(AuthSession)
             .where(AuthSession.user_id == user_id, AuthSession.revoked_at.is_(None)))
     if keep is not None:
         stmt = stmt.where(AuthSession.id != keep)
     db.execute(stmt.values(revoked_at=now()))
+    revoke_mcp_access(db, user_id)
+
+
+def revoke_mcp_access(db: Session, user_id: uuid.UUID,
+                      tenant_id: uuid.UUID | None = None) -> None:
+    """Thu hồi token MCP (connector/) và vô hiệu mã uỷ quyền chưa dùng của một người, trong mọi
+    workspace hoặc chỉ `tenant_id` (bị gỡ hay bị khoá khỏi một workspace)."""
+    t = now()
+    tokens = update(McpToken).where(McpToken.user_id == user_id, McpToken.revoked_at.is_(None))
+    codes = update(OAuthCode).where(OAuthCode.user_id == user_id, OAuthCode.used_at.is_(None))
+    if tenant_id is not None:
+        tokens = tokens.where(McpToken.tenant_id == tenant_id)
+        codes = codes.where(OAuthCode.tenant_id == tenant_id)
+    db.execute(tokens.values(revoked_at=t))
+    db.execute(codes.values(used_at=t))
 
 
 def list_sessions(db: Session, user_id: uuid.UUID) -> list[AuthSession]:

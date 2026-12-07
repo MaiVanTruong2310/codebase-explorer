@@ -56,9 +56,12 @@ triệu token vào / ra, giờ cao điểm gấp đôi.
 ## Giới hạn đã biết
 
 - Trần lượt hỏi đếm trong bộ nhớ một tiến trình (như các thao tác gửi email): chạy nhiều tiến
-  trình thì hạn mức thực tế nhân lên theo số tiến trình. IP lấy qua `X-Forwarded-For`
-  (`--proxy-headers --forwarded-allow-ips='*'` trong `backend/Dockerfile`) nên tin được tới
-  mức proxy phía trước ghi đè header đó.
+  trình thì hạn mức thực tế nhân lên theo số tiến trình. IP lấy từ header proxy biên ghi đè
+  (`CLIENT_IP_HEADER=x-real-ip`, `backend/api/client_ip.py`), không từ `X-Forwarded-For`;
+  request đi qua rewrite của Vercel thì IP là của Vercel, nên hạn mức theo IP là chung cho
+  mọi người dùng qua Vercel.
+- Mỗi tiến trình gọi DeepSeek tối đa `ASSISTANT_MAX_CONCURRENT` lượt cùng lúc; vượt thì trả lời
+  bằng FAQ. Request không giữ kết nối DB trong lúc chờ DeepSeek.
 - FAQ dự phòng khớp theo từ khoá, không hiểu ngữ cảnh: câu ngoài chủ đề đôi khi rơi vào một mục
   gần nghĩa.
 - Chưa kiểm thử với DeepSeek thật trong repo này (cần khoá); phần gọi API đã thử bằng bản giả.

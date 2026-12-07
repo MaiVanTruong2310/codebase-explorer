@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ...auth.accounts import AccountError, normalize_email
 from ...store.models import ContactLead
@@ -22,6 +22,9 @@ Topic = Literal["enterprise", "teams", "support", "security"]
 
 
 class ContactIn(BaseModel):
+    # Bỏ khoảng trắng hai đầu trước khi kiểm độ dài: tên/nội dung chỉ toàn dấu cách bị từ chối.
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     topic: Topic = "enterprise"
     name: str = Field(min_length=2, max_length=200)
     email: str = Field(min_length=3, max_length=320)

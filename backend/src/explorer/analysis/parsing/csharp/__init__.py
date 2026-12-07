@@ -71,7 +71,9 @@ def _code_lines(data: bytes) -> list[bool]:
                         k += 1
                     state, i = f"raw:{k - i}", k
                 elif ch == b"@" and line[i + 1:i + 2] == b'"' or (
-                        ch in (b"$",) and line[i + 1:i + 3] == b'@"'):
+                        # Chuỗi verbatim nội suy viết theo cả hai thứ tự: `$@"..."`, `@$"..."`.
+                        ch == b"$" and line[i + 1:i + 3] == b'@"') or (
+                        ch == b"@" and line[i + 1:i + 3] == b'$"'):
                     state, i = "verbatim", line.find(b'"', i) + 1
                 elif ch == b'"':  # chuỗi thường: tới dấu nháy không bị escape
                     i += 1

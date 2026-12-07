@@ -217,6 +217,19 @@ class LoginIpsOut(BaseModel):
     sessions: list[SessionOut]
 
 
+class McpGrantOut(BaseModel):
+    """Một kết nối MCP (ví dụ Claude) đang có quyền đọc workspace thay người gọi."""
+
+    family_id: uuid.UUID
+    client_name: str | None
+    workspace_id: uuid.UUID
+    workspace_name: str
+    scope: str
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime
+
+
 class LoginIpsPrefIn(BaseModel):
     show: bool
 

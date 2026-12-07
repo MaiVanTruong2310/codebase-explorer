@@ -373,10 +373,19 @@ def _not_configured(provider: Provider) -> HTTPException:
 
 
 def _oauth_start(provider: Provider, client: OAuthClient | None, mode: str,
-                 invite: str | None) -> RedirectResponse:
+                 invite: str | None, request: Request, db: Session) -> RedirectResponse:
     if client is None:
         raise _not_configured(provider)
-    st = OAuthState.new(mode, invite if mode == "login" else None)
+    user: str | None = None
+    if mode == "link":
+        # Liên kết gắn vào đúng tài khoản đang đăng nhập lúc bắt đầu (ghi trong state đã ký).
+        raw = request.cookies.get(COOKIE_NAME)
+        active = resolve_session(db, raw, client_ip(request)) if raw else None
+        if active is None:
+            return _redirect("/login", error="login_required")
+        db.commit()
+        user = str(active.user.id)
+    st = OAuthState.new(mode, invite if mode == "login" else None, user=user)
     response = RedirectResponse(client.authorize_url(st), status.HTTP_302_FOUND)
     response.set_cookie(STATE_COOKIE, st.encode(), max_age=STATE_TTL_SECONDS, httponly=True,
                         samesite="lax", secure=get_settings().cookie_secure,
@@ -416,6 +425,9 @@ def _oauth_result(provider: Provider, client: OAuthClient, request: Request, db:
         active = resolve_session(db, raw, client_ip(request)) if raw else None
         if active is None:
             return _redirect("/login", error="login_required")
+        if saved.user is None or saved.user != str(active.user.id):
+            # State do tài khoản khác bắt đầu (hoặc cookie bị cài từ nơi khác): không liên kết.
+            return _redirect("/profile", error=f"{provider}_state")
         try:
             link_identity(db, active.user, provider, identity)
         except IdentityLoginError as exc:
@@ -482,6 +494,14 @@ def _link_app_on_login(db: Session, app: GitHubApp, request: Request, user_token
     current = active_membership(db, tenant_id, user.id)
     if current is None or not is_admin(TenantContext.of(current.membership)):
         return
+    # Cùng các cổng như mọi thao tác trong workspace: mật khẩu tạm, hợp đồng hết hạn, MFA bắt
+    # buộc (phiên vừa tạo chưa qua bước 2 nên sẽ bị chặn nếu công ty bắt buộc MFA).
+    if user.must_change_password:
+        return
+    try:
+        enforce_workspace_access(db, current.tenant, user, None, now())
+    except HTTPException:
+        return
     try:
         added = link_on_login(db, app, user_token, tenant_id, user.id, github_user_id)
     except GitHubAppError:
@@ -495,9 +515,10 @@ def _link_app_on_login(db: Session, app: GitHubApp, request: Request, user_token
 
 
 @router.get("/auth/github/start")
-def github_start(github: GitHubDep, mode: Literal["login", "link"] = ModeParam,
+def github_start(request: Request, session: SessionDep, github: GitHubDep,
+                 mode: Literal["login", "link"] = ModeParam,
                  invite: str | None = InviteParam) -> RedirectResponse:
-    return _oauth_start("github", github, mode, invite)
+    return _oauth_start("github", github, mode, invite, request, session)
 
 
 @router.get("/auth/github/callback")
@@ -627,9 +648,10 @@ def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request
 
 
 @router.get("/auth/google/start")
-def google_start(google: GoogleDep, mode: Literal["login", "link"] = ModeParam,
+def google_start(request: Request, session: SessionDep, google: GoogleDep,
+                 mode: Literal["login", "link"] = ModeParam,
                  invite: str | None = InviteParam) -> RedirectResponse:
-    return _oauth_start("google", google, mode, invite)
+    return _oauth_start("google", google, mode, invite, request, session)
 
 
 @router.get("/auth/google/callback")

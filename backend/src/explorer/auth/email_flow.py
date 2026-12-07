@@ -19,6 +19,7 @@ dù email có tài khoản hay không (không lộ ai đã đăng ký).
 
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
 from sqlalchemy import select, update
@@ -52,15 +53,20 @@ def _link(path: str, token: str) -> str:
 
 def issue_token(db: Session, user: User, purpose: str, ttl: timedelta) -> str:
     """Token mới cho `user`; token cũ cùng mục đích chưa dùng thì hết hiệu lực."""
-    db.execute(update(EmailToken)
-               .where(EmailToken.user_id == user.id, EmailToken.purpose == purpose,
-                      EmailToken.used_at.is_(None))
-               .values(used_at=now()))
+    invalidate_tokens(db, user.id, purpose)
     raw, digest = new_token()
     db.add(EmailToken(user_id=user.id, purpose=purpose, email=user.email.lower(),
                       token_hash=digest, expires_at=now() + ttl))
     db.flush()
     return raw
+
+
+def invalidate_tokens(db: Session, user_id: uuid.UUID, purpose: str) -> None:
+    """Huỷ mọi token chưa dùng của tài khoản cho một mục đích (không commit)."""
+    db.execute(update(EmailToken)
+               .where(EmailToken.user_id == user_id, EmailToken.purpose == purpose,
+                      EmailToken.used_at.is_(None))
+               .values(used_at=now()))
 
 
 def consume_token(db: Session, raw: str, purpose: str) -> User | None:
@@ -142,7 +148,9 @@ def reset_password(db: Session, raw: str, new_password: str) -> User | None:
     sở hữu email, nên đánh dấu email đã xác minh. `WeakPasswordError` khi mật khẩu yếu (token
     vẫn dùng lại được vì giao dịch bị huỷ)."""
     user = consume_token(db, raw, RESET)
-    if user is None:
+    if user is None or user.must_change_password:
+        # Tài khoản đang ở mật khẩu tạm do công ty cấp chỉ kích hoạt bằng mật khẩu tạm; link
+        # phát trước khi admin cấp mật khẩu tạm không được dùng để vượt qua bước đó.
         return None
     user.password_hash = hash_password(new_password)
     clear_temp_password(user)

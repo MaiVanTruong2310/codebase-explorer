@@ -26,7 +26,7 @@ import { validateOtp } from "./validation";
  * trong state React lúc đang hiện, không lưu vào localStorage.
  */
 
-type Mode = "idle" | "password" | "scan" | "codes" | "disable" | "regenerate";
+type Mode = "idle" | "password" | "scan" | "codes" | "disable" | "regenerate" | "change";
 
 const APP_NAMES = "Microsoft Authenticator, Google Authenticator, 1Password hoặc Authy";
 
@@ -43,7 +43,8 @@ function errorText(error: unknown): string {
     }
     if (error.status === 409 && error.message === "mfa_required_by_company") {
       return "Công ty bắt buộc xác thực 2 lớp nên không tắt được. "
-        + "Đổi điện thoại thì dùng mã khôi phục hoặc nhờ admin công ty.";
+        + "Đổi điện thoại thì dùng \"Đổi thiết bị\"; mất cả điện thoại lẫn mã khôi phục thì "
+        + "nhờ admin công ty gỡ.";
     }
     if (error.status === 429) return "Nhập sai quá nhiều lần. Thử lại sau ít phút.";
     if (error.status >= 500) return "Máy chủ đang lỗi. Thử lại sau.";
@@ -105,6 +106,8 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Bước quét QR đang là đổi thiết bị (MFA vẫn bật) chứ không phải bật lần đầu.
+  const [changing, setChanging] = useState(false);
 
   async function refresh() {
     try {
@@ -129,7 +132,10 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
     setCode("");
     setUseRecovery(false);
     setError(null);
-    if (next !== "scan") setSetup(null);
+    if (next !== "scan") {
+      setSetup(null);
+      setChanging(false);
+    }
   }
 
   async function run(action: () => Promise<void>) {
@@ -177,6 +183,16 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
       return;
     }
     void run(async () => {
+      if (changing) {
+        const res = await authApi.mfaChangeConfirm(code.trim());
+        reset("codes");
+        setCodes(res.codes);
+        setSaved(false);
+        toast.success("Đã chuyển sang thiết bị mới",
+          "Thiết bị cũ và các mã khôi phục cũ không còn dùng được.");
+        await refresh();
+        return;
+      }
       const res = await authApi.mfaEnable(code.trim());
       onEnabled?.();
       reset("codes");
@@ -184,6 +200,22 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
       setSaved(false);
       toast.success("Đã bật xác thực 2 lớp", "Các thiết bị khác đã bị đăng xuất.");
       await refresh();
+    });
+  }
+
+  function handleChange(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (hasPassword && !password) {
+      setError("Vui lòng nhập mật khẩu.");
+      return;
+    }
+    const p = proof();
+    if (!p) return;
+    void run(async () => {
+      const info = await authApi.mfaChangeStart(p, hasPassword ? password : null);
+      reset("scan");
+      setSetup(info);
+      setChanging(true);
     });
   }
 
@@ -327,6 +359,10 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
                 {enabled ? (
                   <>
                     <Button type="button" variant="secondary" size="md"
+                      leftIcon={<ShieldCheckIcon size={16} />} onClick={() => reset("change")}>
+                      Đổi thiết bị
+                    </Button>
+                    <Button type="button" variant="secondary" size="md"
                       leftIcon={<KeyIcon size={16} />} onClick={() => reset("regenerate")}>
                       Tạo bộ mã khôi phục mới
                     </Button>
@@ -393,10 +429,10 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
                   Sao chép khoá
                 </Button>
               </div>
-              {codeInput("Mã từ ứng dụng xác thực", false)}
+              {codeInput(changing ? "Mã từ thiết bị mới" : "Mã từ ứng dụng xác thực", false)}
               <div className="site-cluster site-cluster--sm">
                 <Button type="submit" variant="primary" size="md" loading={busy}>
-                  Xác nhận và bật
+                  {changing ? "Xác nhận thiết bị mới" : "Xác nhận và bật"}
                 </Button>
                 {cancel}
               </div>
@@ -470,6 +506,32 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
               <div className="site-cluster site-cluster--sm">
                 <Button type="submit" variant="danger" size="md" loading={busy}>
                   Xác nhận tắt
+                </Button>
+                {cancel}
+              </div>
+            </form>
+          ) : null}
+
+          {mode === "change" ? (
+            <form className="ce-profile-mfa-step" onSubmit={handleChange} noValidate>
+              <span className="ce-text-muted-sm">
+                Bước 1/3: xác nhận bằng {hasPassword ? "mật khẩu và " : ""}mã từ thiết bị cũ (hoặc
+                một mã khôi phục). Thiết bị cũ vẫn dùng được cho tới khi xác nhận thiết bị mới.
+              </span>
+              {hasPassword ? passwordInput : null}
+              {codeInput("Mã từ thiết bị cũ", true)}
+              <div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => {
+                  setUseRecovery((v) => !v);
+                  setCode("");
+                  setError(null);
+                }}>
+                  {useRecovery ? "Dùng mã từ ứng dụng" : "Mất điện thoại cũ? Dùng mã khôi phục"}
+                </Button>
+              </div>
+              <div className="site-cluster site-cluster--sm">
+                <Button type="submit" variant="primary" size="md" loading={busy}>
+                  Tiếp tục
                 </Button>
                 {cancel}
               </div>

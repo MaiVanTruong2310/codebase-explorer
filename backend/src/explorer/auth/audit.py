@@ -90,6 +90,10 @@ AuditAction = Literal[
     "account.mfa_recovery_used",
     "account.mfa_recovery_regenerated",
     "account.mfa_challenge_locked",
+    "account.mfa_device_changed",  # tự đổi thiết bị xác thực (cần mã cũ hoặc mã khôi phục)
+    "account.mcp_token_revoked",  # tự thu hồi một kết nối MCP
+    # Admin workspace công ty hoặc Operator gỡ MFA cho người mất thiết bị (có tenant_id)
+    "member.mfa_reset",
     # Nền tảng (Operator, tenant_id và actor đều None)
     "platform.maintenance_enabled",
     "platform.maintenance_disabled",
@@ -140,10 +144,12 @@ def owner_ids(db: Session, tenant_id: uuid.UUID) -> set[uuid.UUID]:
 
 def ip_visible(event: AuditEvent, *, viewer_is_owner: bool, owners: set[uuid.UUID]) -> bool:
     """Người xem nhật ký có được thấy IP của sự kiện không. Ẩn IP của Operator nền tảng
-    (`platform.*`, ghi vào nhật ký công ty khi cấp công ty, đổi hợp đồng, cấp lại owner), và
+    (`platform.*` và mọi sự kiện không có người làm trong công ty), và
     với admin thì ẩn IP của owner, cùng quy tắc với danh sách IP đăng nhập (auth/login_ips.py:
     admin không xem IP của owner). Người gọi còn tự kiểm tra workspace có được xem IP không."""
-    if event.action.startswith("platform."):
+    if event.action.startswith("platform.") or event.actor_user_id is None:
+        # Không có người làm trong công ty: Operator (`billing.plan_request_approved`,
+        # `member.mfa_reset` do Operator...) hoặc hệ thống. Không lộ IP của Operator.
         return False
     return viewer_is_owner or event.actor_user_id not in owners
 

@@ -240,6 +240,22 @@ class _Extractor:
         self.unit = self._new_unit("", [], {}, [])
         self._init_block = False
         self._defaults = 0  # số tham số có giá trị mặc định của danh sách vừa đọc
+        # Metadata theo qualname ghi kèm chỉ số unit (namespace) rồi mới gộp ra `CsFile` sau
+        # `_separate_namespaces`: hai namespace có cùng qualname (`V1.User.Get` và
+        # `V2.User.Get` đều là `User.Get`) thì không ghi đè hay dịch nhầm của nhau.
+        self._sets: dict[str, set[tuple[int, str]]] = {
+            a: set() for a in ("function_nodes", "overrides", "hides", "properties", "partials")}
+        self._maps: dict[str, dict[tuple[int, str], str]] = {
+            a: {} for a in ("parents", "extensions", "explicit")}
+
+    def _unit_index(self) -> int:
+        return next(i for i, u in enumerate(self.out.units) if u is self.unit)
+
+    def _mark(self, attr: str, qualname: str) -> None:
+        self._sets[attr].add((self._unit_index(), qualname))
+
+    def _map(self, attr: str, qualname: str, value: str) -> None:
+        self._maps[attr][(self._unit_index(), qualname)] = value
 
     def _new_unit(self, namespace: str, usings: list[str], aliases: dict[str, str],
                   static_usings: list[str]) -> JavaFile:
@@ -267,6 +283,7 @@ class _Extractor:
         đưa đoạn cuối của namespace vào qualname (`V2.User`) và bớt nó khỏi `package`, nên
         tên đầy đủ (`package.qualname`) không đổi còn ID thì khác."""
         used: set[str] = set()
+        prefix: dict[int, str] = {}  # chỉ số unit -> đoạn namespace đã đưa vào qualname
         for index, unit in enumerate(self.out.units):
             names = {t.qualname for t in unit.types}
             if not names & used or not unit.package:
@@ -276,6 +293,7 @@ class _Extractor:
             old = unit.package
             unit.package = parent
             unit.star_imports.insert(0, old)
+            prefix[index] = last
 
             def shift(q: str, last: str = last) -> str:
                 return f"{last}.{q}"
@@ -283,25 +301,24 @@ class _Extractor:
             for t in unit.types:
                 t.qualname = shift(t.qualname)
                 t.outer = shift(t.outer) if t.outer else None
-            mine = {m.qualname for m in unit.methods}
             for m in unit.methods:
                 m.qualname, m.owner = shift(m.qualname), shift(m.owner)
             unit.calls = [replace(c, scope=shift(c.scope)) for c in unit.calls]
             unit.refs = [replace(r, scope=shift(r.scope)) for r in unit.refs]
             self.out.accesses = [(i, replace(c, scope=shift(c.scope)) if i == index else c)
                                  for i, c in self.out.accesses]
-            out = self.out
-            for attr in ("function_nodes", "overrides", "hides", "properties", "partials"):
-                values: set[str] = getattr(out, attr)
-                setattr(out, attr, {shift(v) if v in mine or v in names else v
-                                    for v in values})
-            for attr in ("parents", "extensions", "explicit"):
-                mapping: dict[str, str] = getattr(out, attr)
-                setattr(out, attr, {
-                    (shift(k) if k in mine else k):
-                    (shift(v) if attr == "parents" and v in mine else v)
-                    for k, v in mapping.items()})
             used |= {t.qualname for t in unit.types}
+
+        def fix(i: int, q: str) -> str:
+            return f"{prefix[i]}.{q}" if i in prefix else q
+
+        out = self.out
+        for attr, entries in self._sets.items():
+            setattr(out, attr, {fix(i, q) for i, q in entries})
+        for attr, mapping in self._maps.items():
+            # Giá trị của `parents` là qualname cùng unit; của `extensions`/`explicit` là kiểu.
+            setattr(out, attr, {fix(i, q): (fix(i, v) if attr == "parents" else v)
+                                for (i, q), v in mapping.items()})
 
     def _members(self, node: ts.Node, namespace: str, usings: list[str],
                  aliases: dict[str, str], static_usings: list[str]) -> None:
@@ -372,7 +389,7 @@ class _Extractor:
                           line=statements[0].start_point[0] + 1,
                           end_line=statements[-1].end_point[0] + 1, outer=None)
             unit.types.append(jt)
-            self.out.partials.add(PROGRAM)
+            self._mark("partials", PROGRAM)
         main = JavaMethod(qualname=f"{PROGRAM}.{MAIN_NAME}()", name=MAIN_NAME, owner=PROGRAM,
                           line=statements[0].start_point[0] + 1,
                           end_line=statements[-1].end_point[0] + 1, is_static=True)
@@ -405,7 +422,7 @@ class _Extractor:
                       outer=outer, annotations=_attributes(node, self.data),
                       type_params=type_params)
         if "partial" in _modifiers(node, self.data):
-            self.out.partials.add(qualname)
+            self._mark("partials", qualname)
         self.unit.types.append(jt)
         # Primary constructor (`class S(IRepo repo)`, record vị trí): tham số dùng được trong
         # mọi thành viên, nên ghi như field (với record chúng còn là property); constructor là
@@ -553,7 +570,7 @@ class _Extractor:
             qualname = f"{jt.qualname}.{name}"
         mods = _modifiers(node, self.data)
         if iface:
-            self.out.explicit[qualname] = iface
+            self._map("explicit", qualname, iface)
         method = JavaMethod(qualname=qualname, name=name, owner=jt.qualname,
                             line=node.start_point[0] + 1, end_line=node.end_point[0] + 1,
                             params=keys,
@@ -564,7 +581,7 @@ class _Extractor:
                             type_params=jt.type_params)
         self._flags(method, mods)
         self.unit.methods.append(method)
-        self.out.properties.add(qualname)
+        self._mark("properties", qualname)
         for b in bodies:
             self._walk(b, qualname, locals_, jt, method)
 
@@ -579,9 +596,9 @@ class _Extractor:
 
     def _flags(self, method: JavaMethod, mods: set[str]) -> None:
         if "override" in mods:
-            self.out.overrides.add(method.qualname)
+            self._mark("overrides", method.qualname)
         if "new" in mods:
-            self.out.hides.add(method.qualname)
+            self._mark("hides", method.qualname)
 
     # --- method ---
 
@@ -694,14 +711,14 @@ class _Extractor:
                 method.qualname = f"{base}#{n}"
                 n += 1
         if iface:
-            self.out.explicit[method.qualname] = iface
+            self._map("explicit", method.qualname, iface)
         if method.params and self._is_extension(node.child_by_field_name("parameters")):
-            self.out.extensions[method.qualname] = method.params[0].removesuffix("...")
+            self._map("extensions", method.qualname, method.params[0].removesuffix("..."))
         self._flags(method, mods)
         self.unit.methods.append(method)
         if parent is not None:
-            self.out.parents[method.qualname] = parent.qualname
-            self.out.function_nodes.add(method.qualname)
+            self._map("parents", method.qualname, parent.qualname)
+            self._mark("function_nodes", method.qualname)
         for c in node.children:
             if c.type == "constructor_initializer":
                 self._ctor_initializer(c, method, jt)

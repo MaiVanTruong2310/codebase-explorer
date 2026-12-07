@@ -22,13 +22,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
-from sqlalchemy import select, update
+from fastapi import HTTPException
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from ..auth.sessions import now
+from ..auth.policy import enforce_workspace_access
+from ..auth.sessions import now, policy_max_hours
 from ..auth.tokens import hash_token, new_token
+from ..auth.workspaces import active_membership
 from ..core.config import get_settings
-from ..store.models import McpToken, OAuthClient, OAuthCode
+from ..store.models import McpToken, OAuthClient, OAuthCode, Tenant, User
 
 # Scope đọc đồ thị cơ bản (tìm kiếm, node, lân cận) và phân tích nâng cao (impact, tests,
 # trace...). Scope không thay kiểm tra gói: gói chưa có tính năng thì tool vẫn báo lỗi gói.
@@ -88,6 +91,8 @@ def redirect_allowed(registered: list[str], given: str) -> bool:
     """Khớp chính xác, riêng loopback thì bỏ qua cổng (Claude Code dùng cổng tạm thay đổi
     theo phiên, RFC 8252 mục 7.3). `localhost` và `127.0.0.1` khớp như nhau theo cách Claude Code
     khai báo cả hai."""
+    if urlsplit(given).fragment:
+        return False  # RFC 6749 mục 3.1.2: redirect URI không có fragment
     if given in registered:
         return True
     if not _is_loopback(given):
@@ -175,19 +180,49 @@ def create_code(db: Session, client: OAuthClient, *, user_id: uuid.UUID, tenant_
     return raw
 
 
-def _issue(db: Session, *, client_id: str, user_id: uuid.UUID, tenant_id: uuid.UUID,
-           scope: str, family_id: uuid.UUID | None, at: datetime) -> TokenPair:
+def _holder(db: Session, user_id: uuid.UUID, tenant_id: uuid.UUID, at: datetime) -> User | None:
+    """Người được cấp token còn dùng được workspace không, kiểm như phiên web: tài khoản còn
+    hoạt động và không phải đổi mật khẩu tạm, membership còn hiệu lực, chính sách Enterprise
+    (hợp đồng, MFA). None nếu không. Kiểm lúc đổi mã và lúc refresh, không chỉ lúc gọi tool."""
+    user = db.get(User, user_id)
+    if user is None or not user.is_active or user.must_change_password:
+        return None
+    current = active_membership(db, tenant_id, user_id)
+    if current is None:
+        return None
+    try:
+        enforce_workspace_access(db, current.tenant, user, None, at)
+    except HTTPException:
+        return None
+    return user
+
+
+def _deadline(db: Session, user: User, tenant_id: uuid.UUID, family_start: datetime,
+              at: datetime) -> datetime:
+    """Hạn của refresh token mới: `mcp_refresh_token_days` kể từ lúc refresh, nhưng không quá
+    `session_max_hours` của công ty tính từ lúc cấp token đầu tiên của họ. Refresh không kéo
+    dài tổng thời gian sống quá chính sách như phiên web."""
+    end = at + timedelta(days=get_settings().mcp_refresh_token_days)
+    hours = policy_max_hours(db, user, tenant_id)
+    if hours is not None:
+        end = min(end, family_start + timedelta(hours=hours))
+    return end
+
+
+def _issue(db: Session, *, client_id: str, user: User, tenant_id: uuid.UUID,
+           scope: str, family_id: uuid.UUID | None, family_start: datetime,
+           at: datetime) -> TokenPair:
     settings = get_settings()
     access, access_hash = new_token()
     refresh, refresh_hash = new_token()
-    ttl = timedelta(minutes=settings.mcp_access_token_minutes)
-    db.add(McpToken(family_id=family_id or uuid.uuid4(), client_id=client_id, user_id=user_id,
+    deadline = _deadline(db, user, tenant_id, family_start, at)
+    access_end = min(at + timedelta(minutes=settings.mcp_access_token_minutes), deadline)
+    db.add(McpToken(family_id=family_id or uuid.uuid4(), client_id=client_id, user_id=user.id,
                     tenant_id=tenant_id, scope=scope, access_hash=access_hash,
-                    refresh_hash=refresh_hash, access_expires_at=at + ttl,
-                    refresh_expires_at=at + timedelta(days=settings.mcp_refresh_token_days),
-                    created_at=at))
+                    refresh_hash=refresh_hash, access_expires_at=access_end,
+                    refresh_expires_at=deadline, created_at=at, family_created_at=family_start))
     db.flush()
-    return TokenPair(access, refresh, int(ttl.total_seconds()), scope)
+    return TokenPair(access, refresh, max(1, int((access_end - at).total_seconds())), scope)
 
 
 def exchange_code(db: Session, *, client_id: str, code: str, redirect_uri: str | None,
@@ -209,9 +244,13 @@ def exchange_code(db: Session, *, client_id: str, code: str, redirect_uri: str |
     if resource is not None and not resource_ok(resource):
         db.flush()
         raise OAuthError("invalid_target", "resource không phải MCP server này")
+    user = _holder(db, row.user_id, row.tenant_id, t)
+    if user is None:
+        db.flush()
+        raise OAuthError("invalid_grant", "tài khoản không còn dùng được workspace này")
     _touch_client(db, client_id, t)
-    return _issue(db, client_id=client_id, user_id=row.user_id, tenant_id=row.tenant_id,
-                  scope=row.scope, family_id=None, at=t)
+    return _issue(db, client_id=client_id, user=user, tenant_id=row.tenant_id,
+                  scope=row.scope, family_id=None, family_start=t, at=t)
 
 
 def refresh(db: Session, *, client_id: str, refresh_token: str,
@@ -228,16 +267,25 @@ def refresh(db: Session, *, client_id: str, refresh_token: str,
         raise OAuthError("invalid_grant", "refresh token đã bị thu hồi")
     if row.refresh_expires_at <= t:
         raise OAuthError("invalid_grant", "refresh token đã hết hạn")
+    user = _holder(db, row.user_id, row.tenant_id, t)
+    if user is None or _deadline(db, user, row.tenant_id, row.family_created_at, t) <= t:
+        # Bị khoá, bị gỡ, phải đổi mật khẩu tạm, vướng chính sách, hoặc họ token đã sống quá
+        # `session_max_hours`: thu hồi cả họ, Claude phải kết nối lại.
+        revoke_family(db, row.family_id, t)
+        raise OAuthError("invalid_grant", "tài khoản không còn dùng được workspace này")
     granted = row.scope
-    if scope:
-        asked = parse_scope(scope).split()
+    # `offline_access` chỉ để xin refresh token, không phải quyền: bỏ qua khi so scope.
+    asked_raw = [s for s in (scope or "").split() if s != OFFLINE_ACCESS]
+    if asked_raw:
+        asked = parse_scope(" ".join(asked_raw)).split()
         if not set(asked) <= set(granted.split()):
             raise OAuthError("invalid_scope", "không được xin rộng hơn scope đã cấp")
         granted = " ".join(asked)
     row.revoked_at = t
     _touch_client(db, client_id, t)
-    return _issue(db, client_id=client_id, user_id=row.user_id, tenant_id=row.tenant_id,
-                  scope=granted, family_id=row.family_id, at=t)
+    return _issue(db, client_id=client_id, user=user, tenant_id=row.tenant_id,
+                  scope=granted, family_id=row.family_id, family_start=row.family_created_at,
+                  at=t)
 
 
 def revoke_family(db: Session, family_id: uuid.UUID, at: datetime) -> None:
@@ -266,6 +314,64 @@ def resolve_access(db: Session, token: str) -> McpToken | None:
         row.last_used_at = t  # ghi thưa để không ghi DB ở mọi lần gọi tool
         db.commit()
     return row
+
+
+@dataclass(frozen=True)
+class Grant:
+    """Một kết nối MCP còn hiệu lực của người dùng (một họ token)."""
+
+    family_id: uuid.UUID
+    client_name: str | None
+    tenant_id: uuid.UUID
+    tenant_name: str
+    scope: str
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime
+
+
+def list_grants(db: Session, user_id: uuid.UUID, at: datetime) -> list[Grant]:
+    """Các họ token còn dòng chưa thu hồi và refresh chưa hết hạn, mới nhất trước. Refresh
+    xoay vòng thu hồi dòng cũ, nên mỗi họ còn đúng một dòng như vậy."""
+    rows = db.execute(
+        select(McpToken, OAuthClient.client_name, Tenant.name)
+        .join(OAuthClient, OAuthClient.client_id == McpToken.client_id)
+        .join(Tenant, Tenant.id == McpToken.tenant_id)
+        .where(McpToken.user_id == user_id, McpToken.revoked_at.is_(None),
+               McpToken.refresh_expires_at > at)
+        .order_by(McpToken.family_created_at.desc())).all()
+    return [Grant(family_id=t.family_id, client_name=name, tenant_id=t.tenant_id,
+                  tenant_name=tenant, scope=t.scope, created_at=t.family_created_at,
+                  last_used_at=t.last_used_at, expires_at=t.refresh_expires_at)
+            for t, name, tenant in rows]
+
+
+def revoke_user_family(db: Session, user_id: uuid.UUID, family_id: uuid.UUID,
+                       at: datetime) -> bool:
+    """Thu hồi một họ token của chính người dùng; False nếu không có họ nào như vậy."""
+    owned = db.scalar(select(McpToken.id).where(McpToken.family_id == family_id,
+                                                McpToken.user_id == user_id).limit(1))
+    if owned is None:
+        return False
+    revoke_family(db, family_id, at)
+    return True
+
+
+STALE_CLIENT_DAYS = 90
+
+
+def purge_stale(db: Session, at: datetime) -> None:
+    """Dọn dữ liệu OAuth không còn dùng được, để DCR công khai không làm đầy bảng mãi:
+    mã uỷ quyền hết hạn, token có refresh token đã hết hạn quá một ngày, và client không còn
+    token nào mà lâu không dùng (hoặc đăng ký xong không bao giờ dùng, quá một ngày)."""
+    day = timedelta(days=1)
+    db.execute(delete(OAuthCode).where(OAuthCode.expires_at < at - day))
+    db.execute(delete(McpToken).where(McpToken.refresh_expires_at < at - day))
+    has_token = select(McpToken.client_id).where(McpToken.client_id == OAuthClient.client_id)
+    db.execute(delete(OAuthClient).where(
+        ~has_token.exists(),
+        ((OAuthClient.last_used_at.is_(None) & (OAuthClient.created_at < at - day))
+         | (OAuthClient.last_used_at < at - timedelta(days=STALE_CLIENT_DAYS)))))
 
 
 def _touch_client(db: Session, client_id: str, at: datetime) -> None:

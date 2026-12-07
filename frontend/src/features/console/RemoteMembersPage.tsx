@@ -138,6 +138,13 @@ export function RemoteMembersPage() {
     onError: (err) => toast.error("Không cấp lại được mật khẩu", apiErrorMessage(err)),
   });
 
+  const resetMfa = useMutation({
+    mutationFn: (id: string) => authApi.resetMemberMfa(id),
+    onSuccess: () => toast.success("Đã gỡ xác thực 2 lớp",
+      "Lần đăng nhập sau người đó phải thiết lập lại nếu công ty bắt buộc MFA."),
+    onError: (err) => toast.error("Không gỡ được xác thực 2 lớp", apiErrorMessage(err)),
+  });
+
   const revoke = useMutation({
     mutationFn: (id: string) => authApi.revokeInvite(id),
     onSuccess: () => refresh(),
@@ -438,6 +445,25 @@ export function RemoteMembersPage() {
                         }}
                       >
                         Cấp lại mật khẩu
+                      </Button>
+                    ) : null}
+                    {m.account_kind === "managed" && !isMe ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={locked || resetMfa.isPending}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Gỡ xác thực 2 lớp của ${m.email}? Chỉ làm khi đã xác minh đúng người mất thiết bị. Các phiên đang mở của họ sẽ bị đăng xuất.`,
+                            )
+                          ) {
+                            resetMfa.mutate(m.id);
+                          }
+                        }}
+                      >
+                        Gỡ MFA
                       </Button>
                     ) : null}
                     <Button

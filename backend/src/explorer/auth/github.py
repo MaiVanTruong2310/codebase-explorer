@@ -10,14 +10,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import secrets
+import time
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
 import httpx
 
-from ..core.config import Settings
+from ..core.config import Settings, get_settings
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 TOKEN_URL = "https://github.com/login/oauth/access_token"
@@ -41,9 +43,35 @@ class GitHubIdentity:
     verified_emails: tuple[str, ...]  # chữ thường; email chính đứng đầu nếu đã xác minh
 
 
+def _state_key() -> bytes:
+    """Khoá ký cookie state: `OAUTH_STATE_KEY` nếu đặt (bắt buộc khi chạy nhiều tiến trình),
+    nếu không thì khoá ngẫu nhiên của tiến trình này. Cookie chỉ sống 10 phút nên khởi động
+    lại chỉ làm hỏng các lượt đăng nhập đang dở."""
+    global _PROCESS_KEY
+    configured = get_settings().oauth_state_key.get_secret_value()
+    if configured:
+        return hashlib.sha256(configured.encode()).digest()
+    if _PROCESS_KEY is None:
+        _PROCESS_KEY = secrets.token_bytes(32)
+    return _PROCESS_KEY
+
+
+_PROCESS_KEY: bytes | None = None
+
+
+def _sign(payload: bytes) -> str:
+    mac = hmac.new(_state_key(), payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).decode().rstrip("=")
+
+
 @dataclass(frozen=True, slots=True)
 class OAuthState:
-    """Lưu trong cookie HttpOnly ngắn hạn giữa bước start và callback."""
+    """Lưu trong cookie HttpOnly ngắn hạn giữa bước start và callback.
+
+    Cookie có chữ ký HMAC-SHA256 và hạn `exp` kiểm ở máy chủ: không ai ghép được state tự chọn
+    (ví dụ đặt cookie từ subdomain khác với `mode="link"` để gắn tài khoản GitHub/Google của
+    mình vào tài khoản nạn nhân). Chế độ `link` còn ghi `user`: tài khoản đã bắt đầu liên kết;
+    callback chỉ liên kết vào đúng tài khoản đó."""
 
     state: str
     verifier: str
@@ -52,29 +80,42 @@ class OAuthState:
     # Chế độ `install`: workspace sẽ gắn installation, chốt lúc bắt đầu để đổi workspace giữa
     # chừng không làm gắn nhầm.
     tenant: str | None = None
+    user: str | None = None
+    expires: int = 0
 
     def encode(self) -> str:
+        exp = self.expires or int(time.time()) + STATE_TTL_SECONDS
         data = {"s": self.state, "v": self.verifier, "m": self.mode, "i": self.invite,
-                "t": self.tenant}
-        return base64.urlsafe_b64encode(json.dumps(data).encode()).decode()
+                "t": self.tenant, "u": self.user, "x": exp}
+        payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+        return f"{payload}.{_sign(payload.encode())}"
 
     @classmethod
     def decode(cls, raw: str) -> OAuthState | None:
+        payload, _, mac = raw.partition(".")
+        # So dạng bytes: `compare_digest` với str không phải ASCII ném TypeError (thành 500).
+        expected = _sign(payload.encode()).encode()
+        if not payload or not mac or not hmac.compare_digest(mac.encode(), expected):
+            return None
         try:
-            data = json.loads(base64.urlsafe_b64decode(raw.encode()))
+            data = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
             state, verifier, mode, invite = data["s"], data["v"], data["m"], data["i"]
-            tenant = data.get("t")
+            tenant, user, exp = data.get("t"), data.get("u"), data["x"]
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
         if not (isinstance(state, str) and isinstance(verifier, str) and mode in MODES
                 and (invite is None or isinstance(invite, str))
-                and (tenant is None or isinstance(tenant, str))):
+                and (tenant is None or isinstance(tenant, str))
+                and (user is None or isinstance(user, str))
+                and isinstance(exp, int) and exp > time.time()):
             return None
-        return cls(state, verifier, mode, invite, tenant)
+        return cls(state, verifier, mode, invite, tenant, user, exp)
 
     @classmethod
-    def new(cls, mode: str, invite: str | None, tenant: str | None = None) -> OAuthState:
-        return cls(secrets.token_urlsafe(24), secrets.token_urlsafe(48), mode, invite, tenant)
+    def new(cls, mode: str, invite: str | None, tenant: str | None = None,
+            user: str | None = None) -> OAuthState:
+        return cls(secrets.token_urlsafe(24), secrets.token_urlsafe(48), mode, invite, tenant,
+                   user, int(time.time()) + STATE_TTL_SECONDS)
 
 
 def code_challenge(verifier: str) -> str:

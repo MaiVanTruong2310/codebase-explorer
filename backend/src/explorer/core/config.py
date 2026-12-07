@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     # này vào code hay log; đặt qua biến môi trường (Secrets Manager khi chạy trên AWS).
     basic_auth_user: str = "explorer"
     basic_auth_password: str = ""
+    # Header chứa IP client do proxy phía trước GHI ĐÈ (không nối thêm), ví dụ `x-real-ip` của
+    # edge Railway. Để trống: dùng địa chỉ kết nối TCP. Không bao giờ đọc `X-Forwarded-For`
+    # vì client tự thêm được giá trị vào đó (api/client_ip.py).
+    client_ip_header: str = ""
+    # Proxy phía trước dùng HTTPS: tin `X-Forwarded-Proto` để URL chuyển hướng là https.
+    trust_forwarded_proto: bool = False
 
     # Auth (docs/design/auth-and-access.md).
     # Địa chỉ giao diện: dùng để tạo link mời và chuyển hướng sau khi đăng nhập GitHub.
@@ -108,6 +114,11 @@ class Settings(BaseSettings):
     billing_account_name: str = ""  # chữ in hoa không dấu, chỉ để hiển thị
     billing_bank_name: str = ""  # tên ngân hàng, chỉ để hiển thị
 
+    # Khoá ký cookie state của đăng nhập GitHub/Google (auth/github.py::OAuthState). Để trống:
+    # mỗi tiến trình tự sinh khoá ngẫu nhiên (đủ khi chỉ chạy một tiến trình). Chạy nhiều tiến
+    # trình hoặc nhiều máy thì phải đặt cùng một giá trị ngẫu nhiên dài.
+    oauth_state_key: SecretStr = SecretStr("")
+
     # Đăng nhập GitHub qua GitHub App (user authorization). Để trống thì tắt.
     github_client_id: str = ""
     github_client_secret: SecretStr = SecretStr("")
@@ -144,6 +155,9 @@ class Settings(BaseSettings):
     # chi phí không vượt tầm kiểm soát khi bị lạm dụng).
     assistant_max_per_ip_hour: int = 30
     assistant_max_total_per_hour: int = 600
+    # Số lượt gọi AI cùng lúc tối đa (mỗi lượt giữ một luồng tới assistant_timeout_seconds);
+    # vượt thì trả lời bằng FAQ ngay.
+    assistant_max_concurrent: int = 4
 
     # MCP connector cho Claude (docs/design/mcp-server.md). Endpoint `/api/mcp` và OAuth ở
     # `/api/oauth/*`, `/.well-known/*`; địa chỉ công khai lấy theo `app_base_url` (giao diện

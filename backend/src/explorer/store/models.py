@@ -256,6 +256,10 @@ class UserMfa(Base):
     enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    # Đổi thiết bị: secret mới chờ xác nhận (hạn ở `setup_expires_at`); secret cũ vẫn dùng
+    # được tới khi mã từ thiết bị mới đúng.
+    pending_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary)
+    pending_nonce: Mapped[bytes | None] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True),
@@ -951,5 +955,8 @@ class McpToken(Base):
     refresh_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())
+    # Lúc cấp token đầu tiên của họ (đổi mã lấy token); giữ nguyên qua các lần refresh.
+    family_created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                        server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
