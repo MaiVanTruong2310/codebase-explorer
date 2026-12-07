@@ -22,8 +22,16 @@ export const FEATURE_LABEL: Record<PlanFeature, string> = {
   dead_code: "Tìm code chết (dead-code)",
 };
 
-export function useTenantPlan() {
-  return useQuery({ queryKey: TENANT_PLAN_KEY, queryFn: api.tenantPlan, staleTime: 30_000 });
+/** `enabled = false` cho trang công khai khi chưa đăng nhập hoặc chưa có workspace: gọi API lúc
+ * đó chỉ nhận 401/409. */
+export function useTenantPlan(enabled = true) {
+  return useQuery({
+    queryKey: TENANT_PLAN_KEY, queryFn: api.tenantPlan, staleTime: 30_000, enabled,
+  });
+}
+
+export function planRank(plan: ApiPlanId): number {
+  return PLAN_ORDER.indexOf(plan);
 }
 
 /** Chưa tải xong gói thì coi như được phép: backend vẫn chặn nếu không đúng. */

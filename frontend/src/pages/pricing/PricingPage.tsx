@@ -1,6 +1,5 @@
 import { useState } from "react";
 import "../../styles/pages-marketing.css";
-import { ApiError } from "../../api/client";
 import { useRouter } from "../../app/router";
 import { billingPath } from "../../features/console/consolePaths";
 import { SiteLayout } from "../../components/layout/SiteLayout";
@@ -20,10 +19,11 @@ import { PlannedTag } from "../../components/ui/PlannedTag";
 import { type FlakeStage, SnowflakeStage } from "../../components/ui/SnowflakeStage";
 import { toast } from "../../components/ui/Toast";
 import { type BillingCycle, useAuthStore } from "../../features/auth/authStore";
-import { useSetTenantPlan } from "../../features/plan/plan";
+import { planRank, useSetTenantPlan, useTenantPlan } from "../../features/plan/plan";
 import { PricingComparisonTable } from "../../features/pricing/PricingComparisonTable";
 import {
   PLAN_LIMITS_NOTE,
+  PLAN_SUMMARY,
   PRICING_FAQS,
   PRICING_TIERS,
   type PricingTier,
@@ -48,6 +48,12 @@ export function PricingPage() {
   const setPlan = useAuthStore((s) => s.setPlan);
   const setWorkspacePlan = useSetTenantPlan();
   const { navigate } = useRouter();
+  // Gói đang dùng lấy từ backend, không lấy `selectedPlan` (lựa chọn lưu trên trình duyệt, cũ
+  // khi gói hết hạn hay vừa được Operator duyệt). Chưa có workspace thì không có gói nào.
+  const hasWorkspace = session !== null && session.tenantId !== "";
+  const tenantPlan = useTenantPlan(hasWorkspace);
+  const currentPlan = hasWorkspace ? tenantPlan.data?.plan : undefined;
+  const isOwner = session?.workspaceRole === "owner";
 
   const [cycle, setCycle] = useState<BillingCycle>(storedCycle);
   const [seats, setSeats] = useState<number>(2);
@@ -63,14 +69,42 @@ export function PricingPage() {
   }
 
   function handleSignedInPlanSelect(tier: PricingTier) {
-    // Gói thuộc workspace: chỉ admin được đổi (authStore.setPlan cũng chặn developer).
-    if (session?.role !== "admin") {
-      toast.warn("Chỉ admin được đổi gói", "Liên hệ admin của workspace để đổi gói dịch vụ.");
+    if (!hasWorkspace) {
+      toast.warn("Chưa có workspace", "Tạo workspace trước, rồi chọn gói cho workspace đó.");
+      navigate("/welcome");
       return;
     }
+    // Gói thuộc workspace và chỉ owner đổi được (backend dùng OwnerDep; admin cũng bị 403).
+    if (!isOwner) {
+      toast.warn("Chỉ owner được đổi gói",
+        "Gói của workspace do owner quản lý. Liên hệ owner để nâng, gia hạn hoặc hạ gói.");
+      return;
+    }
+    if (currentPlan === undefined) {
+      toast.warn("Đang tải gói hiện tại", "Thử lại sau giây lát.");
+      return;
+    }
+    // Nâng gói hoặc gia hạn phải trả tiền: tạo yêu cầu VietQR ở trang thanh toán, không gọi
+    // PUT /tenant/plan (backend trả 402 với gói cao hơn, no-op với chính gói đang dùng).
+    if (planRank(tier.id) >= planRank(currentPlan)) {
+      navigate(billingPath(tier.id, cycle, tier.id === "teams" ? seats : undefined));
+      return;
+    }
+    if (currentPlan === "enterprise") {
+      toast.warn("Gói Enterprise đổi theo hợp đồng", "Liên hệ đội vận hành qua trang Liên hệ.");
+      return;
+    }
+    // Hạ gói có hiệu lực ngay, nên hỏi lại trước (bấm nhầm thẻ là mất kỳ đã trả).
+    const effects = [
+      `Hạ gói ${PLAN_SUMMARY[currentPlan].name} xuống ${tier.name}? Việc này có hiệu lực ngay.`,
+      tier.id === "starter"
+        ? "Kỳ đã trả của gói hiện tại bị bỏ và không được hoàn tiền."
+        : "Ngày hết hạn đã trả được giữ nguyên.",
+      "Yêu cầu nâng gói hoặc gia hạn đang chờ duyệt (nếu có) sẽ bị huỷ.",
+      "Repo và thành viên vẫn giữ nguyên, nhưng vượt hạn mức gói mới thì không thêm được.",
+    ];
+    if (!window.confirm(effects.join("\n\n"))) return;
     const cycleLabel = cycle === "annual" ? `theo năm (-${annualDiscount}%)` : "theo tháng";
-    // Gói thật của workspace nằm ở backend. Hạ gói có hiệu lực ngay; nâng gói backend trả 402
-    // và phải chuyển khoản VietQR rồi chờ Operator duyệt (trang /console/billing).
     setWorkspacePlan.mutate(tier.id, {
       onSuccess: () => {
         setPlan(tier.id, cycle);
@@ -79,13 +113,7 @@ export function PricingPage() {
           `Workspace ${session?.tenantName ?? ""} đang dùng gói ${tier.name} (${cycleLabel}).`,
         );
       },
-      onError: (err) => {
-        if (err instanceof ApiError && err.status === 402) {
-          navigate(billingPath(tier.id, cycle, tier.id === "teams" ? seats : undefined));
-          return;
-        }
-        toast.warn("Chưa đổi được gói", err.message);
-      },
+      onError: (err) => toast.warn("Chưa đổi được gói", err.message),
     });
   }
 
@@ -155,7 +183,7 @@ export function PricingPage() {
               const unitPrice = unitPriceOf(prices, tier.id, cycle);
               // Gói trả phí chưa có giá từ server: hiện "…" thay vì giá mặc định rồi nhảy số.
               const priceLoading = !pricesReady && (tier.id === "pro" || tier.id === "teams");
-              const isCurrentUserPlan = session !== null && selectedPlan === tier.id;
+              const isCurrentUserPlan = currentPlan === tier.id;
 
               return (
                 <Card
