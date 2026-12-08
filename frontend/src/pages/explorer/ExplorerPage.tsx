@@ -11,6 +11,7 @@ import { SearchBox } from "../../components/SearchBox";
 import { TopBar } from "../../components/TopBar";
 import { NodePanel } from "../../features/function-panel/NodePanel";
 import { FileNeighborsView } from "../../features/file-neighbors/FileNeighborsView";
+import { HistoryView } from "../../features/history/HistoryView";
 import { GraphView } from "../../features/graph/GraphView";
 import { ImpactView } from "../../features/impact/ImpactView";
 import { RepoOverviewView } from "../../features/overview/RepoOverviewView";
@@ -128,6 +129,7 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
   ].join(" ");
   const layout = { gridTemplateColumns: columns } as CSSProperties;
   const hasNode = node.data && node.data.kind !== "directory";
+  const repoLevel = view === "overview" || view === "history";
 
   return (
     <>
@@ -161,6 +163,16 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         >
           Tổng quan repo
         </button>
+        {repo.data?.source_url ? (
+          <button
+            type="button"
+            className={view === "history" ? "btn-soft" : ""}
+            onClick={() => setView(view === "history" && nodeId !== null ? "graph" : "history")}
+            title="Chọn hai commit để xem hàm nào đổi và nơi nào bị ảnh hưởng"
+          >
+            Lịch sử commit
+          </button>
+        ) : null}
         <SearchBox repoId={repoId} onPick={select} />
         <PlanSwitcher />
         {canRescan ? (
@@ -201,12 +213,12 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         )}
 
         <main className="center">
-          {nodeId === null && view !== "overview" ? (
+          {nodeId === null && !repoLevel ? (
             <EmptyState onOpenOverview={() => setView("overview")} repo={repo.data} />
-          ) : view !== "overview" && nodeId !== null && node.error ? (
+          ) : !repoLevel && nodeId !== null && node.error ? (
             // Node đã bị xoá (404) vẫn cho mở "Tổng quan repo": nhánh này chỉ chặn khi xem node.
             <ErrorBox error={node.error} />
-          ) : view !== "overview" && nodeId !== null && !node.data ? (
+          ) : !repoLevel && nodeId !== null && !node.data ? (
             <Spinner />
           ) : (
             <>
@@ -251,9 +263,20 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
                   <button role="tab" aria-selected={view === "overview"} onClick={() => setView("overview")}>
                     Tổng quan repo{lock(can.overview)}
                   </button>
+                  {repo.data?.source_url ? (
+                    <button role="tab" aria-selected={view === "history"} onClick={() => setView("history")}>
+                      Lịch sử commit{lock(can.impact)}
+                    </button>
+                  ) : null}
                 </div>
               </div>
-              {view === "overview" ? (
+              {view === "history" ? (
+                can.impact ? (
+                  <HistoryView repoId={repoId} onPick={(id) => select(id, "impact")} />
+                ) : (
+                  <PlanLockedView features={["impact"]} />
+                )
+              ) : view === "overview" ? (
                 can.overview ? (
                   <RepoOverviewView repoId={repoId} repo={repo.data} />
                 ) : (

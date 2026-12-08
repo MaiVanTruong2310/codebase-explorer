@@ -160,6 +160,8 @@ export interface Repo {
   changes_summary?: ScanChangesSummary | null;
   /** Repo đọc qua GitHub App (có thể private); null với repo công khai hoặc thư mục. */
   github_repo_id?: number | null;
+  /** URL GitHub của repo; null với thư mục cục bộ. */
+  source_url?: string | null;
   created_at: string;
 }
 
@@ -403,4 +405,51 @@ export interface Code {
   end_line: number;
   text: string;
   truncated: boolean;
+}
+
+/** GET /repos/{id}/commits (khớp `CommitsOut`). */
+export interface CommitInfo {
+  sha: string;
+  title: string;
+  author: string | null;
+  committed_at: string | null;
+}
+
+export interface CommitList {
+  ref: string | null;
+  commits: CommitInfo[];
+}
+
+export type CompareChangeKind = "added" | "modified" | "removed";
+
+export interface CompareChangedNode {
+  node_id: string;
+  change: CompareChangeKind;
+  kind: string;
+  name: string;
+  path: string;
+  line: number | null;
+}
+
+export interface CompareImpactedNode {
+  node_id: string;
+  kind: string;
+  name: string;
+  path: string;
+  line: number | null;
+  distance: number;
+  is_test: boolean;
+}
+
+/** GET /repos/{id}/compare (khớp `CompareOut`): chỉ có id, tên, đường dẫn, số dòng. */
+export interface CommitCompare {
+  base: string;
+  head: string;
+  counts: Record<string, number>;
+  truncated: boolean;
+  depth: number;
+  changed: CompareChangedNode[];
+  impacted: CompareImpactedNode[];
+  limitations: string[];
+  cached: boolean;
 }
