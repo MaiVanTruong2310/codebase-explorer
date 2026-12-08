@@ -11,8 +11,8 @@
 - `POST /api/oauth/revoke` (RFC 7009)
 
 Giai đoạn 1 chỉ hỗ trợ Dynamic Client Registration; Client ID Metadata Document để sau
-(docs/design/mcp-server.md mục 4.2). Trang đồng ý ở giai đoạn này là HTML tối giản do backend
-dựng; giai đoạn 2 chuyển sang giao diện React.
+(docs/design/mcp-server.md mục 4.2). Trang đồng ý ở giai đoạn này là HTML do backend
+dựng (khung và nền hạt ở `consent_page.py`, không JavaScript); giai đoạn 2 chuyển sang React.
 
 `/token` và `/revoke` nhận `application/x-www-form-urlencoded` (Claude gửi dạng này), đọc thân
 request trực tiếp để không cần thêm thư viện xử lý form.
@@ -39,6 +39,7 @@ from ..auth.sessions import COOKIE_NAME, now, resolve_session
 from ..auth.workspaces import active_membership, workspaces_of
 from ..core.config import get_settings
 from ..store.models import OAuthClient
+from . import consent_page
 from . import oauth_store as store
 from .oauth_store import OAuthError
 
@@ -51,7 +52,9 @@ MAX_FORM_BYTES = 16_384
 AUTHORIZE_PARAMS = ("response_type", "client_id", "redirect_uri", "scope", "state",
                     "code_challenge", "code_challenge_method", "resource")
 _HTML_HEADERS = {"X-Frame-Options": "DENY",
+                 # Script duy nhất được chạy là đoạn cố định của trang đồng ý (theo mã băm).
                  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
+                                            f"script-src {consent_page.SCRIPT_SOURCE}; "
                                             "form-action 'self' https: http://localhost:* "
                                             "http://127.0.0.1:* http://[::1]:*; "
                                             "frame-ancestors 'none'",
@@ -178,19 +181,14 @@ async def register(request: Request) -> Response:
 # ---- uỷ quyền -----------------------------------------------------------------------------
 
 
-def _page(title: str, body: str, code: int = 200) -> HTMLResponse:
-    doc = (f"<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
-           f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
-           f"<title>{html.escape(title)}</title><style>"
-           "body{font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;"
-           "line-height:1.5}button{padding:.5rem 1rem;margin-right:.5rem}"
-           "code{background:#eee;padding:0 .25rem}</style></head>"
-           f"<body><h1>{html.escape(title)}</h1>{body}</body></html>")
-    return HTMLResponse(doc, status_code=code, headers=_HTML_HEADERS)
+def _page(title: str, lead: str, body: str = "", code: int = 200,
+          state: consent_page.State = "ready") -> HTMLResponse:
+    return HTMLResponse(consent_page.render(title, lead, body, state), status_code=code,
+                        headers=_HTML_HEADERS)
 
 
 def _error_page(message: str) -> HTMLResponse:
-    return _page("Không kết nối được", f"<p>{html.escape(message)}</p>", 400)
+    return _page("Không kết nối được", html.escape(message), code=400)
 
 
 def _redirect(redirect_uri: str, params: dict[str, str]) -> RedirectResponse:
@@ -257,11 +255,11 @@ def authorize_page(request: Request, db: SessionDep) -> Response:
     if active is None:
         login = html.escape(f"{settings.app_base_url.rstrip('/')}/login")
         return _page("Đăng nhập để kết nối",
-                     f"<p>Hãy <a href='{login}' target='_blank' rel='noopener'>đăng nhập "
-                     "Codebase Explorer</a> trong trình duyệt này, rồi tải lại trang này.</p>")
+                     f"Hãy <a href='{login}' target='_blank' rel='noopener'>đăng nhập "
+                     "Codebase Explorer</a> trong trình duyệt này, rồi tải lại trang này.")
     workspaces = workspaces_of(db, active.user.id)
     if not workspaces:
-        return _page("Chưa có workspace", "<p>Tài khoản chưa thuộc workspace nào.</p>")
+        return _page("Chưa có workspace", "Tài khoản chưa thuộc workspace nào.")
     scope = store.parse_scope(params.get("scope"))
     hidden = "".join(f"<input type='hidden' name='{k}' value='{html.escape(v, quote=True)}'>"
                      for k, v in params.items())
@@ -271,17 +269,22 @@ def authorize_page(request: Request, db: SessionDep) -> Response:
         f"{html.escape(w.tenant.name)}</option>" for w in workspaces)
     host = html.escape(urlsplit(params["redirect_uri"]).hostname or "")
     name = html.escape(client.client_name or "Ứng dụng không tên")
-    body = (f"<p><strong>{name}</strong> muốn đọc đồ thị code trong workspace của bạn "
-            f"(<code>{html.escape(scope)}</code>): tên file, lớp, hàm, lời gọi và số dòng. "
-            "Không đọc nội dung mã nguồn, không thay đổi dữ liệu.</p>"
-            f"<p>Sau khi đồng ý, trình duyệt chuyển về <code>{host}</code>.</p>"
-            f"<p>Tài khoản: {html.escape(active.user.email)}</p>"
+    scopes = " ".join(f"<code>{html.escape(s)}</code>" for s in scope.split())
+    lead = f"<strong>{name}</strong> muốn đọc đồ thị code trong workspace của bạn."
+    body = ("<ul class='points'><li class='yes'>Đọc tên file, lớp, hàm, lời gọi và số dòng</li>"
+            "<li class='no'>Không đọc nội dung mã nguồn, không thay đổi dữ liệu</li></ul>"
+            f"<dl class='meta'><dt>Quyền</dt><dd>{scopes}</dd>"
+            f"<dt>Tài khoản</dt><dd>{html.escape(active.user.email)}</dd>"
+            f"<dt>Chuyển về</dt><dd><code>{host}</code></dd></dl>"
             "<form method='post'>"
-            f"<label>Workspace <select name='tenant_id'>{options}</select></label>{hidden}"
-            f"<input type='hidden' name='csrf' value='{_csrf(raw, params)}'><p>"
-            "<button name='decision' value='approve'>Đồng ý</button>"
-            "<button name='decision' value='deny'>Từ chối</button></p></form>")
-    return _page("Kết nối Claude với Codebase Explorer", body)
+            "<label for='tenant'>Workspace</label>"
+            f"<select id='tenant' name='tenant_id'>{options}</select>{hidden}"
+            f"<input type='hidden' name='csrf' value='{_csrf(raw, params)}'>"
+            "<div class='actions'>"
+            "<button class='primary' name='decision' value='approve'>Đồng ý</button>"
+            "<button class='secondary' name='decision' value='deny'>Từ chối</button>"
+            "</div></form>")
+    return _page("Kết nối Claude với Codebase Explorer", lead, body, state="asking")
 
 
 @router.post("/authorize")
