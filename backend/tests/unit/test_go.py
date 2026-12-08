@@ -10,7 +10,7 @@ from explorer.analysis.entry_points import entry_decorator_for
 from explorer.analysis.parsing.go import new_parser, parse_file
 from explorer.analysis.parsing.go.model import TFunc, TName, TSlice
 from explorer.analysis.resolve.go_modules import GoModules, module_path
-from explorer.analysis.resolve.go_resolver import default_aliases, file_goos
+from explorer.analysis.resolve.go_resolver import build_allows, default_aliases, file_goos
 
 MOD = "module example.com/app\n\ngo 1.22\n"
 
@@ -349,3 +349,59 @@ def test_os_variants_follow_caller_suffix(tmp_path: Path) -> None:
     assert file_goos("a/x_linux_amd64.go") == "linux"
     assert file_goos("a/x_windows_test.go") == "windows"
     assert file_goos("a/linux.go") is None
+
+
+# --- sửa lỗi tìm thấy khi chấm tập kiểm tra lần 1 ----------------------------------------
+
+
+def test_generic_function_instantiation(tmp_path: Path) -> None:
+    root = _write(tmp_path, {
+        "go.mod": MOD,
+        "set/set.go": ("package set\ntype Set[T comparable] struct{}\n"
+                       "func New[T comparable]() *Set[T] { return nil }\n"
+                       "func (s *Set[T]) Add(v T) {}\n"),
+        "a.go": ("package a\nimport \"example.com/app/set\"\n"
+                 "func Pair[K, V any]() {}\n"
+                 "func f(hs []func()) {\n"
+                 "\tPair[int, string]()\n\ts := set.New[string]()\n\ts.Add(\"x\")\n"
+                 "\ths[0]()\n}\n"),
+    })
+    graph = analyze(root)
+    assert {("a.go::f", "a.go::Pair"), ("a.go::f", "set/set.go::New"),
+            ("a.go::f", "set/set.go::Set.Add")} <= _calls(root)
+    assert graph.stats["calls_by_reason"]["func_value"] == 1
+
+
+def test_build_constraint_variants(tmp_path: Path) -> None:
+    root = _write(tmp_path, {
+        "go.mod": MOD,
+        "fs_linux.go": "package a\nfunc Fs() {}\n",
+        "fs_other.go": "//go:build !linux\n\npackage a\nfunc Fs() {}\n",
+        "use_linux_test.go": "package a\nfunc helper() { Fs() }\n",
+        "use_unix.go": "//go:build linux && amd64\n\npackage a\nfunc g() { Fs() }\n",
+        "use.go": "package a\nfunc h() { Fs() }\n",
+    })
+    calls = _calls(root)
+    assert ("use_linux_test.go::helper", "fs_other.go::Fs") not in calls
+    assert ("use_linux_test.go::helper", "fs_linux.go::Fs") in calls
+    assert ("use_unix.go::g", "fs_other.go::Fs") not in calls
+    assert {("use.go::h", "fs_linux.go::Fs"), ("use.go::h", "fs_other.go::Fs")} <= calls
+    assert build_allows("!linux", "linux") is False
+    assert build_allows("linux || darwin", "darwin") is True
+    assert build_allows("unix && !cgo", "windows") is False
+    assert build_allows("unix && !cgo", "linux") is None
+    assert build_allows("(linux", "linux") is None
+
+
+def test_member_of_external_embed_is_external(tmp_path: Path) -> None:
+    root = _write(tmp_path, {
+        "go.mod": MOD,
+        "a.go": ("package a\nimport \"net/http/httptest\"\n"
+                 "type Hub struct {\n\t*httptest.Server\n\tname string\n}\n"
+                 "func (h *Hub) Name() string { return h.name }\n"
+                 "func f(h *Hub) {\n\th.Config.Close()\n\th.Name()\n}\n"),
+    })
+    graph = analyze(root)
+    assert "unknown_receiver" not in graph.stats["calls_by_reason"]
+    assert graph.stats["calls_by_via"]["external_chain"] == 1
+    assert ("a.go::f", "a.go::Hub.Name") in _calls(root)

@@ -98,7 +98,9 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #   22: Go giai đoạn 2: OVERRIDES từ method cài đặt tới method của interface, REFERENCES, kiểu
 #     trả về của hàm generic thư viện chuẩn, `go:generated`, bản theo hệ điều hành của file gọi.
 #     Đồ thị các ngôn ngữ khác không đổi.
-PIPELINE_VERSION = "22"
+#   23: Go: gọi hàm generic có đối số kiểu (`F[int]()`), đọc `//go:build` khi chọn bản theo hệ
+#     điều hành, thành viên lấy qua field nhúng ngoài repo là external. Chỉ đổi đồ thị Go.
+PIPELINE_VERSION = "23"
 
 PYTHON = "python"
 JAVA = "java"

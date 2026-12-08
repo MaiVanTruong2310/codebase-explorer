@@ -14,8 +14,9 @@ Thứ tự resolve một lời gọi:
    Kiểu là interface: cạnh tới method khai báo trong interface. Không đoán theo tên khi không
    biết kiểu receiver (G8, `reason = "unknown_receiver"`).
 4. Một tên có nhiều định nghĩa trong cùng package (file theo hệ điều hành, build tag) thì lời
-   gọi trỏ tới mọi bản, `via = "build_variant"` (G4). File gọi có hậu tố hệ điều hành
-   (`_linux.go`) thì chỉ giữ bản cùng hệ điều hành và bản không hậu tố (`narrow_variants`).
+   gọi trỏ tới mọi bản, `via = "build_variant"` (G4). Biết được hệ điều hành của file gọi
+   (hậu tố `_linux.go`, hoặc `//go:build` chỉ cho phép một hệ điều hành) thì bỏ các bản mà
+   hậu tố hoặc `//go:build` loại trừ hệ điều hành đó (`narrow_variants`).
 
 `via` theo danh sách chung (`confidence.py`): `scope`, `import`, `self` (receiver của method
 đang xét) là high; `annotation` (kiểu khai báo của tham số, biến, field), `assigned` (kiểu suy
@@ -536,8 +537,15 @@ class GoResolver:
         found = self._field(t.info, name)
         if found is not None:
             return found
-        methods, _ = self.methods(t.info, name)
-        return self._func_value(methods[0]) if methods else None
+        methods, has_external = self.methods(t.info, name)
+        if methods:
+            return self._func_value(methods[0])
+        if has_external:
+            # Không có trong repo mà kiểu có field nhúng ngoài repo (`TestHub` nhúng
+            # `*tests.TestApp`): thành viên được đẩy lên từ kiểu ngoài.
+            ext = self.external_embeds(t.info)
+            return External(f"{ext[0] if ext else t.info.name}.{name}", chain=True)
+        return None
 
     def _struct_field(self, t: StructT, name: str) -> RType | None:
         for fname, ftype in t.fields:
@@ -625,6 +633,13 @@ class GoResolver:
             return self._lookup_name(callee.name, ctx)
         if k == E_SELECT:
             return self._lookup_select(callee, ctx, depth)
+        if k == E_INDEX and callee.base is not None and callee.base.kind in (E_NAME, E_SELECT):
+            # `NewSet[string]()`, `pkg.New[int]()`: grammar đọc đối số kiểu như chỉ số. Gốc là
+            # hàm thì đây là khởi tạo hàm generic; gốc là biến (slice, map hàm) thì giữ
+            # `func_value` như cũ.
+            inner = self.lookup(callee.base, ctx, depth + 1)
+            if inner.targets or (inner.external and inner.via == "import"):
+                return inner
         t = self.underlying(self.type_of(callee, ctx, depth + 1))
         return Lookup(reason=FUNC_VALUE, type=t if isinstance(t, FuncT) else None)
 
@@ -716,7 +731,7 @@ class GoResolver:
                 col: int = 0) -> Resolution:
         look = self.lookup(callee, _Ctx(f, call_scope, line, col))
         if look.targets:
-            targets = narrow_variants(f.rel_path, look.targets)
+            targets = narrow_variants(f, look.targets)
             ids = sorted({node_id(tf.rel_path, tfn.qualname) for tf, tfn in targets})
             if len(ids) == 1:
                 return Resolution(RESOLVED, look.via, ids[0], ids)
@@ -750,7 +765,7 @@ class GoResolver:
                     info = t.info if isinstance(t, Named) else None
                 if info is not None and self._field(info, e.name) is None:
                     targets, _ = self.methods(info, e.name)
-        targets = narrow_variants(f.rel_path, targets)
+        targets = narrow_variants(f, targets)
         return sorted({node_id(tf.rel_path, tfn.qualname) for tf, tfn in targets})
 
     def method_set(self, info: TypeInfo) -> tuple[dict[str, list[tuple[GoFile, GoFunc]]],
@@ -887,14 +902,92 @@ def file_goos(rel_path: str) -> str | None:
     return None
 
 
-def narrow_variants(caller: str, targets: list[tuple[GoFile, GoFunc]]
+# Tag `unix` của `go build` đúng với các hệ điều hành này.
+_UNIX = frozenset({"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios",
+                   "linux", "netbsd", "openbsd", "solaris"})
+_BUILD_TOKEN = re.compile(r"\s*(\|\||&&|!|\(|\)|[\w.]+)")
+
+
+def build_allows(expr: str, goos: str) -> bool | None:
+    """Biểu thức `//go:build` có thể đúng khi GOOS là `goos` không. Logic ba giá trị: tag
+    GOOS và `unix` biết đúng/sai, `ignore` luôn sai, tag khác (GOARCH, `cgo`, tag tự đặt) là
+    không biết (None). Biểu thức rỗng hoặc không đọc được trả None."""
+    tokens = _BUILD_TOKEN.findall(expr)
+    if not expr.strip() or "".join(tokens) != re.sub(r"\s", "", expr):
+        return None
+    pos = 0
+
+    def atom() -> bool | None:
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError
+        tok = tokens[pos]
+        pos += 1
+        if tok == "!":
+            v = atom()
+            return None if v is None else not v
+        if tok == "(":
+            v = disj()
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError
+            pos += 1
+            return v
+        if tok in GOOS:
+            return tok == goos
+        if tok == "unix":
+            return goos in _UNIX
+        if tok == "ignore":
+            return False
+        if tok in ("&&", "||", ")"):
+            raise ValueError
+        return None
+
+    def conj() -> bool | None:
+        nonlocal pos
+        v = atom()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            w = atom()
+            v = False if v is False or w is False else (None if v is None or w is None else True)
+        return v
+
+    def disj() -> bool | None:
+        nonlocal pos
+        v = conj()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            w = conj()
+            v = True if v is True or w is True else (None if v is None or w is None else False)
+        return v
+
+    try:
+        out = disj()
+    except ValueError:
+        return None
+    return out if pos == len(tokens) else None
+
+
+def file_os(f: GoFile) -> str | None:
+    """Hệ điều hành mà file chắc chắn được biên dịch cho: hậu tố tên file, hoặc `//go:build`
+    chỉ có thể đúng với đúng một GOOS. None nếu không biết."""
+    goos = file_goos(f.rel_path)
+    if goos is not None or not f.build:
+        return goos
+    possible = [g for g in sorted(GOOS) if build_allows(f.build, g) is not False]
+    return possible[0] if len(possible) == 1 else None
+
+
+def narrow_variants(caller: GoFile, targets: list[tuple[GoFile, GoFunc]]
                     ) -> list[tuple[GoFile, GoFunc]]:
-    """Nhiều bản của cùng một tên (G4): file gọi có hậu tố hệ điều hành thì chỉ giữ các bản
-    cùng hệ điều hành và bản không có hậu tố, nếu còn ít nhất một bản."""
-    goos = file_goos(caller)
-    if goos is None or len(targets) < 2:
+    """Nhiều bản của cùng một tên (G4): biết hệ điều hành của file gọi thì bỏ các bản mà hậu
+    tố tên file hoặc `//go:build` loại trừ hệ điều hành đó, nếu còn ít nhất một bản."""
+    if len(targets) < 2:
         return targets
-    kept = [t for t in targets if file_goos(t[0].rel_path) in (goos, None)]
+    goos = file_os(caller)
+    if goos is None:
+        return targets
+    kept = [t for t in targets if file_goos(t[0].rel_path) in (goos, None)
+            and build_allows(t[0].build, goos) is not False]
     return kept or targets
 
 

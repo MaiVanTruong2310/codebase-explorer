@@ -49,6 +49,8 @@ from .model import (
 _OTHER = Expr(E_OTHER)
 # Quy ước của `go generate` (https://go.dev/s/generatedcode): dòng này nằm trước `package`.
 _GENERATED = re.compile(rb"^// Code generated .* DO NOT EDIT\.\r?$", re.MULTILINE)
+# Ràng buộc build (https://pkg.go.dev/cmd/go#hdr-Build_constraints), cũng nằm trước `package`.
+_BUILD = re.compile(rb"^//go:build[ \t]+([^\r\n]*)", re.MULTILINE)
 
 
 def _text(node: ts.Node | None) -> str:
@@ -280,7 +282,11 @@ class _Extractor:
         package = next((n for n in self.root.named_children if n.type == "package_clause"),
                        None)
         if package is not None:
-            self.f.generated = bool(_GENERATED.search(self.data[:package.start_byte]))
+            header = self.data[:package.start_byte]
+            self.f.generated = bool(_GENERATED.search(header))
+            build = _BUILD.search(header)
+            if build is not None:
+                self.f.build = build.group(1).decode("utf-8", "replace").strip()
         self._type_refs(self.root)
         return self.f
 
