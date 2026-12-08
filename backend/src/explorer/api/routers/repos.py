@@ -3,16 +3,20 @@ lại, cây thư mục, quyền xem repo."""
 
 from __future__ import annotations
 
+import re
+import threading
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ...analysis.discover import ScanLimits
+from ...analysis.discover import RepoTooLargeError, ScanLimits
 from ...analysis.graph import ROOT_ID
 from ...auth.audit import record
 from ...auth.rbac import can_rescan, is_admin, repo_role_of
@@ -20,10 +24,24 @@ from ...auth.seats import lock_tenant
 from ...billing.contracts import limits_for
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
-from ...core.plans import PlanLimits, check_new_repo, require_repo_access
+from ...core.plans import (
+    PlanLimits,
+    check_depth,
+    check_new_repo,
+    require_feature,
+    require_repo_access,
+)
 from ...github import app_auth
+from ...github.commits import list_commits
 from ...github.installations import find_repo_access, has_active_installation
-from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
+from ...github.tarball import (
+    GitHubRepo,
+    GitHubSourceError,
+    make_client,
+    parse_github_url,
+    resolve_commit,
+    validate_ref,
+)
 from ...store.models import SCAN_CHANGE_KINDS, Membership, Repo, RepoAccess
 from ...store.queries import children, scan_updates
 from ...store.queries.scan_updates import MAX_ITEMS as MAX_SCAN_CHANGES
@@ -35,9 +53,11 @@ from ...tenancy import (
     list_repos,
     open_repo,
 )
+from ...worker.commit_compare import compare_github, to_dict
 from ...worker.scan_orchestrator import FAILED, is_scanning, scan_repo
 from ...worker.upstream import Upstream
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
+from ..compare_schemas import CommitOut, CommitsOut, CompareOut
 from ..deps import (
     AdminDep,
     ContextDep,
@@ -59,6 +79,8 @@ from ..schemas import (
     ScanUpdatesOut,
 )
 from .auth import GitHubAppDep
+
+MAX_COMPARE_DEPTH = 10
 
 router = APIRouter(prefix="/repos", tags=["repos"])
 
@@ -337,6 +359,104 @@ def updates(scope: ScopeDep, session: SessionDep, upstream: UpstreamDep) -> Repo
     return RepoUpdatesOut(source=up.source, current_commit=repo.commit_sha,
                           latest_commit=up.latest, has_update=has_update,
                           checked_at=up.checked_at, error=up.error)
+
+
+def _github_source(session: Session, repo: Repo) -> tuple[GitHubRepo, str | None]:
+    """Repo GitHub và token đọc nó. Chỉ nguồn GitHub được so sánh trên máy chủ: máy chủ không
+    chạy `git` trong thư mục của người dùng (xem worker/commit_compare.py)."""
+    if not repo.source_url:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "chỉ repo GitHub mới xem lịch sử và so sánh commit trên máy chủ; "
+                            "repo cục bộ dùng `python -m explorer.worker.commit_compare`")
+    token = app_auth.token_for_repo(session, repo)
+    return parse_github_url(repo.source_url), token
+
+
+def _github_error(exc: Exception) -> HTTPException:
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc) if isinstance(
+        exc, GitHubSourceError) else f"không gọi được GitHub ({type(exc).__name__})")
+
+
+@router.get("/{repo_id}/commits")
+def commits(scope: ScopeDep, session: SessionDep, ref: str | None = Query(
+                default=None, max_length=200, description="nhánh hoặc tag; bỏ trống: nhánh gốc"),
+            limit: int = Query(default=30, ge=1, le=100)) -> CommitsOut:
+    """Commit gần đây của nhánh, mới nhất trước, để chọn hai commit đem so sánh. Chỉ lấy mã
+    commit, dòng đầu thông điệp, tên tác giả và thời điểm."""
+    repo = scope.repo
+    source, token = _github_source(session, repo)
+    chosen = ref or repo.source_ref
+    try:
+        with make_client() as client:
+            rows = list_commits(client, source, chosen, limit, token)
+    except (GitHubSourceError, httpx.HTTPError) as exc:
+        raise _github_error(exc) from exc
+    return CommitsOut(ref=chosen, commits=[CommitOut(
+        sha=c.sha, title=c.title, author=c.author, committed_at=c.committed_at) for c in rows])
+
+
+# So sánh quét hai commit, mỗi lần tốn vài chục giây và nhiều bộ nhớ: giới hạn số lượt chạy
+# đồng thời trên mỗi tiến trình, và giữ kết quả gần đây (chỉ có id node, không có mã nguồn).
+_COMPARE_SLOTS = threading.BoundedSemaphore(2)
+_COMPARE_CACHE: OrderedDict[tuple[str, str, str, str, int, int], dict[str, object]] = OrderedDict()
+_COMPARE_CACHE_MAX = 64
+_COMPARE_LOCK = threading.Lock()
+_SHA_FULL = re.compile(r"[0-9a-f]{40}")
+
+
+def _to_sha(client: httpx.Client, source: GitHubRepo, rev: str, token: str | None) -> str:
+    rev = rev.strip()
+    if _SHA_FULL.fullmatch(rev.lower()):
+        return rev.lower()
+    return resolve_commit(client, source, rev, token)
+
+
+@router.get("/{repo_id}/compare")
+def compare_commits(scope: ScopeDep, session: SessionDep, plan: PlanDep,
+                    base: str = Query(min_length=1, max_length=200,
+                                      description="commit gốc: mã SHA, nhánh hoặc tag"),
+                    head: str = Query(min_length=1, max_length=200,
+                                      description="commit mới: mã SHA, nhánh hoặc tag"),
+                    depth: int = Query(default=5, ge=1, le=MAX_COMPARE_DEPTH)) -> CompareOut:
+    """Hàm, method, class bị thêm, sửa, xoá giữa hai commit và những nơi gọi tới chúng (gồm
+    bài test). Tính năng của gói có `impact`. Máy chủ tải mã nguồn từng commit, dựng đồ thị
+    trong bộ nhớ rồi xoá ngay; không ghi gì vào DB và không lưu mã nguồn. Đây là ước lượng
+    tĩnh, giới hạn kèm trong `limitations`."""
+    require_feature(plan, "impact")
+    check_depth(plan, depth)
+    source, token = _github_source(session, scope.repo)
+    tenant, repo_id = str(scope.tenant_id), str(scope.repo_id)
+    try:
+        with make_client() as client:
+            base_sha = _to_sha(client, source, validate_ref(base), token)
+            head_sha = _to_sha(client, source, validate_ref(head), token)
+    except (GitHubSourceError, httpx.HTTPError) as exc:
+        raise _github_error(exc) from exc
+    key = (tenant, repo_id, base_sha, head_sha, depth, plan.max_files)
+    with _COMPARE_LOCK:
+        hit = _COMPARE_CACHE.get(key)
+        if hit is not None:
+            _COMPARE_CACHE.move_to_end(key)
+            return CompareOut.model_validate({**hit, "cached": True})
+    session.commit()  # đóng giao dịch đọc trước khi tải và phân tích (có thể vài chục giây)
+    if not _COMPARE_SLOTS.acquire(blocking=False):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                            "đang có nhiều lượt so sánh chạy, thử lại sau ít phút")
+    try:
+        result = compare_github(scope.repo.source_url or "", base_sha, head_sha, token,
+                                scope.repo.name, _scan_limits(plan), depth)
+    except RepoTooLargeError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+    except (GitHubSourceError, httpx.HTTPError) as exc:
+        raise _github_error(exc) from exc
+    finally:
+        _COMPARE_SLOTS.release()
+    payload = to_dict(base_sha, head_sha, result)
+    with _COMPARE_LOCK:
+        _COMPARE_CACHE[key] = payload
+        while len(_COMPARE_CACHE) > _COMPARE_CACHE_MAX:
+            _COMPARE_CACHE.popitem(last=False)
+    return CompareOut.model_validate(payload)
 
 
 ChangeParam = Query(default=None, description="lọc: added, modified, removed")

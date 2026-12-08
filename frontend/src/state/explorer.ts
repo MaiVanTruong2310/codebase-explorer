@@ -1,9 +1,9 @@
 import { create } from "zustand";
 import type { Confidence } from "../api/types";
 
-export type View = "graph" | "impact" | "tests" | "neighbors" | "trace" | "overview";
+export type View = "graph" | "impact" | "tests" | "neighbors" | "trace" | "overview" | "history";
 
-const VALID_VIEWS = new Set<View>(["graph", "impact", "tests", "neighbors", "trace", "overview"]);
+const VALID_VIEWS = new Set<View>(["graph", "impact", "tests", "neighbors", "trace", "overview", "history"]);
 
 function parseView(raw: string | null): View {
   return raw !== null && VALID_VIEWS.has(raw as View) ? (raw as View) : "graph";

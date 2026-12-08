@@ -18,6 +18,8 @@ import type {
   PlanRequest,
   Repo,
   RepoUpdates,
+  CommitCompare,
+  CommitList,
   ScanUpdates,
   TenantPlan,
   TestsFor,
@@ -170,6 +172,12 @@ export const api = {
   /** Node thêm/sửa/xoá ở lần quét gần nhất so với lần trước. */
   scanChanges: (repoId: string, limit = 2000) =>
     request<ScanUpdates>(`/repos/${seg(repoId)}/scan-changes?${query({ limit })}`),
+  /** Commit gần đây của nhánh (chỉ repo GitHub). */
+  commits: (repoId: string, ref?: string, limit = 30) =>
+    request<CommitList>(`/repos/${seg(repoId)}/commits?${query({ ref, limit })}`),
+  /** Node đổi và nơi bị ảnh hưởng giữa hai commit (gói có impact). */
+  compareCommits: (repoId: string, base: string, head: string, depth = 5) =>
+    request<CommitCompare>(`/repos/${seg(repoId)}/compare?${query({ base, head, depth })}`),
   tree: (repoId: string, parent: string) =>
     request<NodeInfo[]>(`/repos/${seg(repoId)}/tree?${query({ parent })}`),
   search: (repoId: string, q: string, limit = 20) =>
