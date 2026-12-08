@@ -37,7 +37,10 @@ _CSS = (
     "font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;line-height:1.55}"
     ".orb,.grain{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}"
     ".orb{z-index:0}.grain{z-index:3;opacity:.07}"
-    ".orb-fallback{position:fixed;z-index:0;left:50%;top:32vh;width:calc(var(--orb-r) * 2);"
+    # Quả cầu nằm ở 32% chiều cao màn hình đầu tiên và trôi theo trang khi cuộn (canvas cố
+    # định nhưng script trừ scrollY khỏi tâm), để chữ không đè lên quả cầu.
+    "body{position:relative}"
+    ".orb-fallback{position:absolute;z-index:0;left:50%;top:32vh;width:calc(var(--orb-r) * 2);"
     "height:calc(var(--orb-r) * 2);transform:translate(-50%,-50%);border-radius:50%;"
     "pointer-events:none;background:radial-gradient(circle at 38% 32%,"
     "color-mix(in srgb,var(--tone) 35%,#fff) 0,var(--tone) 28%,"
@@ -214,7 +217,7 @@ S.intro=Math.min(1,S.intro+dt*1.7);var k=1-Math.exp(-4*dt);
 S.px+=(S.tx-S.px)*k;S.py+=(S.ty-S.py)*k;}
 function orbGeometry(){var e=1-Math.pow(1-S.intro,3);
 return {e:e,r:Math.min(innerWidth*1.5,innerHeight)/4.7*(.8+.2*e),
-x:innerWidth*(.5+S.px*.012),y:innerHeight*(.32+S.py*.012)};}
+x:innerWidth*(.5+S.px*.012),y:innerHeight*(.32+S.py*.012)-window.scrollY};}
 function draw(){var o=orbGeometry();
 gl.uniform2f(U.uRes,W,H);gl.uniform2f(U.uCenter,o.x*dpr,H-o.y*dpr);
 gl.uniform1f(U.uRadius,o.r*dpr);gl.uniform1f(U.uPhase,S.phase);
@@ -234,6 +237,7 @@ redraw=function(){if(reduce.matches)still();else start();};
 document.addEventListener("visibilitychange",function(){
 if(document.hidden){cancelAnimationFrame(raf);raf=0;}else{last=0;redraw();}});
 if(reduce.addEventListener)reduce.addEventListener("change",function(){last=0;redraw();});
+window.addEventListener("scroll",function(){if(reduce.matches)draw();},{passive:true});
 window.addEventListener("pointermove",function(e){
 S.tx=(e.clientX/innerWidth-.5)*2;S.ty=(e.clientY/innerHeight-.5)*2;});
 window.addEventListener("pointerdown",function(e){if(reduce.matches)return;

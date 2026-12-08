@@ -267,7 +267,11 @@ def authorize_page(request: Request, db: SessionDep) -> Response:
     options = "".join(
         f"<option value='{w.tenant.id}'{' selected' if w.tenant.id == current else ''}>"
         f"{html.escape(w.tenant.name)}</option>" for w in workspaces)
-    host = html.escape(urlsplit(params["redirect_uri"]).hostname or "")
+    hostname = urlsplit(params["redirect_uri"]).hostname or ""
+    host = f"<code>{html.escape(hostname)}</code>"
+    if hostname in ("localhost", "127.0.0.1", "::1"):
+        # Ứng dụng chạy trên máy (như Claude Code) nhận mã qua máy chủ tạm ở localhost.
+        host = f"Ứng dụng trên máy bạn ({host})"
     name = html.escape(client.client_name or "Ứng dụng không tên")
     scopes = " ".join(f"<code>{html.escape(s)}</code>" for s in scope.split())
     lead = f"<strong>{name}</strong> muốn đọc đồ thị code trong workspace của bạn."
@@ -275,7 +279,7 @@ def authorize_page(request: Request, db: SessionDep) -> Response:
             "<li class='no'>Không đọc nội dung mã nguồn, không thay đổi dữ liệu</li></ul>"
             f"<dl class='meta'><dt>Quyền</dt><dd>{scopes}</dd>"
             f"<dt>Tài khoản</dt><dd>{html.escape(active.user.email)}</dd>"
-            f"<dt>Chuyển về</dt><dd><code>{host}</code></dd></dl>"
+            f"<dt>Chuyển về</dt><dd>{host}</dd></dl>"
             "<form method='post'>"
             "<label for='tenant'>Workspace</label>"
             f"<select id='tenant' name='tenant_id'>{options}</select>{hidden}"
