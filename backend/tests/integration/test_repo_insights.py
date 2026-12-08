@@ -241,6 +241,16 @@ def test_changes_maps_lines_to_innermost_node(scope: RepoScope) -> None:
     both = changes(scope, [FileChange("app/impl.py", ((6, 8),))])
     assert [n.id for n in both.changed] == ["app/impl.py::Impl.extra",
                                            "app/impl.py::Impl.step"]
+    # Sửa dòng khai báo class (dòng 4, ngoài mọi method) cùng một method: class cũng bị sửa,
+    # nhưng không kéo theo method `extra` không bị sửa.
+    with_class = changes(scope, [FileChange("app/impl.py", ((4, 4), (6, 6)))])
+    assert [n.id for n in with_class.changed] == ["app/impl.py::Impl",
+                                                 "app/impl.py::Impl.step"]
+    assert "app/impl.py::Impl.extra" not in {i.node.id for i in with_class.affected}
+    # Một khoảng từ dòng khai báo vào tới thân method.
+    spanning = changes(scope, [FileChange("app/impl.py", ((4, 6),))])
+    assert [n.id for n in spanning.changed] == ["app/impl.py::Impl",
+                                                "app/impl.py::Impl.step"]
 
 
 def test_changes_module_level_and_whole_file(scope: RepoScope) -> None:

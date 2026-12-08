@@ -376,7 +376,9 @@ def revoke_user_family(db: Session, user_id: uuid.UUID, family_id: uuid.UUID,
     tenant_id = db.scalar(select(McpToken.tenant_id).where(McpToken.family_id == family_id,
                                                            McpToken.user_id == user_id,
                                                            McpToken.revoked_at.is_(None))
-                          .limit(1))
+                          .limit(1).with_for_update())
+    # FOR UPDATE: hai request thu hồi cùng họ token song song thì lượt sau chờ lượt trước
+    # commit rồi không thấy dòng còn hiệu lực nữa (None), nên không ghi trùng nhật ký.
     if tenant_id is None:
         return None
     revoke_family(db, family_id, at)
@@ -394,8 +396,11 @@ def purge_stale(db: Session, at: datetime) -> None:
     db.execute(delete(OAuthCode).where(OAuthCode.expires_at < at - day))
     db.execute(delete(McpToken).where(McpToken.refresh_expires_at < at - day))
     has_token = select(McpToken.client_id).where(McpToken.client_id == OAuthClient.client_id)
+    # Client còn mã uỷ quyền chưa hết hạn (người dùng vừa bấm đồng ý, đang chờ đổi mã) thì giữ:
+    # xoá client sẽ xoá dây chuyền cả mã đó và lượt kết nối thất bại.
+    has_code = select(OAuthCode.client_id).where(OAuthCode.client_id == OAuthClient.client_id)
     db.execute(delete(OAuthClient).where(
-        ~has_token.exists(),
+        ~has_token.exists(), ~has_code.exists(),
         ((OAuthClient.last_used_at.is_(None) & (OAuthClient.created_at < at - day))
          | (OAuthClient.last_used_at < at - timedelta(days=STALE_CLIENT_DAYS)))))
 

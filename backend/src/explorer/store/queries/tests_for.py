@@ -19,6 +19,7 @@ from ...analysis.kinds import FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM, rank
 from ...tenancy import RepoScope
 from ..models import Node
+from ._snapshot import repeatable_read
 from ._walk import CALLERS, descendants, walk
 from .rows import TEST_LIMITATIONS, NodeInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
@@ -72,6 +73,7 @@ def tests_for(scope: RepoScope, node_id: str, depth: int = DEFAULT_DEPTH,
                 best[found] = (distance, level)
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    repeatable_read(s)  # một ảnh chụp cho mọi câu SELECT bên dưới
     nodes = s.scalars(select(Node).where(
         Node.tenant_id == t, Node.repo_id == r, in_ids(Node.id, sorted(best)),
         Node.kind.in_((FUNCTION, METHOD))))

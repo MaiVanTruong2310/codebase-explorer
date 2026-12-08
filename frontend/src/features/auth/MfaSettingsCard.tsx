@@ -90,6 +90,9 @@ function downloadCodes(codes: string[], email: string): void {
  * `onEnabled`: gọi ngay khi vừa bật MFA (trước khi hiện mã khôi phục). `onDone`: gọi khi bấm
  * "Xong" ở bước mã khôi phục. Dùng ở màn bắt buộc MFA (console/EnterpriseGate.tsx).
  */
+// Chi tiết lỗi của backend khi mật khẩu nhập lại sai (api/routers/mfa.py::_check_password).
+const WRONG_PASSWORD = "mật khẩu không đúng";
+
 export function MfaSettingsCard({ onEnabled, onDone }: {
   onEnabled?: () => void;
   onDone?: () => void;
@@ -109,6 +112,9 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Lỗi của ô mật khẩu ở chế độ đổi thiết bị / tắt MFA (hai ô cùng form): hiện dưới ô mật
+  // khẩu, không lẫn vào ô mã.
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Bước quét QR đang là đổi thiết bị (MFA vẫn bật) chứ không phải bật lần đầu.
   const [changing, setChanging] = useState(false);
@@ -138,6 +144,7 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
     setCode("");
     setUseRecovery(false);
     setError(null);
+    setPasswordError(null);
     if (next !== "scan") {
       setSetup(null);
       setChanging(false);
@@ -147,10 +154,14 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError(null);
+    setPasswordError(null);
     try {
       await action();
     } catch (err) {
-      setError(errorText(err));
+      const text = errorText(err);
+      // Bước "password" chỉ có ô mật khẩu và đã hiện `error` dưới ô đó.
+      if (mode !== "password" && text === WRONG_PASSWORD) setPasswordError(text);
+      else setError(text);
     } finally {
       setBusy(false);
     }
@@ -212,7 +223,7 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   function handleChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (hasPassword && !password) {
-      setError("Vui lòng nhập mật khẩu.");
+      setPasswordError("Vui lòng nhập mật khẩu.");
       return;
     }
     const p = proof();
@@ -244,7 +255,7 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   function handleDisable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (hasPassword && !password) {
-      setError("Vui lòng nhập mật khẩu.");
+      setPasswordError("Vui lòng nhập mật khẩu.");
       return;
     }
     const p = proof();
@@ -302,10 +313,11 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
       autoComplete="current-password"
       leftIcon={<LockIcon size={16} />}
       value={password}
-      error={mode === "password" ? error : null}
+      error={mode === "password" ? error : passwordError}
       onChange={(e) => {
         setPassword(e.target.value);
-        if (error) setError(null);
+        if (mode === "password" && error) setError(null);
+        if (passwordError) setPasswordError(null);
       }}
     />
   );

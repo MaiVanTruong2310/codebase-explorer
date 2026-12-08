@@ -301,6 +301,7 @@ function NodeCode({ repoId, node }: { repoId: string; node: NodeInfo }) {
   );
 
   if (file.error) return <ErrorBox error={file.error} />;
+  if (outside && own.error) return <ErrorBox error={own.error} />;
   if (!file.data || (outside && !own.data)) return <Spinner label="Đang tải code…" />;
 
   if (outside && own.data) {

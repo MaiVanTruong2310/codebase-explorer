@@ -25,7 +25,9 @@ Write-Host "Dung Python:" ($py -join " ")
 # 2. Backend
 Set-Location (Join-Path $root "backend")
 if (-not (Test-Path ".venv")) {
-  & $py[0] $py[1..($py.Length-1)] -m venv .venv
+  # Không dùng $py[1..($py.Length-1)]: khi $py chỉ có một phần tử, 1..0 là dãy ngược.
+  $pyArgs = @($py | Select-Object -Skip 1)
+  & $py[0] @pyArgs -m venv .venv
 }
 & ".\.venv\Scripts\python.exe" -m pip install --upgrade pip
 & ".\.venv\Scripts\python.exe" -m pip install -e ".[dev]"

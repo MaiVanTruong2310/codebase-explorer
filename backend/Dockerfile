@@ -11,11 +11,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     # Trên cloud không quét thư mục cục bộ; repo đến từ GitHub.
-    LOCAL_SCAN_ENABLED=false \
-    # Edge Railway ghi đè X-Real-IP bằng IP nó thấy và dùng HTTPS (api/client_ip.py). Triển
-    # khai sau proxy khác thì đổi theo proxy đó; không bao giờ tin X-Forwarded-For.
-    CLIENT_IP_HEADER=x-real-ip \
-    TRUST_FORWARDED_PROTO=true
+    LOCAL_SCAN_ENABLED=false
+# Không đặt sẵn CLIENT_IP_HEADER / TRUST_FORWARDED_PROTO ở đây: image dùng lại sau proxy khác
+# (ví dụ AWS ALB không xoá X-Real-IP do client gửi) mà quên ghi đè thì client giả được IP. Đặt
+# trong biến môi trường của từng nơi chạy; trên Railway: CLIENT_IP_HEADER=x-real-ip và
+# TRUST_FORWARDED_PROTO=true (edge Railway ghi đè X-Real-IP và dùng HTTPS). Không bao giờ tin
+# X-Forwarded-For (api/client_ip.py).
 
 WORKDIR /app
 
@@ -36,5 +37,5 @@ EXPOSE 8000
 # Railway cấp cổng qua biến PORT. Migration chạy trước khi nhận request (idempotent);
 # nếu migration lỗi thì container dừng, không phục vụ trên schema cũ. Không dùng
 # --proxy-headers của uvicorn: với --forwarded-allow-ips='*' nó lấy IP do client tự ghi trong
-# X-Forwarded-For. IP và scheme do ClientIpMiddleware xử lý theo biến môi trường ở trên.
+# X-Forwarded-For. IP và scheme do ClientIpMiddleware xử lý theo biến môi trường.
 CMD ["sh", "-c", "python -m alembic upgrade head && exec python -m uvicorn explorer.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-proxy-headers"]

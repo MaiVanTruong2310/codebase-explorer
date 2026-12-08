@@ -47,16 +47,15 @@ def _state_key() -> bytes:
     """Khoá ký cookie state: `OAUTH_STATE_KEY` nếu đặt (bắt buộc khi chạy nhiều tiến trình),
     nếu không thì khoá ngẫu nhiên của tiến trình này. Cookie chỉ sống 10 phút nên khởi động
     lại chỉ làm hỏng các lượt đăng nhập đang dở."""
-    global _PROCESS_KEY
     configured = get_settings().oauth_state_key.get_secret_value()
     if configured:
         return hashlib.sha256(configured.encode()).digest()
-    if _PROCESS_KEY is None:
-        _PROCESS_KEY = secrets.token_bytes(32)
     return _PROCESS_KEY
 
 
-_PROCESS_KEY: bytes | None = None
+# Sinh ngay lúc nạp module (không khởi tạo lười): hai luồng gọi lần đầu cùng lúc không thể
+# mỗi luồng sinh một khoá khác nhau.
+_PROCESS_KEY: bytes = secrets.token_bytes(32)
 
 
 def _sign(payload: bytes) -> str:

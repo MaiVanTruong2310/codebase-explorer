@@ -31,6 +31,7 @@ from ...analysis.resolve.confidence import MEDIUM
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
 from ..models import Edge, Node
+from ._snapshot import repeatable_read
 from ._walk import CALLEES, CALLERS, descendants, walk
 from .rows import EdgeInfo, NodeInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
@@ -94,6 +95,7 @@ def trace(scope: RepoScope, source_id: str, target_id: str, depth: int = DEFAULT
     on_path = sorted(v for v, d in d_src.items() if v in d_tgt and d + d_tgt[v] == length)
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    repeatable_read(s)  # một ảnh chụp cho mọi câu SELECT bên dưới
     candidates = s.scalars(select(Edge).where(
         Edge.tenant_id == t, Edge.repo_id == r, Edge.kind.in_(kinds + reverse),
         in_ids(Edge.source_id, on_path), in_ids(Edge.target_id, on_path),

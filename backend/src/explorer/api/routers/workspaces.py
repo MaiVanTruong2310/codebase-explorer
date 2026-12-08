@@ -46,6 +46,8 @@ from ..deps import (
     SessionDep,
     client_ip,
 )
+from ..tenant_delete import delete_tenant
+from .auth import GitHubAppDep
 from .me import me_out
 
 router = APIRouter(tags=["workspaces"])
@@ -128,13 +130,14 @@ def leave_workspace(request: Request, session: SessionDep, principal: PrincipalD
 
 
 @router.delete("/workspace", status_code=status.HTTP_204_NO_CONTENT)
-def delete_workspace(body: WorkspaceDelete, session: SessionDep, owner: OwnerDep) -> Response:
+def delete_workspace(body: WorkspaceDelete, session: SessionDep, owner: OwnerDep,
+                     app: GitHubAppDep) -> Response:
+    """Xoá workspace cùng mọi dữ liệu (không hoàn tác). 409 khi còn repo đang quét."""
     if owner.tenant.plan == "enterprise":
         # Xoá công ty xoá luôn tài khoản của mọi nhân viên (họ không có workspace nào khác).
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "workspace Enterprise do Operator xoá; liên hệ Operator")
     if body.confirm_name.strip() != owner.tenant.name:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "tên xác nhận không khớp")
-    session.delete(owner.tenant)
-    session.commit()
+    delete_tenant(session, owner.tenant.id, app)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

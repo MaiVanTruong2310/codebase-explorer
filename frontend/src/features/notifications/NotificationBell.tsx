@@ -63,8 +63,14 @@ export function NotificationBell() {
 
   if (!session) return null;
 
-  // Mở danh sách thì số trong trang đầu mới hơn số hỏi định kỳ.
-  const count = list.data?.pages[0]?.unread_count ?? unread.data?.unread_count ?? 0;
+  // Lấy số của kết quả mới hơn: lúc mở danh sách, trang đầu mới hơn số hỏi định kỳ; sau khi
+  // đóng, danh sách còn nằm trong cache (gcTime) nhưng số hỏi định kỳ mới được cập nhật.
+  const listCount = list.data?.pages[0]?.unread_count;
+  const pollCount = unread.data?.unread_count;
+  const count =
+    listCount !== undefined && (pollCount === undefined || list.dataUpdatedAt >= unread.dataUpdatedAt)
+      ? listCount
+      : (pollCount ?? 0);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const badge = count > 99 ? "99+" : String(count);
 

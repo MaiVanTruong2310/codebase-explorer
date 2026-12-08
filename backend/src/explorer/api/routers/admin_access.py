@@ -448,7 +448,8 @@ def set_policy(body: PolicyIn, request: Request, session: SessionDep,
         record(session, "workspace.policy_changed", tenant_id=admin.tenant.id,
                actor_id=admin.user.id, details={"from": before, "to": after},
                ip=client_ip(request))
-    session.commit()
+    # Hai admin lưu chính sách lần đầu cùng lúc: cả hai cùng chèn dòng tenant_policies.
+    _commit_or_conflict(session, "chính sách vừa được người khác lưu, tải lại rồi thử lại")
     return _policy_out(session, admin)
 
 

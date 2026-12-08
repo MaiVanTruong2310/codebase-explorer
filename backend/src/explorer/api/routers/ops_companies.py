@@ -34,7 +34,7 @@ from ...auth.audit import record
 from ...auth.email_flow import RESET, invalidate_tokens
 from ...auth.provisioning import reset_member_mfa
 from ...auth.rbac import OWNER
-from ...auth.seats import lock_tenant, seats_used
+from ...auth.seats import seats_used
 from ...auth.sessions import now, revoke_all
 from ...auth.workspaces import WorkspaceError, add_member, membership_of
 from ...billing.contracts import contract_status
@@ -42,16 +42,14 @@ from ...core.plans import TECH_MAX_FILES
 from ...store.models import (
     LEAD_STATUSES,
     ContactLead,
-    GitHubInstallation,
     Membership,
-    Repo,
     Tenant,
     TenantContract,
     TenantDomain,
     User,
 )
-from ...worker.scan_orchestrator import is_scanning
 from ..deps import SessionDep, client_ip
+from ..tenant_delete import delete_tenant
 from .auth import GitHubAppDep
 from .ops import OperatorDep
 
@@ -367,24 +365,14 @@ def delete_company(tenant_id: uuid.UUID, body: CompanyDelete, request: Request,
     tenant = _enterprise(session, tenant_id)
     if body.confirm_name.strip() != tenant.name:
         raise _bad(AccountError("tên xác nhận không khớp"))
-    if lock_tenant(session, tenant.id) is None:
+    name, slug = tenant.name, tenant.slug
+
+    def log_delete(_tenant: Tenant) -> None:
+        record(session, "platform.tenant_deleted", details={"name": name, "slug": slug},
+               ip=client_ip(request))
+
+    if not delete_tenant(session, tenant.id, app, log_delete):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "không tìm thấy công ty Enterprise")
-    repos = session.scalars(select(Repo).where(Repo.tenant_id == tenant.id).with_for_update())
-    if any(is_scanning(r) for r in repos):
-        session.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "công ty còn repo đang quét, thử lại sau")
-    installations = set(session.scalars(select(GitHubInstallation.installation_id)
-                                        .where(GitHubInstallation.tenant_id == tenant.id)))
-    record(session, "platform.tenant_deleted", details={"name": tenant.name, "slug": tenant.slug},
-           ip=client_ip(request))
-    session.delete(tenant)
-    session.commit()
-    if app is not None:
-        still_used = set(session.scalars(
-            select(GitHubInstallation.installation_id)
-            .where(GitHubInstallation.installation_id.in_(installations))))
-        for iid in installations - still_used:
-            app.forget(iid)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

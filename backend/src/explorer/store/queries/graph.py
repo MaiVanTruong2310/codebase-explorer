@@ -12,6 +12,7 @@ from ...analysis.resolve.confidence import LOW
 from ...core.errors import InvalidQueryError
 from ...tenancy import RepoScope
 from ..models import Edge, Node, Ref
+from ._snapshot import repeatable_read
 from ._walk import CALLEES, CALLERS, descendants, walk
 from .rows import EdgeInfo, NodeInfo, RefInfo, allowed_confidence, check_depth, in_ids
 from .tree import get_node
@@ -52,6 +53,7 @@ def neighborhood(scope: RepoScope, node_id: str, depth: int = 1,
     id_list = sorted(ids)
 
     s, t, r = scope.session, scope.tenant_id, scope.repo_id
+    repeatable_read(s)  # một ảnh chụp cho mọi câu SELECT bên dưới
     nodes = s.scalars(select(Node).where(Node.tenant_id == t, Node.repo_id == r,
                                          in_ids(Node.id, id_list)).order_by(Node.id))
     edges = list(s.scalars(select(Edge).where(

@@ -7,7 +7,8 @@ services:
       POSTGRES_PASSWORD: explorer
       POSTGRES_DB: explorer
     ports:
-      - "5433:5432"  # 5432 trên máy đã có Postgres khác
+      # Chỉ mở trên máy này (mật khẩu mặc định); 5432 trên máy đã có Postgres khác.
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

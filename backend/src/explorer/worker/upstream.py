@@ -62,13 +62,20 @@ def check_upstream(repo: Repo) -> Upstream:
 Checker = Callable[[Repo], Upstream]
 
 
-class UpstreamCache:
-    """Kết quả `check_upstream` của từng repo trong bộ nhớ của tiến trình, giữ `ttl` giây.
-    Test thay `checker` để không gọi GitHub thật."""
+# Trần số repo giữ trong bộ đệm: mục hết hạn không tự biến mất nên không có trần thì bộ nhớ
+# tăng theo số repo từng được hỏi trong suốt đời tiến trình.
+MAX_ITEMS = 5_000
 
-    def __init__(self, checker: Checker = check_upstream, ttl: float = TTL_SECONDS) -> None:
+
+class UpstreamCache:
+    """Kết quả `check_upstream` của từng repo trong bộ nhớ của tiến trình, giữ `ttl` giây,
+    tối đa `max_items` repo. Test thay `checker` để không gọi GitHub thật."""
+
+    def __init__(self, checker: Checker = check_upstream, ttl: float = TTL_SECONDS,
+                 max_items: int = MAX_ITEMS) -> None:
         self.checker = checker
         self._ttl = ttl
+        self._max_items = max_items
         self._lock = threading.Lock()
         self._items: dict[uuid.UUID, tuple[float, Upstream]] = {}
 
@@ -81,7 +88,16 @@ class UpstreamCache:
         value = self.checker(repo)
         with self._lock:
             self._items[repo.id] = (now + self._ttl, value)
+            if len(self._items) > self._max_items:
+                self._prune(now)
         return value
+
+    def _prune(self, now: float) -> None:
+        """Bỏ mục hết hạn; vẫn quá trần thì bỏ các mục hết hạn sớm nhất. Gọi khi giữ khoá."""
+        self._items = {k: v for k, v in self._items.items() if v[0] > now}
+        if len(self._items) > self._max_items:
+            keep = sorted(self._items.items(), key=lambda kv: kv[1][0])[-self._max_items:]
+            self._items = dict(keep)
 
     def forget(self, repo_id: uuid.UUID) -> None:
         with self._lock:

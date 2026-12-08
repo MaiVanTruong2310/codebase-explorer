@@ -314,11 +314,14 @@ def confirm_device_change(db: Session, user: User, code: str, *,
 
 
 def disable(db: Session, user_id: uuid.UUID) -> bool:
-    """Xoá secret và mã khôi phục. False nếu MFA vốn không bật."""
+    """Xoá secret và mã khôi phục. False nếu MFA vốn không bật: kể cả khi chỉ có bản ghi
+    đang thiết lập dở (chưa xác nhận mã, `enabled_at` trống), để người gọi không thu hồi phiên
+    hay ghi nhật ký "đã gỡ MFA" cho một MFA chưa từng bật."""
     db.execute(delete(MfaRecoveryCode).where(MfaRecoveryCode.user_id == user_id))
-    removed = db.execute(delete(UserMfa).where(UserMfa.user_id == user_id))
+    removed = db.execute(delete(UserMfa).where(UserMfa.user_id == user_id)
+                         .returning(UserMfa.enabled_at)).scalars().all()
     db.execute(delete(MfaChallenge).where(MfaChallenge.user_id == user_id))
-    return bool(removed.rowcount)  # type: ignore[attr-defined]
+    return any(enabled_at is not None for enabled_at in removed)
 
 
 # --- Mã khôi phục ---
