@@ -182,3 +182,4 @@ class GoFile:
     type_refs: list[TName] = field(default_factory=list)  # `pkg.T` được nhắc trong file
     refs: list[GoRef] = field(default_factory=list)
     generated: bool = False  # có dòng `// Code generated ... DO NOT EDIT.` trước `package`
+    build: str = ""  # biểu thức của dòng `//go:build` trước `package`, rỗng nếu không có

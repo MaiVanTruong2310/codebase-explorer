@@ -1,8 +1,10 @@
 # Go (plan)
 
-Trạng thái: **G0–G10 đã duyệt theo đề xuất (08/12/2026)**. Giai đoạn 0 xong (trừ tập kiểm tra);
-**giai đoạn 1 và 2 đã có code** (xem "Kết quả giai đoạn 1" và "Kết quả giai đoạn 2"). Còn chờ
-nguồn độc lập đề cử tập kiểm tra; đã đo thời gian trên terraform, chưa đo bộ nhớ.
+Trạng thái: **G0–G10 đã duyệt theo đề xuất (08/12/2026)**. Giai đoạn 0, 1, 2 xong (xem "Kết
+quả giai đoạn 1" và "Kết quả giai đoạn 2"). Tập kiểm tra đã chọn và chấm lần 1 ở
+`docs/benchmarks/go-testset.md`: theo yêu cầu của người dùng, Claude chọn repo bằng quy tắc trên
+metadata thay cho nguồn độc lập, và Claude gán nhãn. Đã đo thời gian trên terraform, chưa đo bộ
+nhớ.
 Ngày viết: 08/12/2026.
 
 Mục tiêu: thêm họ ngôn ngữ `go`. Họ này nhận `.go`, cài `Language` trong
@@ -333,7 +335,9 @@ Repo `hashicorp/terraform` commit `05569c58bd89` (clone nông): 2.087 file `.go`
 ### Chưa làm
 
 - Đo bộ nhớ đỉnh trên repo lớn.
-- Chấm tập kiểm tra (chờ nguồn độc lập đề cử).
+- ~~Sửa ba lỗi tìm thấy khi chấm tập kiểm tra~~: đã sửa (gọi hàm generic có đối số kiểu,
+  `//go:build` khi chọn bản theo hệ điều hành, thành viên qua field nhúng ngoài repo;
+  `pipeline_version` 23) và chấm lần hai, xem `docs/benchmarks/go-testset.md`.
 - Giai đoạn 3: type khai báo trong thân hàm, suy tham số kiểu, closure gán cho biến cục bộ,
   tô màu Go ở frontend.
 
