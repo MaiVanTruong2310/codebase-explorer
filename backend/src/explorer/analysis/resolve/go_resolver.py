@@ -14,7 +14,8 @@ Thứ tự resolve một lời gọi:
    Kiểu là interface: cạnh tới method khai báo trong interface. Không đoán theo tên khi không
    biết kiểu receiver (G8, `reason = "unknown_receiver"`).
 4. Một tên có nhiều định nghĩa trong cùng package (file theo hệ điều hành, build tag) thì lời
-   gọi trỏ tới mọi bản, `via = "build_variant"` (G4).
+   gọi trỏ tới mọi bản, `via = "build_variant"` (G4). File gọi có hậu tố hệ điều hành
+   (`_linux.go`) thì chỉ giữ bản cùng hệ điều hành và bản không hậu tố (`narrow_variants`).
 
 `via` theo danh sách chung (`confidence.py`): `scope`, `import`, `self` (receiver của method
 đang xét) là high; `annotation` (kiểu khai báo của tham số, biến, field), `assigned` (kiểu suy
@@ -53,6 +54,7 @@ from ..parsing.go.model import (
     TypeExpr,
 )
 from .call_resolver import EXTERNAL, RESOLVED, UNRESOLVED, Resolution
+from .go_library import ELEM_OF_ARG, SAME_AS_ARG, generic_result
 from .go_modules import GoModules
 
 UNKNOWN_RECEIVER = "unknown_receiver"
@@ -73,6 +75,26 @@ BUILTIN_TYPES = frozenset({
     "any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32",
     "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8",
     "uint16", "uint32", "uint64", "uintptr"})
+# Interface ngoài repo hay được nhúng vào interface của repo: tên method mà chúng yêu cầu.
+KNOWN_INTERFACES: dict[str, frozenset[str]] = {
+    "error": frozenset({"Error"}),
+    "fmt.Stringer": frozenset({"String"}),
+    "io.Reader": frozenset({"Read"}),
+    "io.Writer": frozenset({"Write"}),
+    "io.Closer": frozenset({"Close"}),
+    "io.ReadCloser": frozenset({"Read", "Close"}),
+    "io.WriteCloser": frozenset({"Write", "Close"}),
+    "io.ReadWriter": frozenset({"Read", "Write"}),
+    "io.ReadWriteCloser": frozenset({"Read", "Write", "Close"}),
+    "sort.Interface": frozenset({"Len", "Less", "Swap"}),
+    "net/http.Handler": frozenset({"ServeHTTP"}),
+    "encoding/json.Marshaler": frozenset({"MarshalJSON"}),
+    "encoding/json.Unmarshaler": frozenset({"UnmarshalJSON"}),
+}
+# GOOS trong hậu tố tên file (`x_linux.go`, `x_linux_amd64.go`, `x_windows_test.go`).
+GOOS = frozenset({
+    "aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js",
+    "linux", "nacl", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows", "zos"})
 _TEST_NAME = re.compile(r"^(Test|Benchmark|Fuzz|Example)([^a-z].*)?$")
 _MAX_DEPTH = 24
 
@@ -443,6 +465,15 @@ class GoResolver:
             return self._member_type(self.type_of(base, ctx, depth + 1), e.name)
         if k == E_CALL:
             base = e.base
+            generic = self._library_generic(base, ctx)
+            if generic is not None:
+                arg = self.type_of(e.args[0] if e.args else None, ctx, depth + 1)
+                if generic == SAME_AS_ARG:
+                    return arg
+                if generic == ELEM_OF_ARG:
+                    u = self.underlying(arg)
+                    return u.elem if isinstance(u, Slice) else None
+                return arg if isinstance(arg, FuncT) else None
             if base is not None and base.kind == E_NAME and self._local(ctx, base.name) is None:
                 if base.name in ("new", "make"):
                     return self.resolve_type(e.type, ctx.file, ctx.fn)
@@ -475,6 +506,19 @@ class GoResolver:
                 return u.value
             return _element(u)
         return None
+
+    def _library_generic(self, callee: Expr | None, ctx: _Ctx) -> str | None:
+        """`slices.Clone`, `sync.OnceValue`...: hàm generic của thư viện chuẩn có trong
+        `go_library.py`."""
+        if callee is None or callee.kind != E_SELECT or callee.base is None:
+            return None
+        base = callee.base
+        if base.kind != E_NAME or not self._is_package_name(base.name, ctx):
+            return None
+        imp = self.imports(ctx.file)[base.name]
+        if imp.pkg is not None or imp.internal:
+            return None
+        return generic_result(imp.path, callee.name)
 
     def _func_value(self, target: tuple[GoFile, GoFunc]) -> FuncT:
         f, fn = target
@@ -672,13 +716,136 @@ class GoResolver:
                 col: int = 0) -> Resolution:
         look = self.lookup(callee, _Ctx(f, call_scope, line, col))
         if look.targets:
-            ids = sorted({node_id(tf.rel_path, tfn.qualname) for tf, tfn in look.targets})
+            targets = narrow_variants(f.rel_path, look.targets)
+            ids = sorted({node_id(tf.rel_path, tfn.qualname) for tf, tfn in targets})
             if len(ids) == 1:
                 return Resolution(RESOLVED, look.via, ids[0], ids)
             return Resolution(RESOLVED, VIA_BUILD_VARIANT, ids[0], ids)
         if look.external:
             return Resolution(EXTERNAL, look.via, external_root=look.external)
         return Resolution(UNRESOLVED, look.via, reason=look.reason or UNKNOWN_NAME)
+
+    def resolve_reference(self, scope: GoFunc | None, f: GoFile, line: int, col: int,
+                          e: Expr) -> list[str]:
+        """Hàm hoặc method trong repo mà biểu thức ở vị trí giá trị trỏ tới (`f`, `pkg.F`,
+        `s.handle`). Field, biến và tên không phải hàm thì trả rỗng."""
+        ctx = _Ctx(f, scope, line, col)
+        targets: list[tuple[GoFile, GoFunc]] = []
+        if e.kind == E_NAME:
+            if self._local(ctx, e.name) is None:
+                targets = self._pkg_func(f, e.name)
+        elif e.kind == E_SELECT and e.base is not None:
+            base = e.base
+            if base.kind == E_NAME and self._is_package_name(base.name, ctx):
+                imp = self.imports(f)[base.name]
+                if imp.pkg is not None:
+                    targets = imp.pkg.funcs.get(e.name, [])
+            else:
+                info = None
+                if base.kind == E_NAME and self._local(ctx, base.name) is None \
+                        and self._pkg_var(f, base.name) is None:
+                    info = self._pkg_type(f, base.name)  # method expression `T.M`
+                if info is None:
+                    t = self.type_of(base, ctx)
+                    info = t.info if isinstance(t, Named) else None
+                if info is not None and self._field(info, e.name) is None:
+                    targets, _ = self.methods(info, e.name)
+        targets = narrow_variants(f.rel_path, targets)
+        return sorted({node_id(tf.rel_path, tfn.qualname) for tf, tfn in targets})
+
+    def method_set(self, info: TypeInfo) -> tuple[dict[str, list[tuple[GoFile, GoFunc]]],
+                                                   bool]:
+        """Method của một kiểu không phải interface, kể cả method được đẩy lên từ field nhúng
+        (bản ở độ sâu nhỏ nhất). Cờ thứ hai: có field nhúng ngoài repo, nên method set có thể
+        còn method không thấy được."""
+        out: dict[str, list[tuple[GoFile, GoFunc]]] = {}
+        seen: set[int] = set()
+        level = [info]
+        partial = False
+        for _ in range(_MAX_DEPTH):
+            found: dict[str, list[tuple[GoFile, GoFunc]]] = {}
+            nxt: list[TypeInfo] = []
+            for ti in level:
+                if id(ti) in seen:
+                    continue
+                seen.add(id(ti))
+                for name, ms in ti.methods.items():
+                    found.setdefault(name, []).extend(ms)
+                for f, decl in ti.decls:
+                    for m in decl.methods:
+                        found.setdefault(m.name, []).append((f, m))
+                nxt += self.embedded(ti)
+                partial = partial or bool(self.external_embeds(ti))
+            for name, ms in found.items():
+                out.setdefault(name, ms)
+            if not nxt:
+                break
+            level = nxt
+        return out, partial
+
+    def interface_methods(self, info: TypeInfo) -> dict[str, list[tuple[GoFile, GoFunc]]] | None:
+        """Method mà interface yêu cầu (kể cả từ interface nhúng). None nếu interface nhúng một
+        interface ngoài repo không có trong `KNOWN_INTERFACES`, hoặc không có method nào."""
+        out: dict[str, list[tuple[GoFile, GoFunc]]] = {}
+        seen: set[int] = set()
+        todo = [info]
+        while todo:
+            ti = todo.pop()
+            if id(ti) in seen:
+                continue
+            seen.add(id(ti))
+            for f, decl in ti.decls:
+                if decl.kind != "interface":
+                    return None
+                for m in decl.methods:
+                    out.setdefault(m.name, []).append((f, m))
+                for e in decl.embeds:
+                    t = self.resolve_type(e, f, None)
+                    if isinstance(t, Named):
+                        todo.append(t.info)
+                    elif isinstance(t, External) and t.name in KNOWN_INTERFACES:
+                        for name in KNOWN_INTERFACES[t.name]:
+                            out.setdefault(name, [])
+                    else:
+                        return None
+        return out or None
+
+    def implementations(self) -> list[tuple[str, str]]:
+        """Cạnh (method cài đặt, method của interface) cho mọi kiểu trong repo thoả mãn một
+        interface trong repo (G5). Thoả mãn: có đủ tên method mà interface yêu cầu, cùng số
+        tham số và số kết quả. Không so kiểu tham số. Kiểu có field nhúng ngoài repo chỉ được
+        tính khi mọi method yêu cầu đều thấy được."""
+        interfaces: list[tuple[TypeInfo, dict[str, list[tuple[GoFile, GoFunc]]]]] = []
+        concrete: list[TypeInfo] = []
+        for pkg in self.packages.values():
+            for info in pkg.types.values():
+                kind = info.kind
+                if kind == "interface":
+                    required = self.interface_methods(info)
+                    if required:
+                        interfaces.append((info, required))
+                elif kind in ("struct", "other"):
+                    concrete.append(info)
+        by_name: dict[str, list[tuple[TypeInfo, dict[str, list[tuple[GoFile, GoFunc]]]]]] = {}
+        for info in concrete:
+            ms, _ = self.method_set(info)
+            for name in ms:
+                by_name.setdefault(name, []).append((info, ms))
+        out: set[tuple[str, str]] = set()
+        for _, required in interfaces:
+            rarest = min(required, key=lambda n: len(by_name.get(n, [])))
+            for _, ms in by_name.get(rarest, []):
+                if not all(name in ms and _same_shape(ms[name][0][1], decls)
+                           for name, decls in required.items()):
+                    continue
+                for name, decls in required.items():
+                    for impl_file, impl in ms[name]:
+                        if impl.abstract:
+                            continue
+                        for iface_file, iface_m in decls:
+                            out.add((node_id(impl_file.rel_path, impl.qualname),
+                                     node_id(iface_file.rel_path, iface_m.qualname)))
+        return sorted(out)
 
     # --- cạnh khác ----------------------------------------------------------------------------
 
@@ -708,6 +875,36 @@ class GoResolver:
                 return True
             todo += self.embedded(ti)
         return False
+
+
+def file_goos(rel_path: str) -> str | None:
+    """GOOS trong hậu tố tên file theo quy ước của `go build`, None nếu không có."""
+    stem = rel_path.rsplit("/", 1)[-1].removesuffix(".go").removesuffix("_test")
+    parts = stem.split("_")[1:]
+    for part in parts[-2:]:
+        if part in GOOS:
+            return part
+    return None
+
+
+def narrow_variants(caller: str, targets: list[tuple[GoFile, GoFunc]]
+                    ) -> list[tuple[GoFile, GoFunc]]:
+    """Nhiều bản của cùng một tên (G4): file gọi có hậu tố hệ điều hành thì chỉ giữ các bản
+    cùng hệ điều hành và bản không có hậu tố, nếu còn ít nhất một bản."""
+    goos = file_goos(caller)
+    if goos is None or len(targets) < 2:
+        return targets
+    kept = [t for t in targets if file_goos(t[0].rel_path) in (goos, None)]
+    return kept or targets
+
+
+def _same_shape(impl: GoFunc, decls: list[tuple[GoFile, GoFunc]]) -> bool:
+    """Cùng số tham số và số kết quả với method của interface (interface ngoài repo trong
+    `KNOWN_INTERFACES` chỉ so tên)."""
+    if not decls:
+        return True
+    want = decls[0][1]
+    return len(impl.params) == len(want.params) and len(impl.results) == len(want.results)
 
 
 def _element(t: RType | None) -> RType | None:

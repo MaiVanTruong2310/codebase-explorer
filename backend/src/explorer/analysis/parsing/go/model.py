@@ -157,6 +157,17 @@ class GoCall:
 
 
 @dataclass(slots=True)
+class GoRef:
+    """Tên hàm hoặc method được dùng như giá trị (đối số, vế phải phép gán, `return`, phần tử
+    của composite literal, giá trị gửi vào channel): `http.HandleFunc("/", h.serve)`."""
+
+    scope: str | None
+    line: int
+    col: int
+    expr: Expr
+
+
+@dataclass(slots=True)
 class GoFile:
     rel_path: str
     package: str
@@ -169,3 +180,5 @@ class GoFile:
     vars: list[GoVar] = field(default_factory=list)
     calls: list[GoCall] = field(default_factory=list)
     type_refs: list[TName] = field(default_factory=list)  # `pkg.T` được nhắc trong file
+    refs: list[GoRef] = field(default_factory=list)
+    generated: bool = False  # có dòng `// Code generated ... DO NOT EDIT.` trước `package`

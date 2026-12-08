@@ -95,7 +95,10 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #     function, cài đặt tường minh...) giữa các namespace; dòng `#if` nằm trong chuỗi
 #     `@$"..."` nhiều dòng không còn bị coi là chỉ thị tiền xử lý.
 #   21: thêm họ ngôn ngữ Go (`.go`, `go.mod`). Đồ thị Python, Java, TS/JS, C# không đổi.
-PIPELINE_VERSION = "21"
+#   22: Go giai đoạn 2: OVERRIDES từ method cài đặt tới method của interface, REFERENCES, kiểu
+#     trả về của hàm generic thư viện chuẩn, `go:generated`, bản theo hệ điều hành của file gọi.
+#     Đồ thị các ngôn ngữ khác không đổi.
+PIPELINE_VERSION = "22"
 
 PYTHON = "python"
 JAVA = "java"

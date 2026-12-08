@@ -56,8 +56,10 @@ DEAD_CODE_LIMITATIONS = (
      "điểm vào ở mọi class, kể cả class không kế thừa `React.Component`."),
     ("Go: hàm và method viết hoa của package thư viện (không phải `main`, không dưới "
      "`internal/`) có thể được gọi từ ngoài repo nên không được xét; method trùng tên method "
-     "của interface thư viện chuẩn (`String`, `Error`, `ServeHTTP`...) cũng vậy. Method chỉ "
-     "được gọi qua interface trong repo chưa được nối (giai đoạn 2), nên có thể bị liệt kê."),
+     "của interface thư viện chuẩn (`String`, `Error`, `ServeHTTP`...) và code sinh ra "
+     "(`// Code generated ... DO NOT EDIT.`) cũng vậy. Method cài đặt interface trong repo "
+     "được nhận ra bằng tên, số tham số và số kết quả; method chỉ thoả mãn interface của thư "
+     "viện ngoài (ngoài danh sách thư viện chuẩn ở trên) vẫn có thể bị liệt kê."),
 )
 
 # Decorator biến method thành thuộc tính hoặc khai báo: được dùng mà không có lời gọi.

@@ -11,6 +11,13 @@ CALLS, INHERITS, IMPORTS, USES_FIXTURE.
   mức medium.
 - INHERITS: struct nhúng struct, interface nhúng interface (G6), khi kiểu được nhúng nằm trong
   repo.
+- OVERRIDES (G5, giai đoạn 2): method cài đặt -> method của interface trong repo mà kiểu thoả
+  mãn (so tên, số tham số, số kết quả; xem `GoResolver.implementations`). `impact` và `trace`
+  đi qua cạnh này như với Java, C#, TS, nên lời gọi qua interface tới được bản cài đặt.
+- REFERENCES (giai đoạn 2): hàm hoặc method dùng như giá trị ở đối số, vế phải phép gán,
+  `return`, phần tử composite literal, giá trị gửi vào channel (`mux.HandleFunc("/", h.serve)`).
+- File có dòng `// Code generated ... DO NOT EDIT.` (G9): mọi node trong file có decorator giả
+  `go:generated`, nên dead code không báo code sinh ra.
 - IMPORTS: file -> file định nghĩa hàm hoặc kiểu của package khác mà file dùng thật (G7), không
   tạo cạnh tới mọi file của package được import.
 - Test (file `_test.go`): `TestXxx`, `BenchmarkXxx`, `FuzzXxx`, `ExampleXxx`, và method `TestXxx`
@@ -28,7 +35,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from ..graph import CALLS, IMPORTS, INHERITS, USES_FIXTURE, GraphBuilder, Node
+from ..graph import (
+    CALLS,
+    IMPORTS,
+    INHERITS,
+    OVERRIDES,
+    REFERENCES,
+    USES_FIXTURE,
+    GraphBuilder,
+    Node,
+)
 from ..kinds import CLASS, FUNCTION, METHOD
 from ..parsing.go import EXTENSIONS, GO, GoFile, new_parser, parse_file
 from ..parsing.go.model import GoFunc
@@ -42,6 +58,7 @@ GO_INIT = "go:init"
 GO_EXPORTED = "go:exported"
 GO_INTERFACE = "go:interface"
 GO_ABSTRACT = "go:abstract"
+GO_GENERATED = "go:generated"
 
 # Method mà thư viện chuẩn gọi qua interface (fmt.Stringer, error, http.Handler, json,
 # sort.Interface, heap, io, sql...): kiểu cài đặt chúng thường không có lời gọi trực tiếp.
@@ -101,6 +118,12 @@ def add_go_graph(b: GraphBuilder, files: list[GoFile], modules: GoModules) -> No
                 target_file = target.split("::", 1)[0]
                 if target_file.rpartition("/")[0] != pkg_dir:
                     imported.add(target_file)
+        for ref in f.refs:
+            scope = funcs.get(ref.scope) if ref.scope else None
+            source = node_id(f.rel_path, ref.scope) if ref.scope else f.rel_path
+            for target in resolver.resolve_reference(scope, f, ref.line, ref.col, ref.expr):
+                if target != source:
+                    b.edge(source, target, REFERENCES, None, ref.line)
         imported |= resolver.type_ref_files(f)
         for target_file in sorted(imported - {f.rel_path}):
             b.edge(f.rel_path, target_file, IMPORTS)
@@ -111,6 +134,8 @@ def add_go_graph(b: GraphBuilder, files: list[GoFile], modules: GoModules) -> No
                 for parent in parents:
                     for target in parent.node_ids():
                         b.edge(node_id(tf.rel_path, decl.name), target, INHERITS)
+    for impl, iface in resolver.implementations():
+        b.edge(impl, iface, OVERRIDES)
     _add_fixtures(b, files, resolver, tests)
 
 
@@ -120,14 +145,15 @@ def _add_nodes(b: GraphBuilder, f: GoFile, resolver: GoResolver,
     pkg = resolver.package_of(f)
     library = f.package != "main" and "internal" not in f.rel_path.split("/")[:-1]
     declared = {t.name for t in f.types}
+    generated = [GO_GENERATED] if f.generated else []
     for t in f.types:
         tid = node_id(f.rel_path, t.name)
         b.add_node(Node(tid, CLASS, t.name, f.rel_path, f.rel_path, qualname=t.name,
-                        line=t.line, end_line=t.end_line))
+                        line=t.line, end_line=t.end_line, decorators=list(generated)))
         for m in t.methods:
             b.add_node(Node(node_id(f.rel_path, m.qualname), METHOD, m.name, f.rel_path, tid,
                             qualname=m.qualname, line=m.line, end_line=m.end_line,
-                            decorators=[GO_ABSTRACT]))
+                            decorators=[GO_ABSTRACT, *generated]))
     for fn in f.funcs:
         nid = node_id(f.rel_path, fn.qualname)
         parent = f.rel_path
@@ -138,7 +164,8 @@ def _add_nodes(b: GraphBuilder, f: GoFile, resolver: GoResolver,
             tests.setdefault(pkg.key[0], []).append(nid)
         b.add_node(Node(nid, METHOD if fn.receiver else FUNCTION, fn.name, f.rel_path, parent,
                         qualname=fn.qualname, line=fn.line, end_line=fn.end_line,
-                        decorators=_entries(f, fn, library and not f.is_test_file),
+                        decorators=[*_entries(f, fn, library and not f.is_test_file),
+                                    *generated],
                         is_test=is_test))
 
 
