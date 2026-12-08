@@ -24,7 +24,7 @@ from ..billing.period import expire_if_due
 from ..core.plans import PlanLimits
 from ..store.models import User
 from ..tenancy import TenantContext
-from .oauth_store import resolve_access
+from .oauth_store import family_expired, resolve_access, revoke_family, touch_access
 
 
 class McpAuthError(Exception):
@@ -46,7 +46,8 @@ class McpPrincipal:
 
 
 def authenticate(db: Session, token: str) -> McpPrincipal:
-    row = resolve_access(db, token)
+    t = now()
+    row = resolve_access(db, token, t)
     if row is None:
         raise McpAuthError("token không hợp lệ hoặc đã hết hạn")
     user = db.get(User, row.user_id)
@@ -55,14 +56,21 @@ def authenticate(db: Session, token: str) -> McpPrincipal:
     current = active_membership(db, row.tenant_id, row.user_id)
     if current is None:
         raise McpAuthError("không còn quyền trong workspace này")
-    t = now()
     try:
-        # Phiên web (`AuthSession`) không có ở đây: hạn phiên theo chính sách công ty không áp
-        # cho token, token có hạn riêng ngắn hơn (mcp_access_token_minutes).
+        # Phiên web (`AuthSession`) không có ở đây nên hạn phiên của công ty kiểm riêng ngay
+        # dưới, theo tuổi của họ token.
         enforce_workspace_access(db, current.tenant, user, None, t)
     except HTTPException as exc:
         raise McpAuthError(str(exc.detail)) from exc
-    if expire_if_due(db, current.tenant, t):
+    if family_expired(db, user, row, t):
+        # Công ty vừa siết `session_max_hours`: token đã cấp hết hiệu lực ngay như phiên web.
+        revoke_family(db, row.family_id, t)
+        db.commit()
+        raise McpAuthError("kết nối đã quá thời hạn phiên của công ty")
+    # Chỉ ghi lần dùng cuối khi đã qua mọi kiểm tra.
+    expired = expire_if_due(db, current.tenant, t)
+    touched = touch_access(row, t)
+    if expired or touched:
         db.commit()
     return McpPrincipal(context=TenantContext.of(current.membership),
                         plan=limits_for(db, current.tenant),

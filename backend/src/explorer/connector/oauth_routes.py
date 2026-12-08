@@ -74,9 +74,12 @@ def _oauth_error(exc: OAuthError) -> JSONResponse:
 async def _read_form(request: Request) -> dict[str, str]:
     if not request.headers.get("content-type", "").lower().startswith(FORM_TYPE):
         raise OAuthError("invalid_request", f"Content-Type phải là {FORM_TYPE}")
-    body = await request.body()
-    if len(body) > MAX_FORM_BYTES:
-        raise OAuthError("invalid_request", "request quá lớn")
+    # Đọc theo từng đoạn và dừng ngay khi vượt giới hạn, không gom cả thân vào RAM trước.
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_FORM_BYTES:
+            raise OAuthError("invalid_request", "request quá lớn")
     form: dict[str, str] = {}
     for key, value in parse_qsl(body.decode("utf-8", "replace"), keep_blank_values=True):
         if key in form:  # RFC 6749 mục 3.1: không được lặp tham số

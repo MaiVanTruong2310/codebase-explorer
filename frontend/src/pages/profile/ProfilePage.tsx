@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter, useSearchParams } from "../../app/router";
@@ -47,7 +47,9 @@ import {
   isWorkspaceManager,
   useAuthStore,
 } from "../../features/auth/authStore";
-import { apiErrorMessage, authApi, authErrorMessage } from "../../features/auth/remoteAuth";
+import {
+  MCP_GRANTS_KEY, apiErrorMessage, authApi, authErrorMessage,
+} from "../../features/auth/remoteAuth";
 import { type ThemePreference, useThemeStore } from "../../features/auth/themeStore";
 import { api } from "../../api/client";
 import { formatDate, periodInfo } from "../../features/billing/planPeriod";
@@ -124,6 +126,7 @@ async function copyToClipboard(text: string, label: string) {
 /** `embedded`: hiển thị bên trong console (không header/footer của trang giới thiệu). */
 export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const { navigate } = useRouter();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -322,6 +325,8 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
+        // Đổi mật khẩu thu hồi mọi kết nối MCP ở backend.
+        void queryClient.invalidateQueries({ queryKey: MCP_GRANTS_KEY });
         toast.success("Đã đổi mật khẩu thành công.", "Các thiết bị khác đã bị đăng xuất.");
       })
       .catch((e: unknown) => {
@@ -572,7 +577,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                   <div className="ce-field">
                     <span className="ce-label">Địa chỉ workspace</span>
                     <div className="ce-profile-readonly-box">@{session.tenantSlug}</div>
-                    <p className="ce-field-hint">Cố định sau khi tạo, dùng trong URL và cấu hình MCP.</p>
+                    <p className="ce-field-hint">Cố định sau khi tạo, dùng trong URL.</p>
                   </div>
                 </div>
                 {isAdmin ? (

@@ -4,10 +4,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../..
 import { InfoIcon } from "../../components/ui/Icons";
 import { PlannedTag } from "../../components/ui/PlannedTag";
 import { toast } from "../../components/ui/Toast";
-import { type McpGrant, authApi } from "../auth/remoteAuth";
+import { MCP_GRANTS_KEY as GRANTS_KEY, type McpGrant, authApi } from "../auth/remoteAuth";
 import { McpConnectStepsCard, McpServerUrlCard, McpToolsCard } from "../mcp/McpConnect";
-
-const GRANTS_KEY = ["me", "mcp-tokens"] as const;
 
 function when(value: string | null): string {
   return value ? new Date(value).toLocaleString("vi-VN") : "chưa dùng";
@@ -99,7 +97,12 @@ export function McpConnectTab() {
           <ul className="site-stack site-stack--sm">
             <li>
               Bị gỡ khỏi workspace hoặc tài khoản bị khoá thì kết nối mất quyền ngay ở lần gọi
-              tiếp theo. Đổi mật khẩu hoặc đăng xuất mọi thiết bị cũng thu hồi mọi kết nối.
+              tiếp theo.
+            </li>
+            <li>
+              Đổi hoặc đặt lại mật khẩu, bật hoặc đổi thiết bị xác thực 2 lớp sẽ thu hồi mọi
+              kết nối. Đăng xuất khỏi trình duyệt <strong>không</strong> thu hồi kết nối MCP: muốn
+              cắt một kết nối, bấm "Thu hồi" ở thẻ kết nối phía trên.
             </li>
             <li>Token truy cập hết hạn sau 1 giờ; Claude tự gia hạn khi bạn còn dùng.</li>
             <li>

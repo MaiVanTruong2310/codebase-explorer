@@ -553,6 +553,7 @@ CE_SQS_QUEUE_URL=<url hàng đợi>`,
         paragraphs: [
           "Địa chỉ MCP server là /api/mcp trên cùng domain với ứng dụng (Streamable HTTP). Claude đăng nhập bằng OAuth 2.0: tự đăng ký client, mở trang đồng ý để bạn chọn workspace, rồi nhận token có PKCE và refresh token xoay vòng. Không cần tạo token bằng tay. Cách kết nối từng bước nằm ở cuối trang.",
           "Mỗi lần gọi tool, máy chủ kiểm lại bạn còn trong workspace, tài khoản còn hoạt động, gói dịch vụ và quyền xem từng repo. Tool chỉ trả tên, đường dẫn, số dòng và cạnh gọi; không trả mã nguồn hay docstring.",
+          "Xem và thu hồi từng kết nối ở Tài khoản → Kết nối MCP. Đổi hoặc đặt lại mật khẩu, bật hoặc đổi thiết bị xác thực 2 lớp cũng thu hồi mọi kết nối; đăng xuất khỏi trình duyệt thì không.",
         ],
         bullets: [
           "list_repos: các repo bạn xem được trong workspace đã chọn.",
@@ -566,7 +567,7 @@ CE_SQS_QUEUE_URL=<url hàng đợi>`,
         heading: "4. Sắp có cho MCP",
         planned: true,
         paragraphs: [
-          "Các tool impact, tests-for, trace, dead-code và architecture qua MCP (scope read:impact); trang xem và thu hồi từng kết nối; token cá nhân cho ứng dụng không hỗ trợ đăng nhập OAuth.",
+          "Các tool impact, tests-for, trace, dead-code và architecture qua MCP (scope read:impact); token cá nhân cho ứng dụng không hỗ trợ đăng nhập OAuth.",
         ],
       },
     ],

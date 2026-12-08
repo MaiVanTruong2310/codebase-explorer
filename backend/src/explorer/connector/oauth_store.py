@@ -20,7 +20,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
@@ -71,8 +71,18 @@ class TokenPair:
 # ---- client -------------------------------------------------------------------------------
 
 
-def _is_loopback(uri: str) -> bool:
-    parts = urlsplit(uri)
+def _split(uri: str) -> SplitResult | None:
+    """`urlsplit` mà URI sai cú pháp (như `http://[bad]`, cổng không phải số) thành None thay
+    vì ném ValueError (thành lỗi 500)."""
+    try:
+        parts = urlsplit(uri)
+        parts.port  # noqa: B018 — đọc để kiểm cổng hợp lệ, cổng sai ném ValueError
+    except ValueError:
+        return None
+    return parts
+
+
+def _is_loopback(parts: SplitResult) -> bool:
     return parts.scheme == "http" and (parts.hostname or "") in LOOPBACK_HOSTS
 
 
@@ -81,28 +91,26 @@ def valid_redirect_uri(uri: str) -> bool:
     Không có fragment (RFC 6749 mục 3.1.2)."""
     if not uri or len(uri) > MAX_URI_LENGTH:
         return False
-    parts = urlsplit(uri)
-    if parts.fragment or not parts.hostname:
+    parts = _split(uri)
+    if parts is None or parts.fragment or not parts.hostname:
         return False
-    return parts.scheme == "https" or _is_loopback(uri)
+    return parts.scheme == "https" or _is_loopback(parts)
 
 
 def redirect_allowed(registered: list[str], given: str) -> bool:
     """Khớp chính xác, riêng loopback thì bỏ qua cổng (Claude Code dùng cổng tạm thay đổi
     theo phiên, RFC 8252 mục 7.3). `localhost` và `127.0.0.1` khớp như nhau theo cách Claude Code
     khai báo cả hai."""
-    if urlsplit(given).fragment:
+    g = _split(given)
+    if g is None or g.fragment:
         return False  # RFC 6749 mục 3.1.2: redirect URI không có fragment
     if given in registered:
         return True
-    if not _is_loopback(given):
+    if not _is_loopback(g):
         return False
-    g = urlsplit(given)
     for uri in registered:
-        if not _is_loopback(uri):
-            continue
-        r = urlsplit(uri)
-        if r.path == g.path and r.query == g.query:
+        r = _split(uri)
+        if r is not None and _is_loopback(r) and r.path == g.path and r.query == g.query:
             return True
     return False
 
@@ -232,8 +240,12 @@ def exchange_code(db: Session, *, client_id: str, code: str, redirect_uri: str |
     t = now()
     row = db.scalar(select(OAuthCode).where(OAuthCode.code_hash == hash_token(code or ""))
                     .with_for_update())
-    if (row is None or row.client_id != client_id or row.used_at is not None
-            or row.expires_at <= t):
+    if row is not None and row.client_id == client_id and row.used_at is not None:
+        # Mã bị dùng lại: có thể đã lộ, thu hồi họ token đã cấp từ nó (RFC 6749 mục 4.1.2).
+        if row.family_id is not None:
+            revoke_family(db, row.family_id, t)
+        raise OAuthError("invalid_grant", "mã uỷ quyền không hợp lệ hoặc đã hết hạn")
+    if row is None or row.client_id != client_id or row.expires_at <= t:
         raise OAuthError("invalid_grant", "mã uỷ quyền không hợp lệ hoặc đã hết hạn")
     # Đánh dấu đã dùng trước khi kiểm tiếp, để mã bị đoán hay bị lộ không thử lại được.
     row.used_at = t
@@ -249,8 +261,9 @@ def exchange_code(db: Session, *, client_id: str, code: str, redirect_uri: str |
         db.flush()
         raise OAuthError("invalid_grant", "tài khoản không còn dùng được workspace này")
     _touch_client(db, client_id, t)
+    row.family_id = uuid.uuid4()
     return _issue(db, client_id=client_id, user=user, tenant_id=row.tenant_id,
-                  scope=row.scope, family_id=None, family_start=t, at=t)
+                  scope=row.scope, family_id=row.family_id, family_start=t, at=t)
 
 
 def refresh(db: Session, *, client_id: str, refresh_token: str,
@@ -303,17 +316,27 @@ def revoke_token(db: Session, token: str) -> None:
         revoke_family(db, row.family_id, now())
 
 
-def resolve_access(db: Session, token: str) -> McpToken | None:
-    """Access token còn hạn, chưa thu hồi; None nếu không."""
-    t = now()
-    row = db.scalar(select(McpToken).where(McpToken.access_hash == hash_token(token),
-                                           McpToken.revoked_at.is_(None),
-                                           McpToken.access_expires_at > t))
-    if row is not None and (row.last_used_at is None
-                            or t - row.last_used_at > timedelta(minutes=5)):
-        row.last_used_at = t  # ghi thưa để không ghi DB ở mọi lần gọi tool
-        db.commit()
-    return row
+def resolve_access(db: Session, token: str, at: datetime) -> McpToken | None:
+    """Access token còn hạn, chưa thu hồi; None nếu không. Không ghi gì: `last_used_at` chỉ
+    cập nhật sau khi người gọi đã qua mọi kiểm tra quyền (`touch_access`)."""
+    return db.scalar(select(McpToken).where(McpToken.access_hash == hash_token(token),
+                                            McpToken.revoked_at.is_(None),
+                                            McpToken.access_expires_at > at))
+
+
+def touch_access(row: McpToken, at: datetime) -> bool:
+    """Ghi `last_used_at` thưa (5 phút một lần) để không ghi DB ở mọi lần gọi tool. True nếu
+    có thay đổi cần commit."""
+    if row.last_used_at is not None and at - row.last_used_at <= timedelta(minutes=5):
+        return False
+    row.last_used_at = at
+    return True
+
+
+def family_expired(db: Session, user: User, row: McpToken, at: datetime) -> bool:
+    """Họ token đã sống quá `session_max_hours` hiện hành của công ty chưa. Kiểm ở mỗi lần gọi
+    tool, để siết chính sách thì access token đã cấp cũng hết hiệu lực ngay, không đợi refresh."""
+    return _deadline(db, user, row.tenant_id, row.family_created_at, at) <= at
 
 
 @dataclass(frozen=True)
@@ -347,14 +370,17 @@ def list_grants(db: Session, user_id: uuid.UUID, at: datetime) -> list[Grant]:
 
 
 def revoke_user_family(db: Session, user_id: uuid.UUID, family_id: uuid.UUID,
-                       at: datetime) -> bool:
-    """Thu hồi một họ token của chính người dùng; False nếu không có họ nào như vậy."""
-    owned = db.scalar(select(McpToken.id).where(McpToken.family_id == family_id,
-                                                McpToken.user_id == user_id).limit(1))
-    if owned is None:
-        return False
+                       at: datetime) -> uuid.UUID | None:
+    """Thu hồi một họ token còn hiệu lực của chính người dùng, trả workspace của họ token đó
+    (để ghi audit đúng workspace). None nếu không có, hoặc họ đó đã thu hồi rồi."""
+    tenant_id = db.scalar(select(McpToken.tenant_id).where(McpToken.family_id == family_id,
+                                                           McpToken.user_id == user_id,
+                                                           McpToken.revoked_at.is_(None))
+                          .limit(1))
+    if tenant_id is None:
+        return None
     revoke_family(db, family_id, at)
-    return True
+    return tenant_id
 
 
 STALE_CLIENT_DAYS = 90
