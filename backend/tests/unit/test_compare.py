@@ -4,21 +4,32 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 from explorer.analysis import analyze
 from explorer.analysis.compare import (
+    MAX_CHANGED,
     MAX_DEPTH,
+    MAX_IMPACTED,
     compare,
     diff_nodes,
+    empty_comparison,
     impacted_by,
     nodes_in_ranges,
     parse_unified_diff,
 )
 from explorer.analysis.graph import Graph
-from explorer.worker.commit_compare import CompareError, compare_local, resolve_local
+from explorer.worker.commit_compare import (
+    CompareError,
+    compare_local,
+    export_local,
+    resolve_local,
+)
+from explorer.worker.compare_guard import CompareBusyError, CompareGuard
 
 BASE = {
     "app/__init__.py": "",
@@ -200,3 +211,107 @@ def test_resolve_local_rejects_bad_input(tmp_path: Path) -> None:
         resolve_local(repo, "--output=/tmp/x")
     with pytest.raises(CompareError):
         resolve_local(repo, "khong-ton-tai")
+
+
+def test_impacted_tests_counted_beyond_the_listing_cap(tmp_path: Path) -> None:
+    """Bài test nằm xa nhất nên bị cắt khỏi danh sách đầu tiên, nhưng vẫn phải được đếm."""
+    callers = "".join(f"def c{i}():\n    return core()\n\n\n" for i in range(MAX_IMPACTED + 20))
+    files = {
+        "app/core.py": "def core():\n    return 1\n",
+        "app/many.py": "from .core import core\n\n\n" + callers,
+        "tests/test_many.py": "from app.many import c0\n\n\ndef test_c0():\n    assert c0() == 1\n",
+    }
+    base = graph_of(tmp_path / "b", files)
+    files["app/core.py"] = "def core():\n    return 2\n"
+    result = compare(base, graph_of(tmp_path / "h", files))
+    assert result.truncated and len(result.impacted) == MAX_IMPACTED
+    assert result.counts["impacted"] > MAX_IMPACTED
+    assert result.counts["impacted_tests"] == 1
+
+
+def test_file_with_only_an_added_function_is_not_module_level(
+        tmp_path: Path, base_graph: Graph) -> None:
+    extra = "\n\ndef extra():\n    return 3\n"
+    added = head_of(tmp_path, app__core_py=BASE["app/core.py"] + extra)
+    assert compare(base_graph, added).counts["module_level_files"] == 0
+
+
+def test_changed_list_is_capped_but_counts_are_not(tmp_path: Path) -> None:
+    n = MAX_CHANGED + 10
+    base = graph_of(tmp_path / "b", {"a.py": "def keep():\n    return 0\n"})
+    body = "".join(f"def n{i}():\n    return {i}\n\n\n" for i in range(n))
+    head = graph_of(tmp_path / "h", {"a.py": "def keep():\n    return 0\n\n\n" + body})
+    result = compare(base, head)
+    assert result.changed_truncated and len(result.changed) == MAX_CHANGED
+    assert result.counts["added"] == n
+    assert all(c.kind != "file" for c in result.changed)  # hàm được giữ trước file
+
+
+def test_empty_comparison_has_all_counts() -> None:
+    r = empty_comparison(3)
+    assert r.depth == 3 and r.changed == [] and set(r.counts) >= {"added", "impacted_tests"}
+
+
+def test_parse_unified_diff_ignores_removed_lines_that_look_like_headers() -> None:
+    diff = (
+        "--- a/db/schema.sql\n+++ b/db/schema.sql\n@@ -3,2 +3,1 @@\n"
+        "--- ghi chú SQL bị xoá\n-DROP TABLE x;\n+SELECT 1;\n"
+        "@@ -20 +19 @@\n-old\n+new\n"
+        "--- a/app/core.py\n+++ b/app/core.py\n@@ -1 +1 @@\n-a\n+b\n"
+    )
+    assert parse_unified_diff(diff) == {"db/schema.sql": [(3, 4), (20, 20)],
+                                         "app/core.py": [(1, 1)]}
+
+
+def test_export_local_rejects_non_sha(tmp_path: Path) -> None:
+    with pytest.raises(CompareError):
+        export_local(tmp_path, "--exec=calc", tmp_path)
+
+
+def test_compare_guard_limits_per_tenant_and_globally() -> None:
+    guard = CompareGuard(slots=2, per_tenant=1)
+    with guard.slot("a"):
+        with pytest.raises(CompareBusyError), guard.slot("a"):
+            pass
+        # Hết 2 slot toàn máy chủ.
+        with guard.slot("b"), pytest.raises(CompareBusyError), guard.slot("c"):
+            pass
+    with guard.slot("a"):  # đã nhả
+        pass
+
+
+def test_compare_guard_cache_expires_and_is_bounded() -> None:
+    guard = CompareGuard(ttl=0.05, max_items=2)
+    for i in range(3):
+        guard.put(i, {"v": i})
+    assert guard.get(0) is None and guard.get(2) == {"v": 2}
+    time.sleep(0.08)
+    assert guard.get(2) is None
+
+
+def test_compare_guard_single_flight_runs_once() -> None:
+    guard = CompareGuard()
+    runs: list[int] = []
+
+    def work() -> None:
+        with guard.single_flight("k"):
+            if guard.get("k") is None:
+                runs.append(1)
+                time.sleep(0.1)
+                guard.put("k", {})
+
+    threads = [threading.Thread(target=work) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert runs == [1]
+
+
+def test_compare_github_same_sha_does_not_download() -> None:
+    from explorer.worker.commit_compare import compare_github
+
+    sha = "c" * 40
+    # URL không hợp lệ: nếu có tải thì ném lỗi; trùng SHA phải trả kết quả rỗng ngay.
+    result = compare_github("not-a-url", sha, sha)
+    assert result.changed == [] and result.counts["impacted"] == 0

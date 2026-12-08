@@ -46,6 +46,7 @@ class CompareOut(BaseModel):
     head: str
     counts: dict[str, int]
     truncated: bool
+    changed_truncated: bool = False
     depth: int
     changed: list[ChangedNodeOut]
     impacted: list[ImpactedNodeOut]

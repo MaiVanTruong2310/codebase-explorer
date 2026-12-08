@@ -47,6 +47,8 @@ DEFAULT_DEPTH = 5
 MAX_DEPTH = 10
 # Trần số node ảnh hưởng trả về: một thay đổi ở hàm tiện ích có thể chạm hàng nghìn node.
 MAX_IMPACTED = 500
+# Trần số node đổi trả về (hàm, class trước, file sau); số đếm vẫn tính trên toàn bộ.
+MAX_CHANGED = 2000
 
 LIMITATIONS: tuple[str, ...] = (
     ("Ước lượng tĩnh theo đồ thị lời gọi: thiếu lời gọi động (callback, tham số hàm) và lời "
@@ -59,7 +61,7 @@ LIMITATIONS: tuple[str, ...] = (
 )
 
 _DEFS = frozenset({CLASS, FUNCTION, METHOD})
-_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
+_HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +95,7 @@ class Comparison:
     truncated: bool  # có hơn MAX_IMPACTED node ảnh hưởng; chỉ trả phần gần nhất
     depth: int
     limitations: tuple[str, ...] = field(default=LIMITATIONS)
+    changed_truncated: bool = False  # có hơn MAX_CHANGED node đổi; `changed` chỉ là một phần
 
 
 # ---- so node ------------------------------------------------------------------------------
@@ -195,9 +198,26 @@ def compare(base: Graph, head: Graph, depth: int = DEFAULT_DEPTH,
         counts[c.change] += 1
     files_only = _module_level_files(changed, head_nodes)
     counts["impacted"] = len(near)
-    counts["impacted_tests"] = sum(1 for i in items if i.is_test)
+    # Đếm trên toàn bộ vùng ảnh hưởng, không chỉ phần được liệt kê: bài test thường nằm xa nhất
+    # nên là thứ bị cắt đầu tiên.
+    counts["impacted_tests"] = sum(
+        1 for node_id in near
+        if (n := head_nodes.get(node_id) or base_nodes.get(node_id)) is not None and n.is_test)
     counts["module_level_files"] = files_only
-    return Comparison(changed, items, counts, truncated, depth)
+    changed_truncated = len(changed) > MAX_CHANGED
+    if changed_truncated:
+        defs = [c for c in changed if c.kind != FILE]
+        files = [c for c in changed if c.kind == FILE]
+        changed = defs[:MAX_CHANGED] + files[:max(0, MAX_CHANGED - len(defs))]
+    return Comparison(changed, items, counts, truncated, depth,
+                      changed_truncated=changed_truncated)
+
+
+def empty_comparison(depth: int = DEFAULT_DEPTH) -> Comparison:
+    """Kết quả khi hai commit trùng nhau: không đổi gì, khỏi phải tải và phân tích."""
+    zero = {ADDED: 0, MODIFIED: 0, REMOVED: 0, "impacted": 0, "impacted_tests": 0,
+            "module_level_files": 0}
+    return Comparison([], [], zero, False, depth)
 
 
 def _ancestors(nodes: dict[str, Node], ids: set[str]) -> set[str]:
@@ -212,7 +232,8 @@ def _ancestors(nodes: dict[str, Node], ids: set[str]) -> set[str]:
 
 def _module_level_files(changed: list[ChangedNode], head_nodes: dict[str, Node]) -> int:
     """Số file bị sửa mà không có hàm, method hay class nào bên trong cũng bị sửa."""
-    with_defs = {c.path for c in changed if c.change == MODIFIED and c.kind in _DEFS}
+    # File có hàm hay class nào đổi (thêm, sửa hay xoá) thì không phải "chỉ đổi cấp module".
+    with_defs = {c.path for c in changed if c.kind in _DEFS}
     return sum(1 for c in changed
                if c.change == MODIFIED and c.kind == FILE and c.path not in with_defs)
 
@@ -230,7 +251,19 @@ def parse_unified_diff(text: str) -> Ranges:
     bị tính là sửa. File mới tạo (`--- /dev/null`) không có node ở bản gốc nên bị bỏ qua."""
     ranges: Ranges = {}
     path: str | None = None
+    old_left = new_left = 0  # số dòng còn lại của hunk đang đọc
     for line in text.splitlines():
+        if old_left > 0 or new_left > 0:
+            # Trong hunk: dòng xoá `-- ghi chú` hay `--- ` không phải tiêu đề file.
+            marker = line[:1]
+            if marker == "-":
+                old_left -= 1
+            elif marker == "+":
+                new_left -= 1
+            elif marker != "\\":  # "\ No newline at end of file" không tính dòng
+                old_left -= 1
+                new_left -= 1
+            continue
         if line.startswith("--- "):
             raw = line[4:].split("\t", 1)[0].strip()
             path = None if raw == "/dev/null" else raw.removeprefix("a/")
@@ -241,6 +274,8 @@ def parse_unified_diff(text: str) -> Ranges:
             start = int(m.group(1))
             count = 1 if m.group(2) is None else int(m.group(2))
             span = (start, start + count - 1) if count > 0 else (start, start + 1)
+            old_left = count
+            new_left = 1 if m.group(3) is None else int(m.group(3))
             ranges.setdefault(path, []).append(span)
     return ranges
 

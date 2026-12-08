@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { CommitInfo, CompareChangeKind } from "../../api/types";
@@ -31,11 +31,16 @@ const label = (c: CommitInfo) =>
 
 interface Props {
   repoId: string;
+  /** Độ sâu tối đa của gói. */
+  maxDepth: number;
   /** Mở node (đang có ở đồ thị hiện tại) ở tab Impact. */
   onPick: (nodeId: string) => void;
 }
 
-export function HistoryView({ repoId, onPick }: Props) {
+export function HistoryView({ repoId, maxDepth, onPick }: Props) {
+  const client = useQueryClient();
+  const [depth, setDepth] = useState(Math.min(5, maxDepth));
+  const [pickError, setPickError] = useState<string | null>(null);
   const commits = useQuery({
     queryKey: ["commits", repoId],
     queryFn: () => api.commits(repoId),
@@ -46,16 +51,45 @@ export function HistoryView({ repoId, onPick }: Props) {
   const [head, setHead] = useState("");
   const list = commits.data?.commits;
   // Mặc định: commit mới nhất so với commit liền trước.
+  // Cũng chọn lại khi commit đã chọn không còn trong danh sách (ví dụ sau force-push), để ô
+  // chọn và trạng thái không lệch nhau.
   useEffect(() => {
-    if (list && list.length > 1 && !head && !base) {
+    if (!list || list.length < 2) return;
+    const has = (sha: string) => list.some((c) => c.sha === sha);
+    if (!has(head) || !has(base)) {
       setHead(list[0].sha);
       setBase(list[1].sha);
     }
   }, [list, head, base]);
 
-  const compare = useMutation({ mutationFn: () => api.compareCommits(repoId, base, head) });
-  // Đổi repo hoặc đổi commit thì kết quả cũ không còn khớp.
-  useEffect(() => compare.reset(), [repoId, base, head]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Kết quả nằm trong cache của query (không phải state của mutation) nên vẫn còn khi người
+  // dùng mở một node rồi quay lại tab này.
+  const resultKey = ["compare", repoId, base, head, depth];
+  const result = useQuery({
+    queryKey: resultKey,
+    queryFn: () => api.compareCommits(repoId, base, head, depth),
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+  });
+  const compare = useMutation({
+    mutationFn: () => api.compareCommits(repoId, base, head, depth),
+    onSuccess: (res) => client.setQueryData(resultKey, res),
+  });
+  const busy = compare.isPending;
+
+  // Chỉ mở node còn ở đồ thị của lần quét hiện tại; node đã xoá hoặc mới thêm sau lần quét thì
+  // báo tại chỗ, không rời trang (rời đi sẽ mất màn hình kết quả và hiện lỗi 404).
+  const pick = async (nodeId: string) => {
+    setPickError(null);
+    try {
+      await api.node(repoId, nodeId);
+    } catch {
+      setPickError(`${nodeId} không có ở đồ thị của lần quét hiện tại (quét lại để cập nhật).`);
+      return;
+    }
+    onPick(nodeId);
+  };
 
   if (commits.isLoading) return <Spinner label="Đang tải danh sách commit…" />;
   if (commits.error) return <ErrorBox error={commits.error} />;
@@ -67,7 +101,7 @@ export function HistoryView({ repoId, onPick }: Props) {
     );
   }
 
-  const data = compare.data;
+  const data = result.data;
   const sub = data?.changed.filter((c) => c.kind !== "file") ?? [];
   return (
     <div className="core-view" style={{ padding: 16, overflow: "auto" }}>
@@ -79,7 +113,8 @@ export function HistoryView({ repoId, onPick }: Props) {
       <div style={{ display: "grid", gap: 8, maxWidth: 720 }}>
         <label>
           Từ (cũ hơn)
-          <select value={base} onChange={(e) => setBase(e.target.value)} style={{ width: "100%" }}>
+          <select value={base} disabled={busy} onChange={(e) => setBase(e.target.value)}
+            style={{ width: "100%" }}>
             {list.map((c) => (
               <option key={c.sha} value={c.sha}>{label(c)}</option>
             ))}
@@ -87,9 +122,19 @@ export function HistoryView({ repoId, onPick }: Props) {
         </label>
         <label>
           Đến (mới hơn)
-          <select value={head} onChange={(e) => setHead(e.target.value)} style={{ width: "100%" }}>
+          <select value={head} disabled={busy} onChange={(e) => setHead(e.target.value)}
+            style={{ width: "100%" }}>
             {list.map((c) => (
               <option key={c.sha} value={c.sha}>{label(c)}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Độ sâu tìm nơi gọi
+          <select value={depth} disabled={busy} onChange={(e) => setDepth(Number(e.target.value))}
+            style={{ width: "100%" }}>
+            {Array.from({ length: Math.min(10, maxDepth) }, (_, i) => i + 1).map((d) => (
+              <option key={d} value={d}>{d}</option>
             ))}
           </select>
         </label>
@@ -97,9 +142,9 @@ export function HistoryView({ repoId, onPick }: Props) {
           <button
             type="button"
             onClick={() => compare.mutate()}
-            disabled={compare.isPending || !base || !head || base === head}
+            disabled={busy || !base || !head || base === head}
           >
-            {compare.isPending ? "Đang so sánh…" : "So sánh"}
+            {busy ? "Đang so sánh…" : "So sánh"}
           </button>
           {base === head && base !== "" && (
             <span className="muted small"> Hai commit đang trùng nhau.</span>
@@ -107,8 +152,9 @@ export function HistoryView({ repoId, onPick }: Props) {
         </div>
       </div>
 
-      {compare.isPending && <Spinner label="Đang tải và phân tích hai commit…" />}
+      {busy && <Spinner label="Đang tải và phân tích hai commit…" />}
       {compare.error && <ErrorBox error={compare.error} />}
+      {pickError && <div className="callout callout-warn" role="status">{pickError}</div>}
 
       {data && (
         <>
@@ -123,6 +169,11 @@ export function HistoryView({ repoId, onPick }: Props) {
           </p>
 
           <h3>Hàm, method, class bị đổi ({sub.length})</h3>
+          {data.changed_truncated && (
+            <p className="muted small">
+              Có quá nhiều node đổi; chỉ liệt kê một phần, số đếm ở trên là đầy đủ.
+            </p>
+          )}
           {sub.length === 0 ? (
             <p className="muted">Không có hàm hay class nào bị đổi.</p>
           ) : (
@@ -135,7 +186,7 @@ export function HistoryView({ repoId, onPick }: Props) {
                   {c.change === "removed" ? (
                     <code title="Không còn ở đồ thị hiện tại">{c.node_id}</code>
                   ) : (
-                    <button type="button" className="btn-link" onClick={() => onPick(c.node_id)}
+                    <button type="button" className="btn-link" onClick={() => void pick(c.node_id)}
                       title="Mở ở tab Impact (theo đồ thị của lần quét hiện tại)">
                       <code>{c.node_id}</code>
                     </button>
@@ -153,7 +204,7 @@ export function HistoryView({ repoId, onPick }: Props) {
               {data.impacted.map((i) => (
                 <li key={i.node_id}>
                   <span className="muted small">{i.distance}</span>{" "}
-                  <button type="button" className="btn-link" onClick={() => onPick(i.node_id)}>
+                  <button type="button" className="btn-link" onClick={() => void pick(i.node_id)}>
                     <code>{i.node_id}</code>
                   </button>
                   {i.is_test && <span className="chip" style={{ marginLeft: 6 }}>test</span>}
@@ -162,7 +213,7 @@ export function HistoryView({ repoId, onPick }: Props) {
             </ul>
           )}
           {data.truncated && (
-            <p className="muted small">Danh sách bị cắt bớt; thử giảm độ sâu hoặc chọn khoảng ngắn hơn.</p>
+            <p className="muted small">Danh sách bị cắt bớt (chỉ giữ phần gần nhất); thử giảm độ sâu hoặc chọn khoảng commit ngắn hơn.</p>
           )}
 
           <details className="callout callout-info core-limitations">

@@ -113,3 +113,31 @@ def test_local_repo_is_rejected(app_factory: Callable[[], TestClient], no_fallba
     assert c.get(f"/api/repos/{rid}/commits").status_code == 400
     res = c.get(f"/api/repos/{rid}/compare", params={"base": BASE, "head": HEAD})
     assert res.status_code == 400
+
+
+
+def test_commits_needs_pro_plan_and_validates_ref(
+        app_factory: Callable[[], TestClient], no_fallback: None, session: Session,
+        tmp_path: Path, write_repo: RepoWriter, fake_github: list[tuple[str, str]]) -> None:
+    c = app_factory()
+    register(c, email="owner@acme.vn")
+    force_plan(c, "starter")
+    rid = _make_github(c, session, tmp_path, write_repo)
+    assert c.get(f"/api/repos/{rid}/commits").status_code == 403
+    force_plan(c, "pro")
+    assert c.get(f"/api/repos/{rid}/commits", params={"ref": "a..b"}).status_code == 400
+    assert c.get(f"/api/repos/{rid}/commits").status_code == 200
+
+
+def test_compare_same_commit_skips_scan_and_bad_ref_is_400(
+        app_factory: Callable[[], TestClient], no_fallback: None, session: Session,
+        tmp_path: Path, write_repo: RepoWriter, fake_github: list[tuple[str, str]]) -> None:
+    c = app_factory()
+    register(c, email="owner@acme.vn")
+    force_plan(c, "pro")
+    rid = _make_github(c, session, tmp_path, write_repo)
+    bad = c.get(f"/api/repos/{rid}/compare", params={"base": "x..y", "head": HEAD})
+    assert bad.status_code == 400
+    same = c.get(f"/api/repos/{rid}/compare", params={"base": HEAD, "head": f" {HEAD} "})
+    assert same.status_code == 200, same.text
+    assert fake_github == [(HEAD, HEAD)]  # fake thay compare_github; việc bỏ qua quét nằm ở đó

@@ -271,8 +271,20 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
                 </div>
               </div>
               {view === "history" ? (
-                can.impact ? (
-                  <HistoryView repoId={repoId} onPick={(id) => select(id, "impact")} />
+                !repo.data ? (
+                  <Spinner />
+                ) : !repo.data.source_url ? (
+                  <div className="empty">
+                    <p>Lịch sử commit chỉ có với repo GitHub.</p>
+                    <p className="muted">
+                      Repo thư mục cục bộ dùng <code>python -m explorer.worker.commit_compare</code>.
+                    </p>
+                  </div>
+                ) : !plan ? (
+                  <Spinner /> // chưa biết gói: không mount để khỏi gọi GitHub rồi mới bị khoá
+                ) : can.impact ? (
+                  <HistoryView repoId={repoId} maxDepth={plan.max_depth}
+                    onPick={(id) => select(id, "impact")} />
                 ) : (
                   <PlanLockedView features={["impact"]} />
                 )
