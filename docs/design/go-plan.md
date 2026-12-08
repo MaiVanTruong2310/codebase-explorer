@@ -1,7 +1,8 @@
 # Go (plan)
 
-Trạng thái: **G0–G10 đã duyệt theo đề xuất (08/12/2026)**. Giai đoạn 0 xong phần grammar và
-chạy thử trên tập tinh chỉnh; còn chờ nguồn độc lập đề cử tập kiểm tra. Ngày viết: 08/12/2026.
+Trạng thái: **G0–G10 đã duyệt theo đề xuất (08/12/2026)**. Giai đoạn 0 xong (trừ tập kiểm tra);
+**giai đoạn 1 đã có code** (xem "Kết quả giai đoạn 1"). Còn chờ nguồn độc lập đề cử tập kiểm
+tra. Ngày viết: 08/12/2026.
 
 Mục tiêu: thêm họ ngôn ngữ `go`. Họ này nhận `.go`, cài `Language` trong
 `analysis/languages/base.py` như `python.py`, `java.py`, `typescript.py`, `csharp.py`, rồi ghi
@@ -201,6 +202,70 @@ Python, Java, TS, C# để chắc chúng không đổi.
   nên G4 (cạnh tới mọi bản) cần làm ngay giai đoạn 1, không đợi giai đoạn 2. Mỗi repo có một
   `go.mod` ở gốc.
 - **Chưa xong**: `go-testset.md` chờ nguồn độc lập đề cử.
+
+## Kết quả giai đoạn 1 (08/12/2026)
+
+Viết trước khi có tập kiểm tra: tập kiểm tra do nguồn độc lập đề cử chỉ từ metadata, nên viết
+resolver trước không làm lộ thông tin của tập kiểm tra. Tool sẽ được đóng băng trước khi chấm.
+
+### Đã làm
+
+- `parsing/go/` (model, extractor), `resolve/go_modules.py`, `resolve/go_resolver.py`,
+  `languages/go.py`; đăng ký trong `LANGUAGES`; `PIPELINE_VERSION` 20 → 21; `go` trong
+  `frontend/src/api/languages.ts`.
+- Node và ID theo bảng ở trên (G3); method khai báo ở file khác type thì cha là file.
+- Resolve bước 1–4 và 6: hàm cùng package và import `.`, `pkg.F()`, method qua kiểu receiver
+  (tham số, receiver, `var`, `:=` kể cả nhiều giá trị trả về, `new`/`make`/`&T{}`, field, `range`
+  trên slice/map/chan, type assertion, type switch), method đẩy lên từ field nhúng, gọi qua
+  interface tới method của interface, method expression `T.M`.
+- Build variant (G4): cạnh tới mọi bản, medium. Kiểu khai báo lại theo hệ điều hành được tìm
+  field trong mọi bản.
+- INHERITS cho embedding (G6), IMPORTS theo symbol dùng thật (G7), nhận diện test (`TestXxx`...,
+  testify suite), USES_FIXTURE tới `TestMain` và setup của suite, điểm vào (`go:main`,
+  `go:init`, `go:exported`, `go:interface`, `go:abstract`). Dead code bỏ qua file `_test.go`.
+- Unit test: `tests/unit/test_go.py` (14 test). 518 unit test pass (không chạy test cần DB);
+  `mypy` sạch; `ruff` chỉ còn 8 lỗi cũ trong `assistant/knowledge.py`.
+- Đồ thị Humanizer (C#) và fastify (TS) trước và sau giống hệt, trừ `pipeline_version`. Các repo
+  tinh chỉnh của ngôn ngữ khác không có file `.go`.
+
+### Khác kế hoạch
+
+- **Kết quả của lời gọi ra ngoài repo** (`w := httptest.NewRecorder(); w.Body.String()`) là kiểu
+  ngoài repo, `via = "external_chain"`, như Java. Đây là ước lượng: hàm generic của thư viện
+  (`slices.Clone(xs)`) có thể trả kiểu trong repo. Không có quy tắc này, gin có 966 lời gọi
+  `unknown_receiver`; có nó còn 52.
+- **Struct không tên** (`for _, tt := range []struct{...}{...}` của test dạng bảng) được suy kiểu
+  field.
+- **Vị trí của tên cục bộ tính theo cột**: tên khai báo bằng `:=`/`var` chỉ có hiệu lực sau
+  câu khai báo, nên `user, err := user.Current()` vẫn gọi package `user`.
+- `go.work` không được đọc: mỗi module trong workspace đã có `go.mod` riêng.
+- Lời gọi qua interface dùng `via = "annotation"` (medium), không phải high như mục G5 ghi.
+- Chưa gắn thuộc tính `go:kind` cho type.
+
+### Số đo trên tập tinh chỉnh (Claude tự đo, chưa gán nhãn)
+
+| Repo | File | Thời gian | resolved | external | unresolved | CALLS high / medium | IMPORTS | INHERITS |
+|---|---|---|---|---|---|---|---|---|
+| gin | 98 | 1,1 s | 3.597 | 5.550 | 263 | 1.268 / 1.309 | 42 | 14 |
+| node_exporter | 205 | 1,2 s | 1.174 | 7.201 | 95 | 554 / 237 | 1 | 3 |
+
+- gin, unresolved theo lý do: `func_value` 188 (gọi qua biến hoặc field kiểu hàm),
+  `unknown_receiver` 52 (phần lớn là `engine()` của `ginS`: biến package tạo bằng
+  `sync.OnceValue`), `conversion` 21, `unknown_name` 2. `build_variant` 182 lời gọi, đều do
+  `binding.go` và `binding_nomsgpack.go` khai báo cùng tên.
+- node_exporter: `func_value` 74, `conversion` 21, không còn `unknown_receiver`. `build_variant`
+  23.
+- Đã xem mẫu ngẫu nhiên các lời gọi `assigned`, `annotation`, `inherited_external`,
+  `build_variant` trên gin và đối chiếu với mã nguồn: các mẫu đã xem đều đúng. Đây là kiểm tra
+  của Claude, không phải nhãn độc lập.
+
+### Chưa làm (giai đoạn 2 và 3)
+
+- DISPATCHES từ method của interface tới các kiểu cài đặt (G5). Hiện method chỉ được gọi qua
+  interface có thể bị dead code liệt kê.
+- REFERENCES (hàm truyền như giá trị), `go_library.py`, code sinh ra (G9).
+- Type khai báo trong thân hàm, suy tham số kiểu của generic, closure gán cho biến cục bộ.
+- Tô màu Go ở frontend, đo hiệu năng trên repo lớn, chấm tập kiểm tra.
 
 ## Giới hạn đã biết (dự kiến)
 

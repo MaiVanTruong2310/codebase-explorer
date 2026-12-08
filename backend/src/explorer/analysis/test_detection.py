@@ -42,6 +42,11 @@ TEST_LIMITATIONS = (
      "class test và method [SetUp], [OneTimeSetUp], [TestInitialize], [ClassInitialize] được "
      "nối vào bài test qua cạnh USES_FIXTURE. Attribute test tự định nghĩa (kế thừa "
      "FactAttribute) và IClassFixture<T> chưa được nhận ra."),
+    ("Go: bài test là hàm TestXxx, BenchmarkXxx, FuzzXxx, ExampleXxx trong file *_test.go, và "
+     "method TestXxx của struct nhúng suite.Suite (testify). Mỗi bài test được nối tới "
+     "TestMain cùng thư mục, bài test testify tới SetupSuite/SetupTest/BeforeTest/"
+     "SetupSubTest, qua cạnh USES_FIXTURE. Test con t.Run không thành node riêng; suite của "
+     "thư viện test khác testify chưa được nhận ra."),
 )
 
 UNITTEST_BASE_SUFFIX = "TestCase"

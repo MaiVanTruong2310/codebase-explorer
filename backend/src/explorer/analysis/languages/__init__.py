@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from .base import Language, SourceText
 from .csharp import CSharpLanguage
+from .go import GoLanguage
 from .java import JavaLanguage
 from .python import PythonLanguage
 from .typescript import TypeScriptLanguage
 
 LANGUAGES: tuple[Language, ...] = (PythonLanguage(), JavaLanguage(), TypeScriptLanguage(),
-                                   CSharpLanguage())
+                                   CSharpLanguage(), GoLanguage())
 
 
 def language_for(rel_path: str, languages: tuple[Language, ...] = LANGUAGES) -> Language | None:
@@ -35,6 +36,6 @@ def config_language(file_name: str,
     return None
 
 
-__all__ = ["LANGUAGES", "CSharpLanguage", "JavaLanguage", "Language", "PythonLanguage",
-           "SourceText",
+__all__ = ["LANGUAGES", "CSharpLanguage", "GoLanguage", "JavaLanguage", "Language",
+           "PythonLanguage", "SourceText",
            "TypeScriptLanguage", "config_language", "language_for"]

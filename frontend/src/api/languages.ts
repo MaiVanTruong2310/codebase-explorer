@@ -2,8 +2,8 @@ import type { RepoStats } from "./types";
 
 /**
  * Ngôn ngữ backend phân tích được và cách hiển thị số file theo ngôn ngữ. Khớp với
- * `analysis/graph.py` (PYTHON, JAVA, TYPESCRIPT, JAVASCRIPT, CSHARP). Repo quét bằng pipeline cũ chỉ
- * có `python_files`, nên tóm tắt quay về khóa đó khi thiếu `files_by_language`.
+ * `analysis/graph.py` (PYTHON, JAVA, TYPESCRIPT, JAVASCRIPT, CSHARP, GO). Repo quét bằng pipeline
+ * cũ chỉ có `python_files`, nên tóm tắt quay về khóa đó khi thiếu `files_by_language`.
  */
 
 export const LANGUAGE_LABEL: Record<string, { name: string; ext: string }> = {
@@ -12,6 +12,7 @@ export const LANGUAGE_LABEL: Record<string, { name: string; ext: string }> = {
   typescript: { name: "TypeScript", ext: ".ts/.tsx" },
   javascript: { name: "JavaScript", ext: ".js/.jsx" },
   csharp: { name: "C#", ext: ".cs" },
+  go: { name: "Go", ext: ".go" },
 };
 
 export interface LanguageCount {
