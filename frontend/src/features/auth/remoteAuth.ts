@@ -383,6 +383,10 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
 
+/** Khoá cache danh sách kết nối MCP. Đổi/đặt lại mật khẩu, bật hoặc đổi thiết bị MFA làm
+ * backend thu hồi mọi kết nối, nên các chỗ đó phải invalidate khoá này. */
+export const MCP_GRANTS_KEY = ["me", "mcp-tokens"] as const;
+
 export const authApi = {
   me: () => call<RemoteMe>("/me"),
   providers: () => call<AuthProviders>("/auth/providers"),

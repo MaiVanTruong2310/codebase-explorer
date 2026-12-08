@@ -189,6 +189,9 @@ function describe(e: AuditEvent): string {
       return "";
     case "member.left":
       return `${role(d.role)}`;
+    case "account.mcp_token_revoked":
+      // Người dùng tự thu hồi một kết nối Claude của mình trong workspace này.
+      return d.family_id ? `Kết nối ${str(d.family_id).slice(0, 8)}` : "";
     case "member.login_ips_viewed":
       return typeof d.members === "number" ? `${d.members} thành viên` : "";
     case "invite.created":

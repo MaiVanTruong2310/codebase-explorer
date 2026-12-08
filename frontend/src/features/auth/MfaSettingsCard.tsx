@@ -16,7 +16,10 @@ import {
 import { InputField } from "../../components/ui/InputField";
 import { toast } from "../../components/ui/Toast";
 import { useAuthStore } from "./authStore";
-import { type MfaProof, type MfaSetup, type MfaStatus, authApi } from "./remoteAuth";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  MCP_GRANTS_KEY, type MfaProof, type MfaSetup, type MfaStatus, authApi,
+} from "./remoteAuth";
 import { validateOtp } from "./validation";
 
 /**
@@ -97,6 +100,7 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   const [status, setStatus] = useState<MfaStatus | null>(null);
   const [hasPassword, setHasPassword] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<Mode>("idle");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -110,6 +114,8 @@ export function MfaSettingsCard({ onEnabled, onDone }: {
   const [changing, setChanging] = useState(false);
 
   async function refresh() {
+    // Bật/đổi thiết bị MFA thu hồi mọi kết nối MCP: danh sách cũ trong cache không còn đúng.
+    void queryClient.invalidateQueries({ queryKey: MCP_GRANTS_KEY });
     try {
       const [st, me] = await Promise.all([authApi.mfaStatus(), authApi.me()]);
       setStatus(st);

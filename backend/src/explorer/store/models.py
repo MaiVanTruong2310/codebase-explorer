@@ -927,6 +927,8 @@ class OAuthCode(Base):
                                                  server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Họ token cấp từ mã này; mã bị dùng lại thì thu hồi họ đó (RFC 6749 mục 4.1.2).
+    family_id: Mapped[uuid.UUID | None] = mapped_column()
 
 
 class McpToken(Base):

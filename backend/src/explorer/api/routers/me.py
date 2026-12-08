@@ -325,10 +325,13 @@ def mcp_tokens(session: SessionDep, account: AccountDep) -> list[McpGrantOut]:
 def revoke_mcp_token(family_id: uuid.UUID, request: Request, session: SessionDep,
                      account: AccountDep) -> Response:
     """Thu hồi một kết nối MCP: access và refresh token của cả họ hết hiệu lực ngay."""
-    if not oauth_store.revoke_user_family(session, account.user.id, family_id, now()):
+    tenant_id = oauth_store.revoke_user_family(session, account.user.id, family_id, now())
+    if tenant_id is None:
+        # Không có, hoặc đã thu hồi rồi: không ghi audit trùng.
         raise NotFoundError("mcp token")
-    record(session, "account.mcp_token_revoked", actor_id=account.user.id,
-           target_id=account.user.id,
+    # Ghi vào workspace của kết nối để quản trị viên thấy ở nhật ký và file xuất.
+    record(session, "account.mcp_token_revoked", tenant_id=tenant_id,
+           actor_id=account.user.id, target_id=account.user.id,
            details={"family_id": str(family_id)}, ip=client_ip(request))
     session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
