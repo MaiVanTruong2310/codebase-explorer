@@ -26,6 +26,7 @@ dependencies = [
   "tree-sitter-typescript>=0.23.2",
   "tree-sitter-javascript>=0.25",
   "tree-sitter-c-sharp>=0.24",
+  "tree-sitter-go>=0.25",
   # SDK MCP chính thức cho connector (connector/server.py). Ghim đúng bản: 2.x đổi API nhiều.
   "mcp==2.3.0",
 ]
