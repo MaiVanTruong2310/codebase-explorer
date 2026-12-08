@@ -54,6 +54,10 @@ DEAD_CODE_LIMITATIONS = (
     ("TypeScript/JavaScript: method vòng đời của React class component (`render`, "
      "`componentDidMount`, `componentDidCatch`, `getDerivedStateFromError`...) được coi là "
      "điểm vào ở mọi class, kể cả class không kế thừa `React.Component`."),
+    ("Go: hàm và method viết hoa của package thư viện (không phải `main`, không dưới "
+     "`internal/`) có thể được gọi từ ngoài repo nên không được xét; method trùng tên method "
+     "của interface thư viện chuẩn (`String`, `Error`, `ServeHTTP`...) cũng vậy. Method chỉ "
+     "được gọi qua interface trong repo chưa được nối (giai đoạn 2), nên có thể bị liệt kê."),
 )
 
 # Decorator biến method thành thuộc tính hoặc khai báo: được dùng mà không có lời gọi.
@@ -101,6 +105,7 @@ def is_test_support(path: str) -> bool:
     *dirs, name = path.split("/")
     return (name == "conftest.py" or any(d in _TEST_DIRS for d in dirs)
             or (name.endswith(".cs") and any(d.endswith(_CS_TEST_PROJECTS) for d in dirs))
+            or name.endswith("_test.go")
             or is_test_file(path) or is_ts_test_file(path))
 
 

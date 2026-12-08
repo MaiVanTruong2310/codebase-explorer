@@ -94,13 +94,15 @@ CALL_KINDS = (CALLS, MCP_CALLS, DISPATCHES, USES_FIXTURE)
 #   20: C# file có nhiều namespace trùng qualname không còn lẫn metadata (override, local
 #     function, cài đặt tường minh...) giữa các namespace; dòng `#if` nằm trong chuỗi
 #     `@$"..."` nhiều dòng không còn bị coi là chỉ thị tiền xử lý.
-PIPELINE_VERSION = "20"
+#   21: thêm họ ngôn ngữ Go (`.go`, `go.mod`). Đồ thị Python, Java, TS/JS, C# không đổi.
+PIPELINE_VERSION = "21"
 
 PYTHON = "python"
 JAVA = "java"
 TYPESCRIPT = "typescript"  # .ts .tsx .mts .cts
 JAVASCRIPT = "javascript"  # .js .jsx .mjs .cjs; cùng họ ngôn ngữ với TYPESCRIPT
 CSHARP = "csharp"  # .cs
+GO = "go"  # .go
 
 
 def mcp_node_id(kind: str, key: str) -> str:

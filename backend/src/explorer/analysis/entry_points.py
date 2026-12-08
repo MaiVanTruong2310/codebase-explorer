@@ -112,11 +112,25 @@ def csharp_entry_attribute(attributes: list[str], name: str | None = None) -> st
     return None
 
 
+# Decorator giả `languages/go.py` gắn cho hàm được runtime, thư viện chuẩn hoặc người dùng ngoài
+# repo gọi: `go:main`, `go:init`, `go:exported`, `go:interface`, `go:abstract`.
+GO_ENTRY_PREFIX = "go:"
+
+
+def go_entry_decorator(decorators: list[str]) -> str | None:
+    for name in decorators:
+        if name.startswith(GO_ENTRY_PREFIX):
+            return name
+    return None
+
+
 def entry_decorator_for(path: str, decorators: list[str], name: str | None = None) -> str | None:
     """Điểm vào theo ngôn ngữ của file chứa node. `name` (tên hàm) để nhận ra hàm được framework
     gọi theo tên mà không có decorator, ví dụ `upgrade`/`downgrade` của Alembic."""
     if path.endswith(".java"):
         return java_entry_annotation(decorators)
+    if path.endswith(".go"):
+        return go_entry_decorator(decorators)
     if path.endswith(".cs"):
         return csharp_entry_attribute(decorators, name)
     if path.endswith(_TS_JS_EXTENSIONS):
