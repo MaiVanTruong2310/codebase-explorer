@@ -447,6 +447,7 @@ export interface CommitCompare {
   head: string;
   counts: Record<string, number>;
   truncated: boolean;
+  changed_truncated?: boolean;
   depth: number;
   changed: CompareChangedNode[];
   impacted: CompareImpactedNode[];

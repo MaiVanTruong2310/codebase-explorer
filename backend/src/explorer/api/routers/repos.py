@@ -4,9 +4,7 @@ lại, cây thư mục, quyền xem repo."""
 from __future__ import annotations
 
 import re
-import threading
 import uuid
-from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -32,6 +30,7 @@ from ...core.plans import (
     require_repo_access,
 )
 from ...github import app_auth
+from ...github.app_auth import InstallationNotLinkedError
 from ...github.commits import list_commits
 from ...github.installations import find_repo_access, has_active_installation
 from ...github.tarball import (
@@ -54,6 +53,7 @@ from ...tenancy import (
     open_repo,
 )
 from ...worker.commit_compare import compare_github, to_dict
+from ...worker.compare_guard import CompareBusyError, CompareGuard
 from ...worker.scan_orchestrator import FAILED, is_scanning, scan_repo
 from ...worker.upstream import Upstream
 from ..auth_schemas import RepoAccessIn, RepoAccessOut, RepoPatch
@@ -363,13 +363,23 @@ def updates(scope: ScopeDep, session: SessionDep, upstream: UpstreamDep) -> Repo
 
 def _github_source(session: Session, repo: Repo) -> tuple[GitHubRepo, str | None]:
     """Repo GitHub và token đọc nó. Chỉ nguồn GitHub được so sánh trên máy chủ: máy chủ không
-    chạy `git` trong thư mục của người dùng (xem worker/commit_compare.py)."""
+    chạy `git` trong thư mục của người dùng (xem worker/commit_compare.py).
+
+    Kiểm quyền (DB) rồi `commit` TRƯỚC khi xin token và gọi GitHub: giữ giao dịch "idle in
+    transaction" suốt các lượt gọi mạng (mỗi lượt tới 30 giây) làm cạn pool kết nối."""
     if not repo.source_url:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "chỉ repo GitHub mới xem lịch sử và so sánh commit trên máy chủ; "
                             "repo cục bộ dùng `python -m explorer.worker.commit_compare`")
-    token = app_auth.token_for_repo(session, repo)
-    return parse_github_url(repo.source_url), token
+    try:
+        app_auth.ensure_repo_access(session, repo)
+        session.commit()
+        token = app_auth.installation_token_for(repo)
+        return parse_github_url(repo.source_url), token
+    except InstallationNotLinkedError:
+        raise  # app có handler riêng (workspace đã ngắt kết nối GitHub)
+    except (GitHubSourceError, httpx.HTTPError) as exc:  # gồm GitHubAppError
+        raise _github_error(exc) from exc
 
 
 def _github_error(exc: Exception) -> HTTPException:
@@ -377,15 +387,26 @@ def _github_error(exc: Exception) -> HTTPException:
         exc, GitHubSourceError) else f"không gọi được GitHub ({type(exc).__name__})")
 
 
+def _checked_ref(ref: str) -> str:
+    """Tên nhánh, tag hay SHA hợp lệ (đã bỏ khoảng trắng); sai cú pháp là lỗi của người gọi
+    (400), không phải lỗi của GitHub."""
+    try:
+        return validate_ref(ref.strip())
+    except GitHubSourceError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+
+
 @router.get("/{repo_id}/commits")
-def commits(scope: ScopeDep, session: SessionDep, ref: str | None = Query(
+def commits(scope: ScopeDep, session: SessionDep, plan: PlanDep, ref: str | None = Query(
                 default=None, max_length=200, description="nhánh hoặc tag; bỏ trống: nhánh gốc"),
             limit: int = Query(default=30, ge=1, le=100)) -> CommitsOut:
     """Commit gần đây của nhánh, mới nhất trước, để chọn hai commit đem so sánh. Chỉ lấy mã
-    commit, dòng đầu thông điệp, tên tác giả và thời điểm."""
+    commit, dòng đầu thông điệp, tên tác giả và thời điểm. Cùng gói với `/compare` (`impact`):
+    repo công khai gọi GitHub không xác thực, chỉ 60 lượt mỗi giờ dùng chung cả máy chủ."""
+    require_feature(plan, "impact")
     repo = scope.repo
+    chosen = _checked_ref(ref) if ref else repo.source_ref
     source, token = _github_source(session, repo)
-    chosen = ref or repo.source_ref
     try:
         with make_client() as client:
             rows = list_commits(client, source, chosen, limit, token)
@@ -395,17 +416,13 @@ def commits(scope: ScopeDep, session: SessionDep, ref: str | None = Query(
         sha=c.sha, title=c.title, author=c.author, committed_at=c.committed_at) for c in rows])
 
 
-# So sánh quét hai commit, mỗi lần tốn vài chục giây và nhiều bộ nhớ: giới hạn số lượt chạy
-# đồng thời trên mỗi tiến trình, và giữ kết quả gần đây (chỉ có id node, không có mã nguồn).
-_COMPARE_SLOTS = threading.BoundedSemaphore(2)
-_COMPARE_CACHE: OrderedDict[tuple[str, str, str, str, int, int], dict[str, object]] = OrderedDict()
-_COMPARE_CACHE_MAX = 64
-_COMPARE_LOCK = threading.Lock()
+# So sánh quét hai commit, mỗi lần tốn vài chục giây và nhiều bộ nhớ (worker/compare_guard.py).
+_COMPARE = CompareGuard()
 _SHA_FULL = re.compile(r"[0-9a-f]{40}")
 
 
 def _to_sha(client: httpx.Client, source: GitHubRepo, rev: str, token: str | None) -> str:
-    rev = rev.strip()
+    rev = _checked_ref(rev)
     if _SHA_FULL.fullmatch(rev.lower()):
         return rev.lower()
     return resolve_commit(client, source, rev, token)
@@ -421,41 +438,42 @@ def compare_commits(scope: ScopeDep, session: SessionDep, plan: PlanDep,
     """Hàm, method, class bị thêm, sửa, xoá giữa hai commit và những nơi gọi tới chúng (gồm
     bài test). Tính năng của gói có `impact`. Máy chủ tải mã nguồn từng commit, dựng đồ thị
     trong bộ nhớ rồi xoá ngay; không ghi gì vào DB và không lưu mã nguồn. Đây là ước lượng
-    tĩnh, giới hạn kèm trong `limitations`."""
+    tĩnh, giới hạn kèm trong `limitations`.
+
+    Mỗi workspace chạy tối đa một lượt so sánh một lúc, và nhiều người cùng so một cặp commit
+    thì chỉ quét một lần (429 khi hết chỗ)."""
     require_feature(plan, "impact")
     check_depth(plan, depth)
-    source, token = _github_source(session, scope.repo)
+    repo_name, repo_url = scope.repo.name, scope.repo.source_url or ""
     tenant, repo_id = str(scope.tenant_id), str(scope.repo_id)
+    source, token = _github_source(session, scope.repo)
     try:
         with make_client() as client:
-            base_sha = _to_sha(client, source, validate_ref(base), token)
-            head_sha = _to_sha(client, source, validate_ref(head), token)
+            base_sha = _to_sha(client, source, base, token)
+            head_sha = _to_sha(client, source, head, token)
     except (GitHubSourceError, httpx.HTTPError) as exc:
         raise _github_error(exc) from exc
     key = (tenant, repo_id, base_sha, head_sha, depth, plan.max_files)
-    with _COMPARE_LOCK:
-        hit = _COMPARE_CACHE.get(key)
+    hit = _COMPARE.get(key)
+    if hit is not None:
+        return CompareOut.model_validate({**hit, "cached": True})
+    with _COMPARE.single_flight(key):
+        hit = _COMPARE.get(key)  # lượt trùng khoá chạy trước đã xong
         if hit is not None:
-            _COMPARE_CACHE.move_to_end(key)
             return CompareOut.model_validate({**hit, "cached": True})
-    session.commit()  # đóng giao dịch đọc trước khi tải và phân tích (có thể vài chục giây)
-    if not _COMPARE_SLOTS.acquire(blocking=False):
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
-                            "đang có nhiều lượt so sánh chạy, thử lại sau ít phút")
-    try:
-        result = compare_github(scope.repo.source_url or "", base_sha, head_sha, token,
-                                scope.repo.name, _scan_limits(plan), depth)
-    except RepoTooLargeError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
-    except (GitHubSourceError, httpx.HTTPError) as exc:
-        raise _github_error(exc) from exc
-    finally:
-        _COMPARE_SLOTS.release()
-    payload = to_dict(base_sha, head_sha, result)
-    with _COMPARE_LOCK:
-        _COMPARE_CACHE[key] = payload
-        while len(_COMPARE_CACHE) > _COMPARE_CACHE_MAX:
-            _COMPARE_CACHE.popitem(last=False)
+        try:
+            with _COMPARE.slot(tenant):
+                result = compare_github(repo_url, base_sha, head_sha, token, repo_name,
+                                        _scan_limits(plan), depth)
+        except CompareBusyError:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS,
+                                "đang có lượt so sánh khác chạy, thử lại sau ít phút") from None
+        except RepoTooLargeError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        except (GitHubSourceError, httpx.HTTPError) as exc:
+            raise _github_error(exc) from exc
+        payload = to_dict(base_sha, head_sha, result)
+        _COMPARE.put(key, payload)
     return CompareOut.model_validate(payload)
 
 

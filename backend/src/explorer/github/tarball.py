@@ -114,7 +114,10 @@ def check_response(resp: httpx.Response, what: str, authed: bool = False) -> Non
 
 def resolve_commit(client: httpx.Client, repo: GitHubRepo, ref: str | None,
                    token: str | None = None) -> str:
-    """Mã commit của `ref` (None: nhánh mặc định của repo)."""
+    """Mã commit của `ref` (None: nhánh mặc định của repo). `ref` đã là mã commit đầy đủ thì
+    trả luôn, khỏi tốn một lượt gọi API (giới hạn 60 lượt/giờ khi không xác thực)."""
+    if ref is not None and _SHA.fullmatch(ref):
+        return ref
     base = f"{API_BASE}/repos/{repo.owner}/{repo.name}"
     auth = auth_headers(token)
     if ref is None:

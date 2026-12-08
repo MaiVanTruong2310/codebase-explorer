@@ -30,11 +30,12 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..analysis import analyze
-from ..analysis.compare import DEFAULT_DEPTH, Comparison, compare
+from ..analysis.compare import DEFAULT_DEPTH, Comparison, compare, empty_comparison
 from ..analysis.discover import RepoTooLargeError, ScanLimits
 from ..core.config import get_settings
 from ..github.tarball import GitHubSourceError, fetch_snapshot, safe_extract
 
+_SHA_FULL = re.compile(r"[0-9a-f]{40}")
 _REV = re.compile(r"[A-Za-z0-9_./@{}^~-]{1,200}")
 MAX_ARCHIVE_BYTES = 200 * 1024 * 1024
 MAX_EXTRACT_FACTOR = 5
@@ -67,6 +68,8 @@ def resolve_local(repo: Path, rev: str) -> str:
 
 def export_local(repo: Path, sha: str, dest: Path) -> Path:
     """Giải nén cây file của commit `sha` vào `dest` (an toàn, có giới hạn dung lượng)."""
+    if not _SHA_FULL.fullmatch(sha):
+        raise CompareError("mã commit không hợp lệ")
     archive = dest / "source.tar.gz"
     _git(repo, "archive", "--format=tar.gz", "-o", str(archive), sha)
     if archive.stat().st_size > MAX_ARCHIVE_BYTES:
@@ -84,6 +87,8 @@ def compare_local(repo: Path, base: str, head: str, name: str | None = None,
                   depth: int = DEFAULT_DEPTH) -> tuple[str, str, Comparison]:
     """(SHA gốc, SHA mới, kết quả) khi so hai commit của thư mục git cục bộ."""
     base_sha, head_sha = resolve_local(repo, base), resolve_local(repo, head)
+    if base_sha == head_sha:
+        return base_sha, head_sha, empty_comparison(depth)
     graphs = []
     for sha in (base_sha, head_sha):
         with tempfile.TemporaryDirectory(prefix="explorer-compare-") as tmp:
@@ -96,6 +101,8 @@ def compare_github(url: str, base_sha: str, head_sha: str, token: str | None = N
                    name: str = "repo", limits: ScanLimits | None = None,
                    depth: int = DEFAULT_DEPTH) -> Comparison:
     """So hai commit của repo GitHub bằng tarball tại từng SHA (repo private cần `token`)."""
+    if base_sha == head_sha:
+        return empty_comparison(depth)
     max_bytes = get_settings().github_max_tarball_bytes
     graphs = []
     for sha in (base_sha, head_sha):
@@ -109,7 +116,8 @@ def compare_github(url: str, base_sha: str, head_sha: str, token: str | None = N
 
 def to_dict(base: str, head: str, result: Comparison) -> dict[str, object]:
     return {"base": base, "head": head, "counts": result.counts, "truncated": result.truncated,
-            "depth": result.depth, "changed": [asdict(c) for c in result.changed],
+            "depth": result.depth, "changed_truncated": result.changed_truncated,
+            "changed": [asdict(c) for c in result.changed],
             "impacted": [asdict(i) for i in result.impacted],
             "limitations": list(result.limitations)}
 
