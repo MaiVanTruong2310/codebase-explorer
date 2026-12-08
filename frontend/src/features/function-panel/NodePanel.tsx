@@ -18,6 +18,7 @@ import { SidebarIcon } from "../../components/Resizer";
 import { useExplorer } from "../../state/explorer";
 import { RefList } from "../impact/ImpactView";
 import { CodeView } from "./CodeView";
+import { decoratorLabel, isPseudoDecorator } from "../../api/decorators";
 
 /** Thông tin node đang chọn: ai gọi, gọi ai, lời gọi mơ hồ, code. */
 export function NodePanel({ repoId, node, onHide }: { repoId: string; node: NodeInfo; onHide: () => void }) {
@@ -52,13 +53,13 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
         <div className="panel-kind">
           <KindBadge kind={node.kind} /> {kindLabel(node.kind)}
           {node.is_test && (
-            <span className="tag tag-test" title="Bài test theo quy ước pytest">
+            <span className="tag tag-test" title="Bài test theo quy ước của ngôn ngữ (pytest, unittest, JUnit, go test, xUnit…)">
               test
             </span>
           )}
           {node.entry_decorator && (
-            <span className="tag tag-entry mono" title="Decorator điểm vào framework">
-              @{node.entry_decorator}
+            <span className="tag tag-entry mono" title="Điểm vào: decorator framework hoặc quy ước của ngôn ngữ">
+              {decoratorLabel(node.entry_decorator)}
             </span>
           )}
           <button
@@ -88,15 +89,15 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
             {refs.length > 0 && <span className="chip chip-warn">{refs.length} lời gọi mơ hồ</span>}
             {selfCall && <span className="chip" title="Có cạnh từ node này tới chính nó">↻ tự gọi</span>}
             {node.entry_decorator && (
-              <span className="chip chip-entry mono" title="Decorator điểm vào có thể được framework gọi">
-                Điểm vào: @{node.entry_decorator}
+              <span className="chip chip-entry mono" title="Điểm vào có thể được framework hoặc runtime gọi">
+                Điểm vào: {decoratorLabel(node.entry_decorator)}
               </span>
             )}
             {node.decorators
               .filter((d) => d !== node.entry_decorator)
               .map((d) => (
-                <span key={d} className="chip mono" title="Decorator">
-                  @{d}
+                <span key={d} className="chip mono" title={isPseudoDecorator(d) ? "Nhãn do bộ phân tích gắn" : "Decorator"}>
+                  {decoratorLabel(d)}
                 </span>
               ))}
           </div>
@@ -129,9 +130,9 @@ export function NodePanel({ repoId, node, onHide }: { repoId: string; node: Node
           <Section title={isContainer ? "Được gọi từ bên ngoài" : "Được gọi bởi"} count={callers.length} defaultOpen>
             {node.entry_decorator && (
               <div className="callout callout-info">
-                Có decorator điểm vào <code>@{node.entry_decorator}</code>. Nếu decorator này đăng ký hàm với framework
-                (MCP tool, route API, task, fixture…), hàm được framework gọi theo tên hoặc qua mạng, nên lời gọi từ
-                framework không hiện trong đồ thị
+                Là điểm vào <code>{decoratorLabel(node.entry_decorator)}</code>. Hàm được framework hoặc runtime
+                gọi (MCP tool, route API, task, fixture, <code>main</code>, API export…) theo tên hoặc qua mạng, nên
+                lời gọi đó không hiện trong đồ thị
                 {callers.length === 0 ? ". 0 nơi gọi ở đây không có nghĩa là hàm không được dùng." : "."}
               </div>
             )}

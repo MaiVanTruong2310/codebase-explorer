@@ -3,6 +3,7 @@ import { showScanBloom } from "../../components/ui/ScanBloom";
 import { type FormEvent, useState } from "react";
 import { api } from "../../api/client";
 import { filesByLanguage } from "../../api/languages";
+import { LanguageBar } from "../../components/ui/LanguageBar";
 import type { Repo } from "../../api/types";
 import { ErrorBox, Spinner } from "../../components/common";
 import { TopBar } from "../../components/TopBar";
@@ -116,6 +117,9 @@ function RepoCard({ repo, onOpen }: { repo: Repo; onOpen: () => void }) {
         <div className="error-text small">
           {hasGraph ? "Lần quét lại lỗi" : "Quét lỗi"}: {repo.error}
         </div>
+      )}
+      {hasGraph && (
+        <LanguageBar languages={filesByLanguage(s)} />
       )}
       {hasGraph && (
         <div className="repo-stats">

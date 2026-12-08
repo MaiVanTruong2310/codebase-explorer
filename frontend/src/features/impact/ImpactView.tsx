@@ -12,6 +12,9 @@ import {
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
+import { decoratorLabel } from "../../api/decorators";
+import { FollowOverridesToggle } from "./FollowOverridesToggle";
+import { QueryLimitations } from "./QueryLimitations";
 
 const LIMIT = 500;
 
@@ -20,11 +23,12 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
   const depth = useExplorer((s) => s.impactDepth);
   const minConfidence = useExplorer((s) => s.impactMinConfidence);
   const setImpact = useExplorer((s) => s.setImpact);
+  const followOverrides = useExplorer((s) => s.followOverrides);
   const select = useExplorer((s) => s.select);
 
   const { data, error, isFetching } = useQuery({
-    queryKey: ["impact", repoId, node.id, depth, minConfidence],
-    queryFn: () => api.impact(repoId, node.id, { depth, minConfidence, limit: LIMIT }),
+    queryKey: ["impact", repoId, node.id, depth, minConfidence, followOverrides],
+    queryFn: () => api.impact(repoId, node.id, { depth, minConfidence, limit: LIMIT, followOverrides }),
     placeholderData: (prev) => prev,
   });
 
@@ -55,6 +59,7 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
           options={CONFIDENCE_OPTIONS}
           onChange={(v) => setImpact({ impactMinConfidence: v })}
         />
+        <FollowOverridesToggle />
         <span className="spacer" />
         {isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
@@ -80,7 +85,7 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
               <div className="chips">
                 {affectedEntries.map(([decorator, count]) => (
                   <span key={decorator} className="chip chip-entry mono">
-                    @{decorator}: <strong>{count}</strong>
+                    {decoratorLabel(decorator)}: <strong>{count}</strong>
                   </span>
                 ))}
               </div>
@@ -119,7 +124,7 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
                           <KindBadge kind={n.kind} />
                           <span className="row-name">{displayName(n)}</span>
                           {n.is_test && <span className="tag tag-test">test</span>}
-                          {n.entry_decorator && <span className="tag tag-entry mono">@{n.entry_decorator}</span>}
+                          {n.entry_decorator && <span className="tag tag-entry mono">{decoratorLabel(n.entry_decorator)}</span>}
                           <span className="row-file">{baseName(n.path)}</span>
                         </button>
                       </li>
@@ -143,6 +148,8 @@ export function ImpactView({ repoId, node }: { repoId: string; node: NodeInfo })
               </div>
             </details>
           )}
+
+          <QueryLimitations />
         </div>
       )}
     </section>

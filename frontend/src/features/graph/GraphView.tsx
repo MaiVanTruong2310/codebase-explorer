@@ -3,7 +3,7 @@ import cytoscape, { type Core, type ElementDefinition, type StylesheetJson } fro
 import dagre from "cytoscape-dagre";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import type { Graph, NodeInfo } from "../../api/types";
+import type { EdgeKind, Graph, NodeInfo } from "../../api/types";
 import {
   CONFIDENCE_OPTIONS,
   ErrorBox,
@@ -39,12 +39,16 @@ export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) 
   const depth = Math.min(useExplorer((s) => s.graphDepth), maxDepth);
   const minConfidence = useExplorer((s) => s.graphMinConfidence);
   const imports = useExplorer((s) => s.graphImports);
+  const inherits = useExplorer((s) => s.graphInherits);
+  const overrides = useExplorer((s) => s.graphOverrides);
+  const references = useExplorer((s) => s.graphReferences);
   const setGraph = useExplorer((s) => s.setGraph);
   const select = useExplorer((s) => s.select);
 
   const { data, error, isFetching } = useQuery({
-    queryKey: ["graph", repoId, node.id, depth, minConfidence, imports],
-    queryFn: () => api.graph(repoId, node.id, { depth, minConfidence, imports }),
+    queryKey: ["graph", repoId, node.id, depth, minConfidence, imports, inherits, overrides, references],
+    queryFn: () =>
+      api.graph(repoId, node.id, { depth, minConfidence, imports, inherits, overrides, references }),
     placeholderData: (prev) => prev,
   });
   const stale = data !== undefined && data.center.id !== node.id;
@@ -78,6 +82,28 @@ export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) 
         <label className="check" title="Thêm cạnh file import file (chỉ có ý nghĩa khi chọn file)">
           <input type="checkbox" checked={imports} onChange={(e) => setGraph({ graphImports: e.target.checked })} />
           Import
+        </label>
+        <label className="check" title="Thêm cạnh INHERITS: class kế thừa class hoặc interface trong repo">
+          <input type="checkbox" checked={inherits} onChange={(e) => setGraph({ graphInherits: e.target.checked })} />
+          Kế thừa
+        </label>
+        <label
+          className="check"
+          title="Thêm cạnh OVERRIDES: method ghi đè hoặc cài đặt method của lớp cha, interface (Java, TS, C#, Go). Impact và trace đi qua cạnh này."
+        >
+          <input type="checkbox" checked={overrides} onChange={(e) => setGraph({ graphOverrides: e.target.checked })} />
+          Ghi đè
+        </label>
+        <label
+          className="check"
+          title="Thêm cạnh REFERENCES: hàm được truyền như giá trị (callback). Không phải lời gọi trực tiếp."
+        >
+          <input
+            type="checkbox"
+            checked={references}
+            onChange={(e) => setGraph({ graphReferences: e.target.checked })}
+          />
+          Tham chiếu
         </label>
         <span className="spacer" />
         {data && !stale && (
@@ -119,7 +145,19 @@ export function GraphView({ repoId, node }: { repoId: string; node: NodeInfo }) 
   );
 }
 
-function Legend({ contains, mcp }: { contains: boolean; mcp: boolean }) {
+/** Loại cạnh không phải lời gọi, chỉ hiện trong chú thích khi đồ thị có cạnh đó. */
+const EXTRA_EDGE_LEGEND: { kind: EdgeKind; label: string; title: string }[] = [
+  { kind: "IMPORTS", label: "import", title: "IMPORTS: file import file" },
+  { kind: "INHERITS", label: "kế thừa", title: "INHERITS: class kế thừa class hoặc interface trong repo" },
+  {
+    kind: "OVERRIDES",
+    label: "ghi đè",
+    title: "OVERRIDES: method ghi đè hoặc cài đặt method của lớp cha, interface",
+  },
+  { kind: "REFERENCES", label: "tham chiếu", title: "REFERENCES: hàm được truyền như giá trị, không phải lời gọi" },
+];
+
+function Legend({ contains, mcp, kinds }: { contains: boolean; mcp: boolean; kinds: Set<string> }) {
   return (
     <div className="graph-legend" aria-label="Chú thích">
       <span>
@@ -149,6 +187,11 @@ function Legend({ contains, mcp }: { contains: boolean; mcp: boolean }) {
       <span>
         <i className="lg-line low" /> thấp
       </span>
+      {EXTRA_EDGE_LEGEND.filter((x) => kinds.has(x.kind)).map((x) => (
+        <span key={x.kind} title={x.title}>
+          <i className={`lg-line ${x.kind}`} /> {x.label}
+        </span>
+      ))}
       {contains && (
         <span title="File chứa hàm, class chứa method: không phải lời gọi">
           <i className="lg-line contains" /> chứa
@@ -255,6 +298,29 @@ function buildStyle(): StylesheetJson {
     { selector: "edge.medium", style: { "line-style": "dashed", "line-dash-pattern": [6, 4] } },
     { selector: "edge.low", style: { "line-style": "dotted", "line-color": v("--edge-weak"), "target-arrow-color": v("--edge-weak") } },
     { selector: "edge.IMPORTS", style: { "line-color": v("--kind-file"), "target-arrow-color": v("--kind-file"), width: 1 } },
+    {
+      selector: "edge.INHERITS",
+      style: { "line-color": v("--kind-class"), "target-arrow-color": v("--kind-class"), "target-arrow-fill": "hollow" },
+    },
+    {
+      selector: "edge.OVERRIDES",
+      style: {
+        "line-color": v("--kind-class"),
+        "target-arrow-color": v("--kind-class"),
+        "target-arrow-fill": "hollow",
+        "line-style": "dashed",
+        "line-dash-pattern": [3, 3],
+      },
+    },
+    {
+      selector: "edge.REFERENCES",
+      style: {
+        "line-color": v("--kind-function"),
+        "target-arrow-color": v("--kind-function"),
+        "target-arrow-shape": "vee",
+        "line-style": "dotted",
+      },
+    },
     { selector: "edge.in", style: { "line-color": v("--edge-in"), "target-arrow-color": v("--edge-in"), width: 2.2 } },
     { selector: "edge.out", style: { "line-color": v("--edge-out"), "target-arrow-color": v("--edge-out"), width: 2.2 } },
     {
@@ -550,6 +616,7 @@ function CytoscapeGraph({
       <Legend
         contains={elements.some((e) => e.classes === "contains")}
         mcp={graph.nodes.some((n) => n.kind === "mcp")}
+        kinds={new Set(graph.edges.map((e) => e.kind))}
       />
     </div>
   );

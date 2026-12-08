@@ -11,7 +11,8 @@ export type EdgeKind =
   | "DISPATCHES"
   | "USES_FIXTURE"
   | "INHERITS"
-  /** Method Java override method của lớp cha / interface (impact, trace đi theo cạnh này). */
+  /** Method override / cài đặt method của lớp cha hoặc interface (Java, TS, C#, Go); impact,
+   *  trace đi theo cạnh này. */
   | "OVERRIDES"
   | "REFERENCES";
 
@@ -361,6 +362,8 @@ export interface ChangesRequest {
   depth?: number;
   min_confidence?: Confidence;
   limit?: number;
+  /** Như follow_overrides của /impact; backend mặc định true. */
+  follow_overrides?: boolean;
 }
 
 export interface Changes {

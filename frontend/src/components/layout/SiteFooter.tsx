@@ -56,11 +56,11 @@ export function SiteFooter() {
             </Link>
             <p className="site-footer-tagline">
               Bản đồ gọi hàm và phân tích ảnh hưởng cho codebase của bạn. Hiện hỗ trợ Python,
-              Java, TypeScript và JavaScript, thêm ngôn ngữ khác sắp ra mắt.
+              Java, TypeScript, JavaScript, C# và Go.
             </p>
             <div>
               <Badge variant="neutral" size="sm" mono>
-                Python, Java, TS, JS
+                Python, Java, TS, JS, C#, Go
               </Badge>
             </div>
           </div>

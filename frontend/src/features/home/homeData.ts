@@ -76,8 +76,8 @@ export const LANGUAGES: LanguageItem[] = [
   { name: "Java", status: "ready" },
   { name: "TypeScript", status: "ready" },
   { name: "JavaScript", status: "ready" },
-  { name: "Go", status: "planned" },
-  { name: "C#", status: "planned" },
+  { name: "C#", status: "ready" },
+  { name: "Go", status: "ready" },
 ];
 
 export interface BenchmarkRow {
@@ -93,6 +93,8 @@ export interface BenchmarkRow {
  * Quy mô và thời gian quét (gồm ghi DB) trên repo công khai.
  * Python: docs/benchmarks/core-public-repos.md (CALLS = high + medium + low).
  * Java: docs/benchmarks/java-phase1.md, mục "Kiểm đầu cuối qua API".
+ * TS/JS: thời gian ghi DB ở docs/benchmarks/core-public-repos.md (date-fns, quét lần đầu); số CALLS
+ * lấy từ docs/benchmarks/ts-testset.md (lần chấm 2), không đo cùng một lần.
  */
 export const BENCHMARK_ROWS: BenchmarkRow[] = [
   { repo: "requests", language: "Python", files: "37", calls: "1.142", scan: "0,6 s" },
@@ -102,6 +104,7 @@ export const BENCHMARK_ROWS: BenchmarkRow[] = [
   { repo: "spring-petclinic", language: "Java", files: "50", calls: "295", scan: "1,3 s" },
   { repo: "jsoup", language: "Java", files: "216", calls: "16.029", scan: "5,1 s" },
   { repo: "py4j", language: "Python + Java", files: "149 + 58", calls: "3.517", scan: "2,4 s" },
+  { repo: "date-fns", language: "TypeScript + JS", files: "1.778", calls: "2.760", scan: "13,4 s" },
 ];
 
 /** Những giới hạn đã biết, hiển thị công khai cạnh số đo. */
@@ -110,14 +113,15 @@ export const BENCHMARK_CAVEATS = [
   "Java: tập kiểm tra 4 repo đã chọn và đóng băng nhưng chưa chấm; 15 lời gọi tự kiểm trên spring-petclinic đều đúng, nhưng đó là tập dùng để tinh chỉnh.",
   "Không có cạnh nối Python với Java trong cùng repo (py4j gọi Java qua proxy lúc chạy), nên impact của method Java không thấy nơi gọi phía Python.",
   "fastapi có nhiều cạnh độ tin cậy thấp (6.307) hơn cạnh cao (3.617) vì nhiều hàm trùng tên.",
+  "Go và C# chưa có số đo quét kèm ghi DB nên chưa có trong bảng. Go mới có số phân tích trong bộ nhớ (go-zero 1.027 file .go: 7,6 s, không ghi DB).",
+  "date-fns: thời gian ghi DB và số cạnh CALLS lấy từ hai lần đo khác nhau.",
   "Đo một lần mỗi repo trên một máy dev Windows. Một lần quét lại Django sau đó mất 597 s ở bước ghi DB, chưa giải thích được.",
 ];
 
 /** Tính năng đang làm, chưa có trong sản phẩm. */
 export const ROADMAP_ITEMS = [
-  "Thêm ngôn ngữ: Go, C#",
   "Đồng bộ tự động theo nhánh GitHub",
-  "MCP server để Claude Code, Cursor đọc đồ thị code",
+  "Thêm tool MCP phân tích (impact, trace, tests-for); hiện có 4 tool chỉ đọc",
   "Mã hóa tên định danh bằng AWS KMS BYOK",
 ];
 
@@ -254,7 +258,7 @@ export const WORKFLOW_STEPS: WorkflowStepItem[] = [
     bullets: [
       "Giới hạn an toàn: bỏ qua file lớn hơn 5 MB, dừng khi quá 20.000 file, không theo symlink.",
       "Không lưu nội dung mã nguồn trong PostgreSQL, chỉ lưu đường dẫn và số dòng.",
-      "Hỗ trợ Python, Java, TypeScript và JavaScript, kể cả repo trộn nhiều ngôn ngữ; Go, C# đang được thêm.",
+      "Hỗ trợ Python, Java, TypeScript, JavaScript, C# và Go, kể cả repo trộn nhiều ngôn ngữ (lời gọi chỉ nối trong cùng họ ngôn ngữ).",
     ],
     filename: "scan.sh",
     language: "bash",

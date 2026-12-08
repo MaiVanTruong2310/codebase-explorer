@@ -152,3 +152,12 @@ def test_api_accepts_follow_overrides(client: TestClient, scope: RepoScope) -> N
     tests = client.get(f"{base}/tests-for", params={"node": WRITE,
                                                     "follow_overrides": "false"})
     assert tests.status_code == 200 and tests.json()["total"] == 0
+
+
+def test_api_graph_includes_overrides_on_request(client: TestClient, scope: RepoScope) -> None:
+    url = f"/api/repos/{scope.repo_id}/graph"
+    plain = client.get(url, params={"node": SAVE_IMPL}).json()
+    assert not any(e["kind"] == "OVERRIDES" for e in plain["edges"])
+    shown = client.get(url, params={"node": SAVE_IMPL, "overrides": True}).json()
+    assert [(e["source"], e["target"]) for e in shown["edges"]
+            if e["kind"] == "OVERRIDES"] == [(SAVE_IMPL, SAVE_IFACE)]

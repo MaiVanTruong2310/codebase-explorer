@@ -15,6 +15,9 @@ import {
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
+import { decoratorLabel } from "../../api/decorators";
+import { FollowOverridesToggle } from "../impact/FollowOverridesToggle";
+import { QueryLimitations } from "../impact/QueryLimitations";
 
 /** Tìm các đường gọi ngắn nhất từ node đang chọn (source) tới một node đích (target). */
 export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) {
@@ -24,6 +27,7 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
   const [minConfidence, setMinConfidence] = useState<Confidence>("low");
   const [kPaths, setKPaths] = useState<number>(5);
   const select = useExplorer((s) => s.select);
+  const followOverrides = useExplorer((s) => s.followOverrides);
 
   const searchQuery = targetInput.trim();
   const suggestions = useQuery({
@@ -44,8 +48,8 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
     .slice(0, 6);
 
   const trace = useQuery({
-    queryKey: ["trace", repoId, node.id, targetId, depth, minConfidence, kPaths],
-    queryFn: () => api.trace(repoId, node.id, targetId, { depth, minConfidence, kPaths }),
+    queryKey: ["trace", repoId, node.id, targetId, depth, minConfidence, kPaths, followOverrides],
+    queryFn: () => api.trace(repoId, node.id, targetId, { depth, minConfidence, kPaths, followOverrides }),
     enabled: targetId.trim().length > 0,
     retry: false,
   });
@@ -87,6 +91,7 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
           options={[3, 5, 10].map((k) => ({ value: k, label: String(k), title: `tối đa ${k} đường ngắn nhất` }))}
           onChange={setKPaths}
         />
+        <FollowOverridesToggle />
         <span className="spacer" />
         {trace.isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>
@@ -219,7 +224,7 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
                             </span>
                             {stepNode?.is_test && <span className="tag tag-test">test</span>}
                             {stepNode?.entry_decorator && (
-                              <span className="tag tag-entry mono">@{stepNode.entry_decorator}</span>
+                              <span className="tag tag-entry mono">{decoratorLabel(stepNode.entry_decorator)}</span>
                             )}
                             <span className="row-file mono">{stepNode ? baseName(stepNode.path) : stepId}</span>
                           </button>
@@ -240,6 +245,14 @@ export function TraceView({ repoId, node }: { repoId: string; node: NodeInfo }) 
               ))}
             </ol>
           </>
+        )}
+        {trace.data && (
+          <QueryLimitations
+            extra={[
+              "Chỉ liệt kê đường ngắn nhất (tối đa số đường đã chọn); đường dài hơn không hiện.",
+              "Là đường tĩnh trong đồ thị: không chứng minh code thật sự chạy qua đường đó.",
+            ]}
+          />
         )}
       </div>
     </section>
