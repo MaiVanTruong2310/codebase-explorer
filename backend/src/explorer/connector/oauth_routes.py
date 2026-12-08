@@ -37,7 +37,10 @@ from ..api.deps import SessionDep, client_ip
 from ..auth.policy import enforce_workspace_access
 from ..auth.sessions import COOKIE_NAME, now, resolve_session
 from ..auth.workspaces import active_membership, workspaces_of
+from ..billing.contracts import limits_for
 from ..core.config import get_settings
+from ..core.errors import PlanLimitError
+from ..core.plans import require_mcp
 from ..store.models import OAuthClient
 from . import consent_page
 from . import oauth_store as store
@@ -334,6 +337,10 @@ async def authorize_decision(request: Request) -> Response:
                 enforce_workspace_access(db, member.tenant, active.user, active.session, now())
             except HTTPException as exc:
                 return _error_page(f"Workspace chưa cho phép truy cập: {exc.detail}")
+            try:
+                require_mcp(limits_for(db, member.tenant))
+            except PlanLimitError as exc:
+                return _error_page(str(exc))
             code = store.create_code(
                 db, client, user_id=active.user.id, tenant_id=tenant_id,
                 scope=store.parse_scope(params.get("scope")),

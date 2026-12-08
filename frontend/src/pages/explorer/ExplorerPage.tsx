@@ -68,11 +68,14 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
     enabled: nodeId !== null,
   });
   // Owner/admin và developer quét lại được (backend auth/rbac.py::can_rescan; người không phải
-  // owner/admin bị giới hạn tần suất). Read-only có quyền maintainer trên repo cũng quét được
-  // ở backend, nhưng giao diện chưa biết quyền theo repo nên chưa hiện nút cho họ.
+  // owner/admin bị giới hạn tần suất). Workspace Enterprise: developer chỉ quét được khi có
+  // quyền maintainer trên repo (PlanLimits.members_can_rescan = False), mà giao diện chưa biết
+  // quyền theo repo nên không hiện nút cho họ; read-only có quyền maintainer cũng vậy.
+  const isEnterprisePlan = plan?.plan === "enterprise";
   const canRescan = useAuthStore(
     (st) =>
-      isWorkspaceManager(st.session?.workspaceRole) || st.session?.workspaceRole === "developer",
+      isWorkspaceManager(st.session?.workspaceRole) ||
+      (st.session?.workspaceRole === "developer" && !isEnterprisePlan),
   );
   const rescan = useMutation({
     mutationFn: () => api.rescan(repoId),

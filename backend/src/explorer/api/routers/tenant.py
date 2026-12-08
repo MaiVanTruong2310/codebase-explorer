@@ -17,7 +17,14 @@ from ...auth.audit import record
 from ...auth.seats import lock_tenant, seats_used
 from ...billing import payee, period, plan_requests
 from ...billing.contracts import limits_for
-from ...core.plans import DEFAULT_PLAN, PAID_PLAN_PRICES_VND, BillingCycle, plan_rank
+from ...core.plans import (
+    DEFAULT_PLAN,
+    PAID_PLAN_PRICES_VND,
+    BillingCycle,
+    check_seats_fit,
+    limits_of,
+    plan_rank,
+)
 from ...store.models import PlanRequest, Tenant
 from ...tenancy import count_repos
 from ..deps import ContextDep, OwnerDep, SessionDep, TenantDep, client_ip
@@ -34,6 +41,7 @@ def _plan_out(session: Session, tenant: Tenant, repo_count: int) -> PlanOut:
                    max_files=limits.max_files, max_depth=limits.max_depth,
                    features=sorted(limits.features), repo_count=repo_count,
                    max_members=limits.max_members, seats_used=seats_used(session, tenant.id),
+                   mcp_enabled=limits.mcp_enabled, repo_access=limits.repo_access,
                    plan_started_at=tenant.plan_started_at,
                    plan_expires_at=tenant.plan_expires_at,
                    renew_by=period.renew_by(tenant.plan_expires_at),
@@ -68,9 +76,11 @@ def get_plan(tenant: TenantDep, session: SessionDep, ctx: ContextDep) -> PlanOut
 def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDep) -> PlanOut:
     """Chỉ hạ gói (hoặc giữ nguyên). Nâng gói trả 402: phải tạo yêu cầu thanh toán.
 
-    Hạ gói không xóa repo và không gỡ thành viên: repo vượt hạn mức vẫn xem được call graph
-    trong giới hạn gói mới, thành viên vượt số seat vẫn ở lại; chỉ không thêm được repo hay
-    mời thêm người cho tới khi nằm trong hạn mức."""
+    Hạ gói không xóa repo: repo vượt hạn mức vẫn xem được call graph trong giới hạn gói mới,
+    chỉ không thêm được repo cho tới khi nằm trong hạn mức. Số người thì phải nằm trong hạn
+    mức gói mới ngay lúc hạ (403 nếu còn vượt): owner gỡ bớt thành viên hoặc thu hồi lời mời
+    trước. Workspace tự hết hạn (không do owner chọn) vẫn giữ thành viên cũ, chỉ không mời
+    thêm được."""
     # Khoá dòng tenant trước (cùng thứ tự với plan_requests.approve: tenant rồi tới yêu cầu) và
     # đọc lại gói sau khi giữ khoá: Operator có thể vừa duyệt nâng gói, không được ghi đè mất.
     # Phải đọc kết quả (scalar): populate_existing chỉ nạp lại đối tượng khi hàng được fetch;
@@ -86,6 +96,10 @@ def set_plan(body: PlanIn, request: Request, admin: OwnerDep, session: SessionDe
         raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED,
                             "Nâng gói cần thanh toán: tạo yêu cầu nâng gói, chuyển khoản theo "
                             "mã VietQR và chờ duyệt.")
+    if body.plan != old:
+        # Không cho hạ khi số người còn vượt hạn mức của gói mới (Teams nhiều người xuống Pro
+        # một người): nếu không, cả nhóm vẫn dùng đủ tính năng với giá một người.
+        check_seats_fit(limits_of(body.plan), seats_used(session, admin.tenant.id))
     admin.tenant.plan = body.plan
     if body.plan == DEFAULT_PLAN:
         period.clear(admin.tenant)  # về gói miễn phí thì không còn kỳ hạn

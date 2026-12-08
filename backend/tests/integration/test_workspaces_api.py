@@ -120,3 +120,24 @@ def test_member_leaves_and_admin_removes(app_factory: Callable[[], TestClient],
     assert member.get("/api/me").json()["tenant_id"] is None
     # Gói dịch vụ chỉ owner đổi được.
     assert owner.put("/api/tenant/plan", json={"plan": "pro"}).status_code == 200
+
+
+def test_one_free_workspace_per_account(app_factory: Callable[[], TestClient],
+                                        no_fallback: None) -> None:
+    """Workspace Starter thứ hai của cùng một owner bị chặn (né hạn mức 1 repo)."""
+    c = app_factory()
+    register(c, email="an@acme.vn", company="Acme")  # Teams, không tính là workspace miễn phí
+    assert c.post("/api/workspaces", json={"name": "Free một"}).status_code == 201
+    second = c.post("/api/workspaces", json={"name": "Free hai"})
+    assert second.status_code == 400 and "Starter" in second.json()["detail"]
+
+
+def test_downgrade_blocked_while_seats_exceed_new_plan(app_factory: Callable[[], TestClient],
+                                                       no_fallback: None) -> None:
+    """Teams có lời mời đang chờ (2 seat) không hạ được xuống Pro (1 người)."""
+    owner = app_factory()
+    register(owner, email="owner@acme.vn", company="Acme")
+    _invite(owner, "dev@acme.vn")
+    blocked = owner.put("/api/tenant/plan", json={"plan": "pro"})
+    assert blocked.status_code == 403, blocked.text
+    assert owner.get("/api/tenant/plan").json()["plan"] == "teams"

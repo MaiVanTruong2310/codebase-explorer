@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..billing.period import effective_plan
+from ..core.plans import DEFAULT_PLAN, MAX_FREE_WORKSPACES
 from ..store.models import Membership, Tenant, User
 from .accounts import AccountError, unique_slug
 from .audit import record
@@ -41,6 +43,14 @@ def create_workspace(db: Session, user: User, name: str) -> WorkspaceRow:
     clean = name.strip()
     if len(clean) < 2:
         raise AccountError("tên workspace cần ít nhất 2 ký tự")
+    # Khoá dòng user để hai yêu cầu tạo cùng lúc không cùng thấy "chưa có workspace miễn phí".
+    db.execute(select(User.id).where(User.id == user.id).with_for_update()).all()
+    free_owned = sum(1 for row in workspaces_of(db, user.id)
+                     if row.membership.role == OWNER and effective_plan(row.tenant) == DEFAULT_PLAN)
+    if free_owned >= MAX_FREE_WORKSPACES:
+        raise WorkspaceError(
+            f"mỗi tài khoản chỉ làm owner tối đa {MAX_FREE_WORKSPACES} workspace gói Starter "
+            "(miễn phí); hãy nâng cấp workspace hiện có hoặc dùng workspace đó")
     tenant = Tenant(slug=unique_slug(db, clean), name=clean[:200])
     db.add(tenant)
     db.flush()

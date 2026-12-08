@@ -59,6 +59,10 @@ interface NavItem {
   adminOnly?: boolean;
   /** Chỉ hiện ở workspace gói Enterprise. */
   enterpriseOnly?: boolean;
+  /** Ẩn khi gói không có kết nối MCP. */
+  needsMcp?: boolean;
+  /** Ẩn khi workspace chỉ có một người (Starter, Pro): không có gì để quản lý. */
+  needsTeam?: boolean;
 }
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
@@ -84,6 +88,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         label: "Kết nối MCP",
         icon: <KeyIcon size={16} />,
         tab: "tokens",
+        needsMcp: true,
       },
       { to: CONSOLE_PATHS.appearance, label: "Giao diện", icon: <SunIcon size={16} /> },
     ],
@@ -101,6 +106,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         label: "Thành viên & quyền repo",
         icon: <UsersIcon size={16} />,
         adminOnly: true,
+        needsTeam: true,
       },
       {
         to: CONSOLE_PATHS.access,
@@ -120,6 +126,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
         label: "IP đăng nhập",
         icon: <MonitorIcon size={16} />,
         adminOnly: true,
+        enterpriseOnly: true,
       },
       {
         to: `${CONSOLE_PATHS.settings}?tab=billing`,
@@ -208,7 +215,11 @@ export function ConsoleLayout({
   // Workspace đang bị chặn (hoặc chưa biết): không gọi API workspace, backend sẽ trả 403.
   const locked = flags.data === undefined || forcePassword || contractState === "expired"
     || forceMfa || mfaFinishing;
-  const planId = useTenantPlan(!locked).data?.plan;
+  const plan = useTenantPlan(!locked).data;
+  const planId = plan?.plan;
+  // Workspace một người và không còn ai để gỡ (Starter, Pro): trang Thành viên chỉ có thể trống.
+  // Workspace hạ gói còn thành viên cũ (seats_used > 1) vẫn thấy để gỡ bớt.
+  const soloWorkspace = plan !== undefined && plan.max_members === 1 && plan.seats_used <= 1;
   // Chưa biết loại tài khoản (đang tải) thì ẩn luôn, tránh chớp banner với tài khoản công ty.
   const hideVerify = flags.data === undefined || flags.data.account_kind === "managed";
   // Chưa biết cờ chính sách (đang tải hoặc lỗi) thì chưa hiện nội dung workspace: render sớm sẽ
@@ -336,6 +347,8 @@ export function ConsoleLayout({
               {group.items
                 .filter((item) => !item.adminOnly || isAdmin)
                 .filter((item) => !item.enterpriseOnly || planId === "enterprise")
+                .filter((item) => !item.needsMcp || plan?.mcp_enabled !== false)
+                .filter((item) => !item.needsTeam || !soloWorkspace)
                 .map((item) => (
                 <Link
                   key={item.label}

@@ -29,6 +29,8 @@ class PlanOut(BaseModel):
     repo_count: int
     max_members: int | None = None  # số seat; None: không giới hạn
     seats_used: int = 0  # thành viên (kể cả bị khoá) + lời mời đang chờ
+    mcp_enabled: bool = True  # kết nối MCP (Starter không có)
+    repo_access: bool = False  # phân quyền theo repo (Teams, Enterprise)
     # Kỳ hạn (billing/period.py). `plan_expires_at` None: gói không có kỳ hạn.
     plan_started_at: datetime | None = None  # ngày đăng ký gói hiện tại
     plan_expires_at: datetime | None = None

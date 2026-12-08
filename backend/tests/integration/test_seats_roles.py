@@ -96,8 +96,10 @@ def test_accept_blocked_after_downgrade(app_factory: Callable[[], TestClient],
     owner = app_factory()
     register(owner, email="owner@acme.vn")
     token = _token(_invite(owner, "dev@acme.vn"))
-    # Hạ gói sau khi mời: gói Pro chỉ 1 seat, owner đã dùng.
-    assert owner.put("/api/tenant/plan", json={"plan": "pro"}).status_code == 200
+    # Owner không tự hạ được khi lời mời đang chờ làm số seat vượt gói Pro (1 seat).
+    assert owner.put("/api/tenant/plan", json={"plan": "pro"}).status_code == 403
+    # Gói bị hạ không qua owner (hết hạn, Operator): giả lập bằng cách đặt thẳng trong DB.
+    force_plan(owner, "pro")
     res = app_factory().post(f"/api/invites/{token}/accept", json={"password": PASSWORD})
     assert res.status_code == 403 and res.json()["code"] == "plan_limit"
     # Không tạo dở tài khoản: nâng gói lại thì nhận được bằng đúng link đó.
@@ -112,8 +114,12 @@ def test_downgrade_keeps_existing_members(app_factory: Callable[[], TestClient],
     register(owner, email="owner@acme.vn")
     member = app_factory()
     invite_and_accept(owner, member, "dev@acme.vn")
-    assert owner.put("/api/tenant/plan", json={"plan": "starter"}).status_code == 200
-    # Không gỡ ai: người đã vào vẫn dùng được; chỉ không mời thêm.
+    # Owner không tự hạ được khi còn thành viên vượt hạn mức Starter (1 người).
+    assert owner.put("/api/tenant/plan", json={"plan": "starter"}).status_code == 403
+    assert _plan(owner)["plan"] == "teams"
+    # Gói bị hạ không qua owner (hết hạn, Operator): không gỡ ai, người đã vào vẫn dùng được;
+    # chỉ không mời thêm.
+    force_plan(owner, "starter")
     assert len(owner.get("/api/admin/users").json()) == 2
     assert member.get("/api/me").json()["tenant_name"] == "Acme Việt Nam"
     plan = _plan(owner)

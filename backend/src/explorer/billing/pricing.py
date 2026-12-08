@@ -31,6 +31,9 @@ CYCLES: tuple[BillingCycle, ...] = ("monthly", "annual")
 # Giới hạn vệ sinh (phải khớp `MIN_PRICE`/`MAX_PRICE` ở `frontend/.../priceBook.ts`).
 MIN_PRICE = 10_000
 MAX_PRICE = 100_000_000
+# Giá trả năm thấp nhất so với giá tháng. Chặn nhập thiếu một số 0 (ví dụ 50.000 thay vì 500.000)
+# làm trang Bảng giá hiện mức giảm vô lý; phải khớp `MAX_ANNUAL_DISCOUNT_PCT` ở `priceBook.ts`.
+MAX_ANNUAL_DISCOUNT_PCT = 50
 MAX_NOTE = 200
 # Giữ tối đa ngần này phiên bản gần nhất để lịch sử không phình vô hạn.
 MAX_VERSIONS = 100
@@ -132,6 +135,10 @@ def validate_table(table: Any) -> PriceTable:
             raise PricingError(
                 f"Giá trả theo năm của gói {plan} không được cao hơn giá theo tháng.",
                 "invalid_prices")
+        if clean[plan]["annual"] * 100 < clean[plan]["monthly"] * (100 - MAX_ANNUAL_DISCOUNT_PCT):
+            raise PricingError(
+                f"Giá trả theo năm của gói {plan} giảm quá {MAX_ANNUAL_DISCOUNT_PCT}% so với "
+                "giá theo tháng; kiểm tra lại số 0.", "invalid_prices")
     return clean
 
 

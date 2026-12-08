@@ -21,7 +21,8 @@ from ..auth.sessions import now
 from ..auth.workspaces import active_membership
 from ..billing.contracts import limits_for
 from ..billing.period import expire_if_due
-from ..core.plans import PlanLimits
+from ..core.errors import PlanLimitError
+from ..core.plans import PlanLimits, require_mcp
 from ..store.models import User
 from ..tenancy import TenantContext
 from .oauth_store import family_expired, resolve_access, revoke_family, touch_access
@@ -69,10 +70,17 @@ def authenticate(db: Session, token: str) -> McpPrincipal:
         raise McpAuthError("kết nối đã quá thời hạn phiên của công ty")
     # Chỉ ghi lần dùng cuối khi đã qua mọi kiểm tra.
     expired = expire_if_due(db, current.tenant, t)
-    touched = touch_access(row, t)
-    if expired or touched:
+    plan = limits_for(db, current.tenant)
+    if expired:
+        db.commit()  # lưu việc hạ gói dù lần gọi này bị từ chối ngay dưới
+    try:
+        # Token cấp lúc workspace còn gói trả phí không sống sót sau khi hạ/hết hạn về Starter.
+        require_mcp(plan)
+    except PlanLimitError as exc:
+        raise McpAuthError(str(exc)) from exc
+    if touch_access(row, t):
         db.commit()
     return McpPrincipal(context=TenantContext.of(current.membership),
-                        plan=limits_for(db, current.tenant),
+                        plan=plan,
                         scopes=frozenset(row.scope.split()),
                         tenant_name=current.tenant.name)
