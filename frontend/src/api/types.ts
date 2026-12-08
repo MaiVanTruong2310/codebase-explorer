@@ -46,6 +46,10 @@ export interface TenantPlan {
   max_members: number | null;
   /** Thành viên (kể cả đang bị khoá) + lời mời đang chờ. */
   seats_used: number;
+  /** Gói có kết nối MCP (Starter không có). */
+  mcp_enabled: boolean;
+  /** Gói có phân quyền theo repo (Teams, Enterprise). */
+  repo_access: boolean;
   /** Ngày đăng ký gói hiện tại (giữ nguyên qua các lần gia hạn); null với Starter. */
   plan_started_at: string | null;
   /** Hết kỳ đã trả; null: gói không có kỳ hạn. */

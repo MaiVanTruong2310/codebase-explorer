@@ -20,7 +20,7 @@ from ...auth.seats import lock_tenant
 from ...billing.contracts import limits_for
 from ...core.config import get_settings
 from ...core.errors import NotFoundError
-from ...core.plans import PlanLimits, check_new_repo
+from ...core.plans import PlanLimits, check_new_repo, require_repo_access
 from ...github import app_auth
 from ...github.installations import find_repo_access, has_active_installation
 from ...github.tarball import GitHubRepo, parse_github_url, validate_ref
@@ -224,8 +224,12 @@ def get_repo(scope: ScopeDep) -> RepoOut:
 
 @router.patch("/{repo_id}")
 def patch_repo(body: RepoPatch, request: Request, scope: ScopeDep, session: SessionDep,
-               admin: AdminDep) -> RepoOut:
-    """Đổi chế độ quyền xem: `tenant` (mọi thành viên) hoặc `manual` (chỉ người được cấp)."""
+               admin: AdminDep, plan: PlanDep) -> RepoOut:
+    """Đổi chế độ quyền xem: `tenant` (mọi thành viên) hoặc `manual` (chỉ người được cấp).
+    Chuyển sang `manual` cần gói có phân quyền theo repo (Teams trở lên); chuyển về `tenant`
+    thì gói nào cũng được, để workspace đã hạ gói tự gỡ giới hạn."""
+    if body.access_mode != "tenant":
+        require_repo_access(plan)
     old = scope.repo.access_mode
     scope.repo.access_mode = body.access_mode
     if body.access_mode != old:
@@ -367,8 +371,9 @@ def get_access(scope: ScopeDep, session: SessionDep, _admin: AdminDep) -> list[R
 
 @router.put("/{repo_id}/access/{user_id}")
 def grant_access(user_id: uuid.UUID, body: RepoAccessIn, request: Request, scope: ScopeDep,
-                 session: SessionDep, admin: AdminDep) -> RepoAccessOut:
+                 session: SessionDep, admin: AdminDep, plan: PlanDep) -> RepoAccessOut:
     """Cấp quyền tay (`source = 'manual'`); có hiệu lực khi repo ở chế độ `manual`."""
+    require_repo_access(plan)
     if session.get(Membership, (scope.tenant_id, user_id)) is None:
         raise NotFoundError("user")
     row = session.get(RepoAccess, (scope.tenant_id, scope.repo_id, user_id))

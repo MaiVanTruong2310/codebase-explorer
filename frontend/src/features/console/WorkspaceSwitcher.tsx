@@ -53,7 +53,11 @@ export function WorkspaceSwitcher() {
 
   if (!session) return null;
   // Tài khoản công ty cấp không tạo workspace riêng được (backend trả 400); chưa biết thì ẩn.
-  const canCreate = flags.data !== undefined && flags.data.account_kind !== "managed";
+  // Mỗi tài khoản chỉ làm owner một workspace Starter (backend trả 400 khi tạo thêm): đã có thì
+  // ẩn nút. Danh sách chỉ tải khi mở menu, nên lúc chưa biết thì vẫn hiện, backend chặn nếu sai.
+  const ownsFreeWorkspace = (list.data ?? []).some((w) => w.role === "owner" && w.plan === "starter");
+  const canCreate =
+    flags.data !== undefined && flags.data.account_kind !== "managed" && !ownsFreeWorkspace;
 
   const label = (
     <>

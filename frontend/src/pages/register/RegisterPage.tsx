@@ -188,6 +188,12 @@ export function RegisterPage() {
   const { version: prices, ready: pricesReady } = useLatestPriceState();
   const activePlan = PLAN_CATALOG[plan];
   const displayPrice = priceLabel(plan, unitPriceOf(prices, plan, cycle), pricesReady);
+  // Mức giảm khi trả năm lấy theo bảng giá Operator đang phát hành, không ghi cứng.
+  const annualCut =
+    plan === "starter"
+      ? 0
+      : Math.round((1 - prices.prices[plan].annual / Math.max(1, prices.prices[plan].monthly)) * 100);
+  const annualNote = pricesReady && annualCut > 0 ? ` (-${annualCut}%)` : "";
 
   function focusField(id: string) {
     window.requestAnimationFrame(() => {
@@ -569,7 +575,7 @@ export function RegisterPage() {
                 <div className="ce-register-price">
                   <span className="ce-register-price-value">{displayPrice}</span>
                   <span className="ce-text-muted-sm">
-                    {cycle === "annual" ? "Thanh toán theo năm (-20%)" : "Thanh toán theo tháng"}
+                    {cycle === "annual" ? `Thanh toán theo năm${annualNote}` : "Thanh toán theo tháng"}
                   </span>
                 </div>
                 <CardDescription>{activePlan.quota}</CardDescription>
@@ -592,7 +598,7 @@ export function RegisterPage() {
                       aria-pressed={cycle === "annual"}
                       onClick={() => handleCycleChange("annual")}
                     >
-                      Theo năm (-20%)
+                      Theo năm{annualNote}
                     </button>
                   </div>
 

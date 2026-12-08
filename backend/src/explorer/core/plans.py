@@ -25,6 +25,9 @@ PLAN_IDS: tuple[PlanId, ...] = get_args(PlanId)
 
 # Workspace tạo mới (khách tự đăng ký) bắt đầu ở Starter.
 DEFAULT_PLAN: PlanId = "starter"
+# Số workspace Starter (miễn phí) một tài khoản được làm owner. Không có trần này thì một người
+# tạo vô số workspace, mỗi cái một repo và một kết nối GitHub, để né hạn mức 1 repo của Starter.
+MAX_FREE_WORKSPACES = 1
 
 # Tính năng phân tích nâng cao; call graph, cây, tìm kiếm, file lân cận và xem code thì gói
 # nào cũng có.
@@ -77,6 +80,10 @@ class PlanLimits:
     members_can_rescan: bool = True
     # Nhóm thành viên, ma trận quyền repo và xuất nhật ký (chỉ Enterprise).
     access_groups: bool = False
+    # MCP connector (Claude, Cursor): cấp token và gọi tool. Starter không có.
+    mcp_enabled: bool = True
+    # Quản lý quyền xem từng repo (chế độ `manual` và cấp quyền cho người): Teams và Enterprise.
+    repo_access: bool = False
 
     @property
     def name(self) -> str:
@@ -88,18 +95,18 @@ PLANS: dict[PlanId, PlanLimits] = {
     # không mở vai trò admin/read_only hay khoá thành viên ở gói thấp hơn Teams.
     "starter": PlanLimits("starter", max_repos=1, max_files=500, max_depth=3,
                           features=frozenset(), max_members=1, roles=TEAMS_ROLES,
-                          can_suspend_members=False),
+                          can_suspend_members=False, mcp_enabled=False),
     "pro": PlanLimits("pro", max_repos=10, max_files=TECH_MAX_FILES,
                       max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES, max_members=1,
                       roles=TEAMS_ROLES, can_suspend_members=False),
     "teams": PlanLimits("teams", max_repos=None, max_files=TECH_MAX_FILES,
                         max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
                         max_members=TEAMS_MAX_SEATS, roles=TEAMS_ROLES,
-                        can_suspend_members=False),
+                        can_suspend_members=False, repo_access=True),
     # Bảng giá ghi "tùy chỉnh theo hợp đồng"; tới khi có hợp đồng thì dùng giới hạn kỹ thuật.
     "enterprise": PlanLimits("enterprise", max_repos=None, max_files=TECH_MAX_FILES,
                              max_depth=TECH_MAX_DEPTH, features=ADVANCED_FEATURES,
-                             members_can_rescan=False, access_groups=True),
+                             members_can_rescan=False, access_groups=True, repo_access=True),
 }
 
 
@@ -185,6 +192,31 @@ def check_can_suspend(limits: PlanLimits) -> None:
         raise PlanLimitError(
             f"Gói {limits.name} không khoá được thành viên; chủ nhà chỉ gỡ họ khỏi workspace. "
             "Khoá tài khoản chỉ có ở gói Enterprise.", limits.plan)
+
+
+def require_mcp(limits: PlanLimits) -> None:
+    """MCP connector (cấp token, gọi tool): từ gói Pro trở lên."""
+    if not limits.mcp_enabled:
+        raise PlanLimitError(
+            f"Gói {limits.name} chưa có kết nối MCP. Nâng cấp lên Pro để dùng.", limits.plan)
+
+
+def require_repo_access(limits: PlanLimits) -> None:
+    """Giới hạn quyền xem từng repo (chế độ `manual`, cấp quyền cho người): Teams trở lên."""
+    if not limits.repo_access:
+        raise PlanLimitError(
+            f"Gói {limits.name} chưa có phân quyền theo repo; tính năng này có từ gói Teams.",
+            limits.plan)
+
+
+def check_seats_fit(limits: PlanLimits, seats_used: int) -> None:
+    """Hạ xuống gói `limits` chỉ được khi số seat đang dùng (thành viên + lời mời chờ) nằm trong
+    hạn mức của gói đó. Nếu không, workspace vừa trả giá gói thấp vừa giữ nguyên cả nhóm."""
+    if limits.max_members is not None and seats_used > limits.max_members:
+        raise PlanLimitError(
+            f"Gói {limits.name} cho tối đa {limits.max_members} người nhưng workspace đang dùng "
+            f"{seats_used} chỗ (gồm lời mời đang chờ). Gỡ bớt thành viên hoặc thu hồi lời mời "
+            "trước khi hạ gói.", limits.plan)
 
 
 def check_new_member(limits: PlanLimits, seats_used: int) -> None:

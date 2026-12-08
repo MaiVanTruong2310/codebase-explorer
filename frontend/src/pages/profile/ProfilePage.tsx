@@ -149,7 +149,10 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
   const setTheme = useThemeStore((s) => s.setTheme);
 
   const rawTab = searchParams.get("tab") as ProfileTabId | null;
-  const activeTab: ProfileTabId = rawTab && VALID_TABS.includes(rawTab) ? rawTab : "profile";
+  const activeTab: ProfileTabId =
+    rawTab && VALID_TABS.includes(rawTab) && !(rawTab === "tokens" && tenantPlan?.mcp_enabled === false)
+      ? rawTab
+      : "profile";
 
   // Tab 1: hồ sơ cá nhân
   const [nameInput, setNameInput] = useState(session?.name ?? "");
@@ -701,11 +704,10 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
             <CardHeader>
               <div className="site-cluster site-cluster--sm">
                 <CardTitle>Tích hợp</CardTitle>
-                <PlannedTag />
               </div>
               <CardDescription>
-                Thuộc workspace và chỉ admin cấu hình. Chưa có; mô tả dưới đây là
-                thiết kế.
+                Thuộc workspace và chỉ admin cấu hình. GitHub App dùng được; KMS BYOK chưa có,
+                mô tả dưới đây là thiết kế.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -717,19 +719,20 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
                       <strong className="ce-text-sm">GitHub App</strong>
                     </div>
                     <p className="ce-text-muted-sm">
-                      Cài GitHub App cho tổ chức, chọn repo và nhánh theo dõi; mỗi lần push sẽ quét
-                      lại phần thay đổi. Hiện repo được quét thủ công.
+                      Cài GitHub App để chọn repo (kể cả private) từ GitHub. Tự quét lại khi có
+                      push chưa có; hiện repo được quét lại thủ công.
                     </p>
                   </div>
-                  <Button type="button" variant="secondary" size="sm" disabled>
-                    Kết nối GitHub
-                  </Button>
+                  <ButtonLink to={CONSOLE_PATHS.repos} variant="secondary" size="sm">
+                    Mở trang Repo
+                  </ButtonLink>
                 </div>
                 <div className="ce-profile-planned-row">
                   <div>
                     <div className="ce-profile-item-title">
                       <KeyIcon size={16} />
                       <strong className="ce-text-sm">AWS KMS BYOK</strong>
+                      <PlannedTag />
                     </div>
                     <p className="ce-text-muted-sm">
                       Admin nhập ARN khóa KMS của công ty, kèm điều kiện{" "}
@@ -749,6 +752,9 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
       ),
     },
   ];
+
+  // Gói không có kết nối MCP (Starter): ẩn tab, backend cũng từ chối cấp token.
+  const visibleTabs = tabItems.filter((t) => t.id !== "tokens" || tenantPlan?.mcp_enabled !== false);
 
   const content = (
       <section className="site-section ce-profile-shell">
@@ -858,7 +864,7 @@ export function ProfilePage({ embedded = false }: { embedded?: boolean } = {}) {
           </div>
 
           <Tabs
-            items={tabItems}
+            items={visibleTabs}
             value={activeTab}
             onValueChange={handleTabChange}
             ariaLabel="Danh mục quản lý tài khoản"

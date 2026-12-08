@@ -168,9 +168,11 @@ export function PricingPage() {
                 onClick={() => handleCycleChange("annual")}
               >
                 <span>Thanh toán hàng năm</span>
-                <Badge variant="success" size="sm">
-                  {discountBadge}
-                </Badge>
+                {pricesReady && annualDiscount > 0 ? (
+                  <Badge variant="success" size="sm">
+                    {discountBadge}
+                  </Badge>
+                ) : null}
               </button>
             </div>
 

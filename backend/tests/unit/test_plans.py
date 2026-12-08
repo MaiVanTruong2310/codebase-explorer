@@ -20,8 +20,11 @@ from explorer.core.plans import (
     check_member_role,
     check_new_member,
     check_new_repo,
+    check_seats_fit,
     limits_of,
     require_feature,
+    require_mcp,
+    require_repo_access,
 )
 from explorer.store.queries import MAX_DEPTH
 
@@ -128,3 +131,24 @@ def test_lower_plans_do_not_unlock_enterprise_roles(plan: str) -> None:
             check_member_role(limits, role)
     with pytest.raises(PlanLimitError):
         check_can_suspend(limits)
+
+
+def test_mcp_and_repo_access_flags_follow_plan() -> None:
+    """MCP từ Pro trở lên; phân quyền theo repo từ Teams trở lên."""
+    assert [PLANS[p].mcp_enabled for p in PLAN_IDS] == [False, True, True, True]
+    assert [PLANS[p].repo_access for p in PLAN_IDS] == [False, False, True, True]
+    with pytest.raises(PlanLimitError):
+        require_mcp(PLANS["starter"])
+    require_mcp(PLANS["pro"])
+    for plan in ("starter", "pro"):
+        with pytest.raises(PlanLimitError):
+            require_repo_access(limits_of(plan))
+    require_repo_access(PLANS["teams"])
+
+
+def test_downgrade_needs_seats_to_fit() -> None:
+    """Hạ Teams nhiều người xuống Pro một người bị chặn; đủ chỗ thì được."""
+    check_seats_fit(PLANS["pro"], 1)
+    with pytest.raises(PlanLimitError):
+        check_seats_fit(PLANS["pro"], 2)
+    check_seats_fit(PLANS["teams"], TEAMS_MAX_SEATS)

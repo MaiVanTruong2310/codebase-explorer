@@ -33,6 +33,8 @@ export interface PriceVersion {
 
 export const MIN_PRICE = 10_000;
 export const MAX_PRICE = 100_000_000;
+/** Mức giảm tối đa khi trả năm; phải khớp `MAX_ANNUAL_DISCOUNT_PCT` ở `billing/pricing.py`. */
+export const MAX_ANNUAL_DISCOUNT_PCT = 50;
 const PRICING_KEY = ["pricing"] as const;
 const OPS_PRICING_KEY = ["ops", "pricing"] as const;
 
@@ -138,6 +140,10 @@ export function validatePriceTable(table: PriceTable): string | null {
     }
     if (annual > monthly) {
       return `Giá trả theo năm của gói ${plan} không được cao hơn giá theo tháng.`;
+    }
+    if (annual * 100 < monthly * (100 - MAX_ANNUAL_DISCOUNT_PCT)) {
+      const cut = Math.round((1 - annual / monthly) * 100);
+      return `Giá năm của gói ${plan} giảm ${cut}% so với giá tháng, vượt mức tối đa ${MAX_ANNUAL_DISCOUNT_PCT}%. Kiểm tra lại số 0.`;
     }
   }
   return null;

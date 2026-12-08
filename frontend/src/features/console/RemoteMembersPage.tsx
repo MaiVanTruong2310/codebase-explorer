@@ -328,7 +328,7 @@ export function RemoteMembersPage() {
         <CardHeader>
           <CardTitle>Danh sách thành viên</CardTitle>
           <CardDescription>
-            {isTeams
+            {familyPlan
               ? "Gỡ: xoá khỏi workspace và mất quyền repo ở đây; tài khoản của họ không bị ảnh hưởng, muốn quay lại phải được mời lại. Thành viên tự rời workspace được bất cứ lúc nào."
               : "Khoá: người đó tạm không vào được workspace này. Gỡ: xoá khỏi workspace và mất quyền repo ở đây; muốn quay lại phải được mời lại."}
           </CardDescription>
@@ -358,7 +358,7 @@ export function RemoteMembersPage() {
                       <span className="ce-text-muted-sm">
                         {m.email}
                         {m.github_login ? ` · GitHub @${m.github_login}` : ""}
-                        {isTeams
+                        {familyPlan
                           ? ""
                           : m.last_login_at
                             ? ` · đăng nhập ${formatDate(m.last_login_at)}`
