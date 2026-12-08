@@ -12,6 +12,8 @@ from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from sqlalchemy import select
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from ...auth.audit import record
 from ...auth.rbac import is_admin
@@ -26,6 +28,7 @@ from ...github.installations import (
 )
 from ...github.webhook_verify import verify_signature
 from ...store.models import GitHubInstallation
+from ..body import BodyTooLargeError, read_limited
 from ..deps import AdminDep, PrincipalDep, SessionDep, client_ip
 from ..schemas import GitHubInstallationOut, GitHubRepoOut, GitHubReposOut, GitHubStatusOut
 from .auth import GitHubAppDep
@@ -121,9 +124,11 @@ async def webhook(request: Request, session: SessionDep, app: GitHubAppDep,
     secret = get_settings().github_webhook_secret.get_secret_value().encode()
     if not secret:
         raise NotFoundError("webhook")
-    body = await request.body()
-    if len(body) > MAX_WEBHOOK_BYTES or not verify_signature(secret, body,
-                                                               x_hub_signature_256):
+    try:
+        body = await read_limited(request, MAX_WEBHOOK_BYTES)
+    except BodyTooLargeError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chữ ký không hợp lệ") from None
+    if not verify_signature(secret, body, x_hub_signature_256):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "chữ ký không hợp lệ")
     try:
         payload: Any = json.loads(body)
@@ -138,6 +143,13 @@ async def webhook(request: Request, session: SessionDep, app: GitHubAppDep,
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     if app is not None:
         app.forget(iid)
+    # Lệnh DB đồng bộ: chạy trong threadpool, không chặn event loop.
+    await run_in_threadpool(_apply_installation_event, session, iid, action)
+    log.info("github webhook: installation %s %s", iid, action)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _apply_installation_event(session: Session, iid: int, action: object) -> None:
     if action == "deleted":
         for row in remove_installation(session, iid):
             record(session, "github.disconnected", tenant_id=row.tenant_id,
@@ -146,5 +158,3 @@ async def webhook(request: Request, session: SessionDep, app: GitHubAppDep,
     elif action in ("suspend", "unsuspend"):
         set_suspended(session, iid, action == "suspend")
     session.commit()
-    log.info("github webhook: installation %s %s", iid, action)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)

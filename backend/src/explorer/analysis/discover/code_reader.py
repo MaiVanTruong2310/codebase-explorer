@@ -25,7 +25,11 @@ class CodeSlice:
 
 
 def safe_rel_path(rel_path: str) -> PurePosixPath:
-    """Đường dẫn tương đối trong repo; từ chối đường dẫn tuyệt đối hoặc chứa `..`."""
+    """Đường dẫn tương đối trong repo; từ chối đường dẫn tuyệt đối, chứa `..`, ký tự NUL
+    (hàm hệ thống tệp ném ValueError, thành 500) hoặc dấu gạch ngược (trên Windows là dấu
+    phân cách, nên `a\\..` lọt qua kiểm `..` của PurePosixPath)."""
+    if "\x00" in rel_path or "\\" in rel_path:
+        raise NotFoundError("file")
     rel = PurePosixPath(rel_path)
     if not rel.parts or rel.is_absolute() or ".." in rel.parts:
         raise NotFoundError("file")

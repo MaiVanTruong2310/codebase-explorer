@@ -197,8 +197,16 @@ def stop(proc: subprocess.Popen[str]) -> None:
 
 
 def source_stamp(root: Path) -> tuple[tuple[str, int], ...]:
-    """Dấu của mã backend: (đường dẫn, mtime) mọi file .py. Đổi khi thêm, xoá hoặc sửa file."""
-    return tuple(sorted((str(p), p.stat().st_mtime_ns) for p in root.rglob("*.py")))
+    """Dấu của mã backend: (đường dẫn, mtime) mọi file .py. Đổi khi thêm, xoá hoặc sửa file.
+    File biến mất giữa lúc liệt kê và lúc `stat` (file tạm của editor) thì bỏ qua, không làm
+    sập vòng theo dõi."""
+    stamps: list[tuple[str, int]] = []
+    for p in root.rglob("*.py"):
+        try:
+            stamps.append((str(p), p.stat().st_mtime_ns))
+        except FileNotFoundError:
+            continue
+    return tuple(sorted(stamps))
 
 
 # Không dùng `uvicorn --reload`: trên Windows nó dừng worker bằng CTRL_C_EVENT, tín hiệu này

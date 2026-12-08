@@ -21,7 +21,8 @@ from ...analysis.kinds import CLASS, FUNCTION, METHOD
 from ...analysis.resolve.confidence import MEDIUM
 from ...tenancy import RepoScope
 from ..models import Edge, Node
-from .rows import NodeInfo, allowed_confidence, in_ids, is_test_file
+from .dead_code import is_test_support
+from .rows import NodeInfo, allowed_confidence, in_ids
 
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 200
@@ -50,11 +51,17 @@ class Architecture:
 
 
 def _is_test_support(path: str) -> bool:
-    """File test hoặc hỗ trợ test: pytest (`test_*.py`, `conftest.py`) và Java (mọi file dưới
-    `src/test/` theo quy ước Maven/Gradle)."""
-    if path.endswith(".java"):
-        return path.startswith("src/test/") or "/src/test/" in path
-    return is_test_file(path) or path.rsplit("/", 1)[-1] == "conftest.py"
+    """File test hoặc hỗ trợ test: quy ước của `dead_code` (pytest, `conftest.py`, file test
+    TS/JS, thư mục `tests`/`test`/`__tests__`/`e2e`, project C# `*.Tests`) và Java (mọi file
+    dưới `src/test/` theo quy ước Maven/Gradle)."""
+    if path.endswith(".java") and (path.startswith("src/test/") or "/src/test/" in path):
+        return True
+    return is_test_support(path)
+
+
+# Số node đọc mỗi lượt khi chọn điểm nóng: đọc dần theo thứ tự fan-in và dừng khi đủ `limit`,
+# không nạp mọi node được gọi của repo vào RAM.
+_HOTSPOT_BATCH = 500
 
 
 def strongly_connected(graph: dict[str, list[str]]) -> list[list[str]]:
@@ -134,12 +141,18 @@ def architecture(scope: RepoScope, min_confidence: str = MEDIUM,
         select(Edge.source_id, func.count(Edge.target_id.distinct())).where(*calls)
         .group_by(Edge.source_id))}
     top = sorted(fan_in, key=lambda i: (-fan_in[i], i))
-    nodes = {n.id: n for n in s.scalars(select(Node).where(
-        *mine_n, in_ids(Node.id, top), Node.kind.in_((FUNCTION, METHOD, CLASS))))}
     # Bỏ code hỗ trợ test (fixture, hàm trong file test): fan-in của chúng chỉ nói test dùng
     # chung fixture. Fan-in của code sản phẩm vẫn tính cả lời gọi từ test.
-    hotspots = [Hotspot(NodeInfo.of(nodes[i]), fan_in[i], fan_out.get(i, 0))
-                for i in top if i in nodes and not _is_test_support(nodes[i].path)][:limit]
+    hotspots: list[Hotspot] = []
+    for start in range(0, len(top), _HOTSPOT_BATCH):
+        batch = top[start:start + _HOTSPOT_BATCH]
+        nodes = {n.id: n for n in s.scalars(select(Node).where(
+            *mine_n, in_ids(Node.id, batch), Node.kind.in_((FUNCTION, METHOD, CLASS))))}
+        hotspots.extend(Hotspot(NodeInfo.of(nodes[i]), fan_in[i], fan_out.get(i, 0))
+                        for i in batch if i in nodes and not _is_test_support(nodes[i].path))
+        if len(hotspots) >= limit:
+            break
+    hotspots = hotspots[:limit]
 
     imports: dict[str, list[str]] = {}
     for source, target in s.execute(

@@ -559,7 +559,7 @@ def github_install_start(admin: AdminDep, github: GitHubDep, app: GitHubAppDep,
     """Bắt đầu kết nối GitHub cho workspace đang chọn. Chỉ owner/admin."""
     if github is None or app is None:
         raise _app_not_configured()
-    st = OAuthState.new("install", None, str(admin.tenant.id))
+    st = OAuthState.new("install", None, str(admin.tenant.id), user=str(admin.user.id))
     if step == "install":
         slug = quote(get_settings().github_app_slug, safe="")
         url = (f"https://github.com/apps/{slug}/installations/new?"
@@ -601,6 +601,10 @@ def _install_result(github: GitHubOAuth, app: GitHubApp | None, request: Request
     active = resolve_session(db, raw, client_ip(request)) if raw else None
     if active is None:
         return _redirect("/login", error="login_required")
+    # State gắn với người bấm "Kết nối GitHub": người khác đăng nhập cùng trình duyệt (hoặc bị
+    # lừa mở link callback) không được gắn installation và danh tính GitHub vào tài khoản mình.
+    if saved.user is None or saved.user != str(active.user.id):
+        return _redirect(REPOS_PAGE, github_error="github_state")
     try:
         tenant_id = uuid.UUID(saved.tenant or "")
     except ValueError:

@@ -97,7 +97,12 @@ def add_repo(body: RepoCreate, request: Request, session: SessionDep, admin: Adm
     name = body.name or path.name
     limits = _reserve_repo_slot(session, ctx, plan)
     _ensure_name_free(session, ctx, name)
-    repo = create_repo(session, ctx, name, str(path))
+    try:
+        repo = create_repo(session, ctx, name, str(path))
+    except IntegrityError:
+        # Hai request thêm cùng tên cùng lúc: ràng buộc unique (tenant, name) chặn lượt sau.
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "đã có repo cùng tên") from None
     repo.access_mode = default_access_mode(limits.plan)
     return _scan_new(session, admin, repo, limits, client_ip(request))
 
@@ -380,7 +385,13 @@ def grant_access(user_id: uuid.UUID, body: RepoAccessIn, request: Request, scope
                actor_id=admin.user.id, target_id=user_id,
                details={"repo_id": str(scope.repo_id), "name": scope.repo.name,
                         "role": body.role, "from": old_role}, ip=client_ip(request))
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # Hai request cấp quyền lần đầu cho cùng người cùng lúc: cả hai cùng chèn một dòng.
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT,
+                            "quyền vừa được người khác cập nhật, tải lại rồi thử lại") from None
     return RepoAccessOut.model_validate(row)
 
 

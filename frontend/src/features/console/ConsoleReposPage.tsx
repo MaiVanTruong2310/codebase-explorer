@@ -17,7 +17,9 @@ export function ConsoleReposPage() {
 
   return (
     <div className="app ce-console-app">
-      {repoId ? <ExplorerPage repoId={repoId} /> : <ReposPage />}
+      {/* key: đổi repo (kể cả bằng Back/Forward) thì dựng lại toàn bộ, không giữ state cục bộ
+          của repo cũ (UpdatesBar, TraceView...). */}
+      {repoId ? <ExplorerPage key={repoId} repoId={repoId} /> : <ReposPage />}
     </div>
   );
 }

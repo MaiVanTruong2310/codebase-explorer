@@ -73,6 +73,28 @@ def _has_gap(start: int, end: int, nodes: list[Node]) -> bool:
     return current <= end
 
 
+def _own_lines_changed(node: Node, children: list[Node],
+                       ranges: Sequence[tuple[int, int]]) -> bool:
+    """Có dòng sửa thuộc chính `node` (không thuộc node con): khoảng sửa nằm hẳn ngoài mọi
+    node con, hoặc chìa ra trước node con đầu / sau node con cuối mà nó chạm tới. Dòng nằm
+    giữa hai node con được sửa trong cùng khoảng (thường là dòng trống giữa hai method) không
+    tính, để sửa hai method liền nhau không bị coi là sửa cả class."""
+    if node.line is None or node.end_line is None:
+        return False
+    spans = [(c.line, c.end_line) for c in children
+             if c.line is not None and c.end_line is not None]
+    for start, end in ranges:
+        lo, hi = max(start, node.line), min(end, node.end_line)
+        if lo > hi:
+            continue
+        touched = [(a, b) for a, b in spans if a <= hi and b >= lo]
+        if not touched:
+            return True
+        if lo < min(a for a, _ in touched) or hi > max(b for _, b in touched):
+            return True
+    return False
+
+
 def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_DEPTH,
             min_confidence: str = MEDIUM, follow_overrides: bool = True) -> Changes:
     """`follow_overrides`: như `impact`, sửa method ghi đè thì nơi gọi method được ghi đè
@@ -119,6 +141,11 @@ def changes(scope: RepoScope, files: Sequence[FileChange], depth: int = DEFAULT_
             if n.id not in parents:  # node trong cùng: không có node con nào cũng bị sửa
                 changed[n.id] = n
                 tree_seeds.add(n.id)
+            elif _own_lines_changed(n, [d for d in defs if d.parent_id == n.id], f.lines):
+                # Sửa cả thân class (thuộc tính, dòng ngoài method) lẫn một method trong đó:
+                # class cũng bị sửa, nhưng chỉ tính chính nó, không kéo theo mọi method.
+                changed[n.id] = n
+                direct_ids.add(n.id)
         # Dòng nằm ngoài mọi class và hàm: code cấp module, gắn vào node file.
         top_level = [n for n in defs if n.parent_id == f.path]
         if any(_has_gap(start, end, top_level) for start, end in f.lines):

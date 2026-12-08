@@ -200,9 +200,10 @@ export function ExplorerPage({ repoId }: { repoId: string }) {
         <main className="center">
           {nodeId === null && view !== "overview" ? (
             <EmptyState onOpenOverview={() => setView("overview")} repo={repo.data} />
-          ) : nodeId !== null && node.error ? (
+          ) : view !== "overview" && nodeId !== null && node.error ? (
+            // Node đã bị xoá (404) vẫn cho mở "Tổng quan repo": nhánh này chỉ chặn khi xem node.
             <ErrorBox error={node.error} />
-          ) : nodeId !== null && !node.data ? (
+          ) : view !== "overview" && nodeId !== null && !node.data ? (
             <Spinner />
           ) : (
             <>

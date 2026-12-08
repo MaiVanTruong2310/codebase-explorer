@@ -72,16 +72,35 @@ _REACT_LIFECYCLE = frozenset({
     "getDerivedStateFromError", "getDerivedStateFromProps", "UNSAFE_componentWillMount",
     "UNSAFE_componentWillReceiveProps", "UNSAFE_componentWillUpdate"})
 _TS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+
+
+def _by_convention(info: NodeInfo) -> bool:
+    """Hàm được runtime hay ngôn ngữ gọi mà không có lời gọi trong code: `main`, constructor
+    Java/C#/TS/JS (`new Foo()` và DI như NestJS không thành cạnh tới `constructor`), finalizer
+    C# (`~Foo`, do GC gọi) và toán tử/chuyển kiểu C# (`a + b`, `(decimal)x` không thành
+    lời gọi)."""
+    name = info.name
+    if name in _CONVENTION_NAMES:
+        return True
+    if info.kind == METHOD and name == "constructor" and info.path.endswith(_TS_EXTENSIONS):
+        return True
+    return info.path.endswith(".cs") and (
+        name.startswith(("~", "operator ")) or " operator " in name)
+
+
 # Thư mục chứa code hỗ trợ test (fake, helper, harness e2e).
 _TEST_DIRS = frozenset({"tests", "test", "__tests__", "e2e"})
+# Project test C# theo quy ước đặt tên (`MyApp.Tests/`, `MyApp.UnitTests/`, `MyApp.Test/`).
+_CS_TEST_PROJECTS = (".Tests", ".Test", "Tests")
 
 
 def is_test_support(path: str) -> bool:
     """File test hoặc code hỗ trợ test: file test theo quy ước pytest/TS, `conftest.py`, hoặc
-    file nằm dưới thư mục `tests`, `test`, `__tests__`, `e2e`, kể cả repo mẫu trong
-    `tests/fixtures/` (không phải code sản phẩm)."""
+    file nằm dưới thư mục `tests`, `test`, `__tests__`, `e2e` (C#: project `*.Tests`), kể
+    cả repo mẫu trong `tests/fixtures/` (không phải code sản phẩm)."""
     *dirs, name = path.split("/")
     return (name == "conftest.py" or any(d in _TEST_DIRS for d in dirs)
+            or (name.endswith(".cs") and any(d.endswith(_CS_TEST_PROJECTS) for d in dirs))
             or is_test_file(path) or is_ts_test_file(path))
 
 
@@ -153,7 +172,7 @@ def dead_code(scope: RepoScope) -> DeadCode:
         and not info.is_test
         and not is_test_support(info.path)
         and not (info.name.startswith("__") and info.name.endswith("__"))
-        and info.name not in _CONVENTION_NAMES
+        and not _by_convention(info)
         and not (info.kind == METHOD and info.name in _REACT_LIFECYCLE
                  and info.path.endswith(_TS_EXTENSIONS))
         and not any(d.rsplit(".", 1)[-1] in _ATTRIBUTE_DECORATORS for d in info.decorators)

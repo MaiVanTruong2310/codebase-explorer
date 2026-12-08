@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 import posixpath
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -69,8 +68,10 @@ def is_config_file(name: str) -> bool:
 
 
 def strip_jsonc(text: str) -> str:
-    """Bỏ chú thích `//`, `/* */` và dấu phẩy thừa trước `}`/`]`, giữ nguyên chuỗi."""
+    """Bỏ chú thích `//`, `/* */` và dấu phẩy thừa trước `}`/`]`, giữ nguyên chuỗi (kể cả
+    chuỗi chứa `,}` hay `//`)."""
     out: list[str] = []
+    comma = -1  # vị trí trong `out` của dấu phẩy mà sau nó mới chỉ có khoảng trắng/chú thích
     i, n = 0, len(text)
     while i < n:
         ch = text[i]
@@ -79,6 +80,7 @@ def strip_jsonc(text: str) -> str:
             while j < n and text[j] != '"':
                 j += 2 if text[j] == "\\" else 1
             out.append(text[i:j + 1])
+            comma = -1
             i = j + 1
         elif text.startswith("//", i):
             j = text.find("\n", i)
@@ -87,15 +89,21 @@ def strip_jsonc(text: str) -> str:
             j = text.find("*/", i + 2)
             i = n if j < 0 else j + 2
         else:
+            if ch in "}]" and comma >= 0:
+                out[comma] = ""
+            if ch == ",":
+                comma = len(out)
+            elif not ch.isspace():
+                comma = -1
             out.append(ch)
             i += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    return "".join(out)
 
 
 def parse_jsonc(data: bytes) -> dict[str, Any] | None:
     try:
         value = json.loads(strip_jsonc(data.decode("utf-8-sig", "replace")))
-    except ValueError:
+    except (ValueError, RecursionError):  # lồng quá sâu: bỏ qua file, không làm sập lần quét
         return None
     return value if isinstance(value, dict) else None
 
@@ -136,13 +144,20 @@ class Package:
         return self.data.get("private") is True
 
 
+_MAX_EXPORT_DEPTH = 6
+
+
 def _condition_target(value: Any, depth: int = 0) -> str | None:
-    """Đích của một mục `exports`: chuỗi, hoặc object điều kiện (`{import, require, ...}`)."""
+    """Đích của một mục `exports`: chuỗi, hoặc object điều kiện (`{import, require, ...}`).
+    Giới hạn độ sâu cho cả mảng lẫn object: package.json lồng hàng trăm `[` không được làm
+    sập lần quét bằng RecursionError."""
+    if depth > _MAX_EXPORT_DEPTH:
+        return None
     if isinstance(value, str):
         return value
     if isinstance(value, list):
         return next((t for v in value if (t := _condition_target(v, depth + 1))), None)
-    if isinstance(value, dict) and depth < 4:
+    if isinstance(value, dict):
         for cond in _CONDITIONS:
             if cond in value:
                 found = _condition_target(value[cond], depth + 1)

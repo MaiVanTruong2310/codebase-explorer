@@ -144,10 +144,8 @@ export const api = {
   /** Repo (kể cả private) mà GitHub App của workspace đọc được. Chỉ owner/admin. */
   githubRepos: () => request<GitHubRepos>("/github/repos"),
   /** Gỡ một installation khỏi workspace (không gỡ App trên GitHub). */
-  disconnectGitHub: async (installationId: number) => {
-    const res = await fetch(`/api/github/installations/${installationId}`, { method: "DELETE" });
-    if (!res.ok) throw new ApiError(res.status, res.statusText);
-  },
+  disconnectGitHub: (installationId: number) =>
+    request<void>(`/github/installations/${installationId}`, { method: "DELETE" }),
   /** Quét repo GitHub (POST /repos/github, khớp `RepoGitHubCreate`). Repo private cần đã
    * kết nối GitHub App; chưa kết nối thì lỗi 409 `github_not_connected`. */
   addGitHubRepo: (url: string, name?: string, ref?: string) =>

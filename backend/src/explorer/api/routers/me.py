@@ -6,11 +6,12 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy import func
+from starlette.concurrency import run_in_threadpool
 
 from ...auth import mfa, notify
 from ...auth.audit import record
 from ...auth.avatar import MAX_AVATAR_BYTES, InvalidAvatarError, validate_avatar
-from ...auth.email_flow import is_verified, prepare_verification
+from ...auth.email_flow import RESET, invalidate_tokens, is_verified, prepare_verification
 from ...auth.identity_login import IdentityLoginError, Provider, identity_of, unlink_identity
 from ...auth.login_ips import IpView, is_company_member, own_view, present
 from ...auth.managed import clear_temp_password, temp_password_expired
@@ -44,6 +45,7 @@ from ..auth_schemas import (
     SessionOut,
     workspace_role,
 )
+from ..body import BodyTooLargeError, read_limited
 from ..deps import (
     Account,
     AccountDep,
@@ -149,25 +151,28 @@ async def set_avatar(request: Request, session: SessionDep, account: AccountDep)
     ảnh nhận diện từ nội dung, không theo Content-Type. 400 khi ảnh không hợp lệ; 413 khi
     quá lớn."""
     _require_session(account)
-    declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > MAX_AVATAR_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "ảnh quá lớn")
-    data = bytearray()
-    async for chunk in request.stream():
-        data.extend(chunk)
-        if len(data) > MAX_AVATAR_BYTES:
-            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "ảnh quá lớn")
+    # Trả kết nối về pool trước khi đọc body (client chậm có thể giữ hàng phút); lệnh DB đồng
+    # bộ chạy trong threadpool, không chạy thẳng trên event loop.
+    await run_in_threadpool(session.commit)
     try:
-        kind = validate_avatar(bytes(data))
+        data = await read_limited(request, MAX_AVATAR_BYTES)
+    except BodyTooLargeError:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "ảnh quá lớn") from None
+    try:
+        kind = validate_avatar(data)
     except InvalidAvatarError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-    user = account.user
-    user.avatar_data = bytes(data)
-    user.avatar_type = kind
-    user.avatar_updated_at = func.now()
-    session.commit()
-    session.refresh(user)
-    return me_out(session, account)
+
+    def save() -> MeOut:
+        user = account.user
+        user.avatar_data = data
+        user.avatar_type = kind
+        user.avatar_updated_at = func.now()
+        session.commit()
+        session.refresh(user)
+        return me_out(session, account)
+
+    return await run_in_threadpool(save)
 
 
 @router.delete("/avatar")
@@ -243,6 +248,8 @@ def change_password(body: PasswordChangeIn, request: Request, session: SessionDe
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     clear_temp_password(user)  # tự đặt mật khẩu mới: hết trạng thái mật khẩu tạm
     revoke_all(session, user.id, keep=current)
+    # Link quên mật khẩu cấp trước đó (có thể nằm trong hộp thư đã lộ) không còn dùng được.
+    invalidate_tokens(session, user.id, RESET)
     record(session, "account.password_changed", tenant_id=user.managed_tenant_id,
            actor_id=user.id, target_id=user.id, ip=client_ip(request))
     session.commit()
