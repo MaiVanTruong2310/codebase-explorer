@@ -12,6 +12,8 @@ Hình dạng cây được ghi ở `docs/design/go-plan.md` (kết quả giai đ
 
 from __future__ import annotations
 
+import re
+
 import tree_sitter as ts
 
 from .model import (
@@ -32,6 +34,7 @@ from .model import (
     GoFile,
     GoFunc,
     GoImport,
+    GoRef,
     GoTypeDecl,
     GoVar,
     TChan,
@@ -44,6 +47,8 @@ from .model import (
 )
 
 _OTHER = Expr(E_OTHER)
+# Quy ước của `go generate` (https://go.dev/s/generatedcode): dòng này nằm trước `package`.
+_GENERATED = re.compile(rb"^// Code generated .* DO NOT EDIT\.\r?$", re.MULTILINE)
 
 
 def _text(node: ts.Node | None) -> str:
@@ -244,6 +249,7 @@ class _Extractor:
         self.f = GoFile(rel_path, "", data.count(b"\n") + (0 if data.endswith(b"\n") else 1),
                         root.has_error, is_test_file)
         self.root = root
+        self.data = data
         self.counts: dict[str, int] = {}
 
     def _qual(self, base: str) -> str:
@@ -271,6 +277,10 @@ class _Extractor:
                         self._type(spec)
             elif t in ("var_declaration", "const_declaration"):
                 self._package_vars(node)
+        package = next((n for n in self.root.named_children if n.type == "package_clause"),
+                       None)
+        if package is not None:
+            self.f.generated = bool(_GENERATED.search(self.data[:package.start_byte]))
         self._type_refs(self.root)
         return self.f
 
@@ -354,7 +364,10 @@ class _Extractor:
         for spec in _descendants(node, "var_spec", "const_spec", stop=("func_literal",)):
             names = [_text(n) for n in spec.children_by_field_name("name")]
             typ = parse_type(spec.child_by_field_name("type"))
-            values = _exprs(spec.child_by_field_name("value"))
+            value_list = spec.child_by_field_name("value")
+            values = _exprs(value_list)
+            if value_list is not None:
+                self._value_refs(value_list, None)
             for b in _assign(names, values, typ, None, 0):
                 self.f.vars.append(GoVar(b.name, b.type, b.value, b.index))
             if len(names) == len(values):
@@ -431,18 +444,70 @@ class _Extractor:
                         else:
                             fn.bindings.append(Binding(name, _line(case), _end(case),
                                                        value=value))
-            elif t == "func_literal":
+            if t in ("argument_list", "expression_list", "literal_value", "send_statement"):
+                self._value_refs(n, owner)
+            if t == "func_literal":
                 line, end = _line(n), _end(n)
                 fn.bindings += [Binding(p, line, end, typ) for p, typ in
                                 _params(n.child_by_field_name("parameters")) if p and p != "_"]
-            stack.extend(reversed(n.named_children))
+            # Nút lá (tên, literal) không chứa gì cần duyệt: bỏ để giảm số nút Python phải xử lý.
+            stack.extend([c for c in reversed(n.named_children) if c.named_child_count])
+
+    def _value_refs(self, node: ts.Node, owner: str | None) -> None:
+        """Tên hoặc `x.y` đứng ở vị trí giá trị: có thể là hàm hay method dùng như giá trị."""
+        if node.type == "expression_list":
+            parent = node.parent
+            if parent is None or _field_of(parent, node) == "left":
+                return
+            values = list(node.named_children)
+        elif node.type in ("identifier", "selector_expression"):
+            values = [node]  # `var h = f`: giá trị là một tên, không bọc trong expression_list
+        elif node.type == "send_statement":
+            value = node.child_by_field_name("value")
+            values = [value] if value is not None else []
+        elif node.type == "literal_value":
+            values = []
+            for el in node.named_children:
+                if el.type == "keyed_element" and el.named_children:
+                    el = el.named_children[-1]
+                if el.type == "literal_element" and el.named_children:
+                    el = el.named_children[0]
+                values.append(el)
+        else:
+            values = list(node.named_children)
+        for v in values:
+            while v.type == "parenthesized_expression" and v.named_children:
+                v = v.named_children[0]
+            if v.type in ("identifier", "selector_expression"):
+                self.f.refs.append(GoRef(owner, _line(v), v.start_point[1], expr(v)))
 
     def _type_refs(self, node: ts.Node) -> None:
-        for q in _descendants(node, "qualified_type"):
-            pkg = _text(q.child_by_field_name("package"))
-            name = _text(q.child_by_field_name("name"))
+        # Query chạy trong tree-sitter (C): duyệt cả cây bằng Python chậm gấp nhiều lần trên
+        # repo lớn (đo trên terraform, xem go-plan.md).
+        for _, caps in ts.QueryCursor(_qualified_types()).matches(node):
+            pkg, name = _text(caps["p"][0]), _text(caps["n"][0])
             if pkg and name:
                 self.f.type_refs.append(TName(pkg, name))
+
+
+_QUALIFIED: list[ts.Query] = []
+
+
+def _qualified_types() -> ts.Query:
+    if not _QUALIFIED:
+        import tree_sitter_go
+
+        _QUALIFIED.append(ts.Query(
+            ts.Language(tree_sitter_go.language()),
+            "(qualified_type package: (package_identifier) @p name: (type_identifier) @n)"))
+    return _QUALIFIED[0]
+
+
+def _field_of(parent: ts.Node, child: ts.Node) -> str | None:
+    for i, c in enumerate(parent.children):
+        if c.id == child.id:
+            return parent.field_name_for_child(i)
+    return None
 
 
 def _is_name_conversion(node: ts.Node) -> bool:

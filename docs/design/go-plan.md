@@ -1,8 +1,9 @@
 # Go (plan)
 
 Trạng thái: **G0–G10 đã duyệt theo đề xuất (08/12/2026)**. Giai đoạn 0 xong (trừ tập kiểm tra);
-**giai đoạn 1 đã có code** (xem "Kết quả giai đoạn 1"). Còn chờ nguồn độc lập đề cử tập kiểm
-tra. Ngày viết: 08/12/2026.
+**giai đoạn 1 và 2 đã có code** (xem "Kết quả giai đoạn 1" và "Kết quả giai đoạn 2"). Còn chờ
+nguồn độc lập đề cử tập kiểm tra; đã đo thời gian trên terraform, chưa đo bộ nhớ.
+Ngày viết: 08/12/2026.
 
 Mục tiêu: thêm họ ngôn ngữ `go`. Họ này nhận `.go`, cài `Language` trong
 `analysis/languages/base.py` như `python.py`, `java.py`, `typescript.py`, `csharp.py`, rồi ghi
@@ -266,6 +267,75 @@ resolver trước không làm lộ thông tin của tập kiểm tra. Tool sẽ 
 - REFERENCES (hàm truyền như giá trị), `go_library.py`, code sinh ra (G9).
 - Type khai báo trong thân hàm, suy tham số kiểu của generic, closure gán cho biến cục bộ.
 - Tô màu Go ở frontend, đo hiệu năng trên repo lớn, chấm tập kiểm tra.
+
+## Kết quả giai đoạn 2 (08/12/2026)
+
+### Đã làm
+
+- **G5, gọi qua interface**: kiểu trong repo thoả mãn interface trong repo nếu có đủ tên method,
+  cùng số tham số và số kết quả (không so kiểu tham số). Mỗi method cài đặt có cạnh
+  **OVERRIDES** tới method của interface, kể cả method được đẩy lên từ field nhúng. Interface
+  nhúng interface thư viện chuẩn hay gặp (`error`, `fmt.Stringer`, `io.Reader`...) chỉ so tên;
+  nhúng interface ngoài repo khác thì bỏ qua interface đó.
+- **REFERENCES**: hàm hoặc method dùng như giá trị ở đối số, vế phải phép gán, `return`, phần tử
+  composite literal, giá trị gửi vào channel, và giá trị của biến cấp package.
+- **`go_library.py`**: kiểu trả về của hàm generic thư viện chuẩn suy từ đối số đầu
+  (`slices.Clone`, `slices.Max`, `maps.Clone`, `cmp.Or`, `sync.OnceValue`...).
+- **G9**: file có `// Code generated ... DO NOT EDIT.` trước `package` (kể cả xuống dòng CRLF):
+  mọi node mang decorator giả `go:generated`, được coi là điểm vào.
+- **Bản theo hệ điều hành của file gọi**: file gọi có hậu tố GOOS (`_linux.go`) thì chỉ nối
+  tới bản cùng hệ điều hành và bản không hậu tố (`narrow_variants`).
+- `PIPELINE_VERSION` 21 → 22. Thêm 5 unit test (19 test Go); 523 unit test pass (không chạy
+  test cần DB); `mypy` sạch; `ruff` chỉ còn 8 lỗi cũ trong `assistant/knowledge.py`.
+
+### Khác kế hoạch
+
+- G5 dùng cạnh **OVERRIDES** (method cài đặt → method của interface) thay cho DISPATCHES theo
+  từng lời gọi với ngưỡng 5. Lý do: `impact`, `trace` và dead code của Java, C#, TS đã đi theo
+  OVERRIDES, nên Go dùng chung cơ chế; số cạnh tỉ lệ với số bản cài đặt, không với số lời gọi.
+- Testify (dự kiến ở giai đoạn 2) đã làm ở giai đoạn 1.
+
+### So sánh đồ thị giai đoạn 1 → 2 (Claude tự đo, chưa gán nhãn)
+
+| Repo | CALLS | OVERRIDES | REFERENCES | IMPORTS | `unknown_receiver` |
+|---|---|---|---|---|---|
+| gin | 2.577 → 2.619 (+42) | 0 → 169 | 0 → 19 | 42 → 43 | 52 → 10 |
+| node_exporter | 791 → 758 (−33) | 0 → 125 | 0 → 116 | 1 → 1 | 0 → 0 |
+
+- gin +42 CALLS: `ginS` gọi method của `*gin.Engine` qua `engine()` (`sync.OnceValue`).
+- node_exporter −33 CALLS: cạnh từ file của một hệ điều hành sang bản của hệ điều hành khác
+  (`cpu_freebsd.go` → `cpu_netbsd.go::getCPUTimes`).
+- Mẫu OVERRIDES và REFERENCES đã xem đều đúng (ví dụ `zfsCollector.Update` →
+  `Collector.Update`, `registerCollector(..., NewStatCollector)` trong `init`).
+- Đồ thị Humanizer (C#) và fastify (TS) không đổi.
+
+### Hiệu năng trên repo lớn (hashicorp/terraform, Claude tự đo)
+
+Repo `hashicorp/terraform` commit `05569c58bd89` (clone nông): 2.087 file `.go`, 11 `go.mod`,
+44 MB. Chạy `python -m explorer.analysis` (không ghi DB), Windows, một tiến trình.
+
+| Bản | Thời gian |
+|---|---|
+| Trước tối ưu (3 lần) | 45,99 / 44,54 / 45,03 giây |
+| Đọc kiểu `pkg.Type` bằng tree-sitter `Query` (chạy trong C) | 37,33 giây |
+| Bỏ qua node lá khi duyệt thân hàm | 31,66 giây |
+
+- Đồ thị trước và sau hai tối ưu giống hệt (so từng node, cạnh và ref).
+- Node: 207 thư mục, 2.087 file, 7.460 hàm, 3.058 type, 12.072 method.
+- Lời gọi: 76.882 resolved, 97.981 external, 8.547 unresolved (`func_value` 5.930, `conversion`
+  1.655, `unknown_receiver` 910, `unknown_method` 52).
+- Cạnh: CALLS 50.952 (high 28.159, medium 22.793), IMPORTS 10.461, OVERRIDES 3.817,
+  USES_FIXTURE 2.307, REFERENCES 805, INHERITS 317.
+- Phần còn nặng nhất (cProfile): duyệt thân hàm trong `extractor.py` (`_body`, `expr`, `_text`),
+  rồi `parse` của tree-sitter (~5 giây, không giảm được từ Python), rồi resolve.
+- **Chưa đo bộ nhớ đỉnh**: `PeakWorkingSet64` của PowerShell trả 0, và chưa cài `psutil`.
+
+### Chưa làm
+
+- Đo bộ nhớ đỉnh trên repo lớn.
+- Chấm tập kiểm tra (chờ nguồn độc lập đề cử).
+- Giai đoạn 3: type khai báo trong thân hàm, suy tham số kiểu, closure gán cho biến cục bộ,
+  tô màu Go ở frontend.
 
 ## Giới hạn đã biết (dự kiến)
 
