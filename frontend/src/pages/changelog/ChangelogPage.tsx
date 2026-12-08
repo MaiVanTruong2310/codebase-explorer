@@ -39,10 +39,10 @@ interface ChangelogEntry {
 const SERVICE_HEALTH: ServiceHealthItem[] = [
   {
     id: "python-engine",
-    name: "Phân tích Python, Java, TypeScript & JavaScript",
+    name: "Phân tích Python, Java, TypeScript, JavaScript, C# & Go",
     statusLabel: "Hoạt động",
     variant: "success",
-    note: "Mỗi ngôn ngữ một module tree-sitter + resolve; Java có cạnh OVERRIDES.",
+    note: "Mỗi họ ngôn ngữ một module tree-sitter + resolve; Java, TS, C#, Go có cạnh OVERRIDES.",
   },
   {
     id: "graph-api",
@@ -66,13 +66,6 @@ const SERVICE_HEALTH: ServiceHealthItem[] = [
     note: "Node mcp:tool/resource/prompt, cạnh MCP_CALLS và DISPATCHES.",
   },
   {
-    id: "languages",
-    name: "Thêm ngôn ngữ",
-    statusLabel: "Đang phát triển",
-    variant: "warn",
-    note: "Go, C#: mỗi ngôn ngữ cần parser và resolver riêng.",
-  },
-  {
     id: "github-sync",
     name: "Đồng bộ GitHub",
     statusLabel: "Đang phát triển",
@@ -82,9 +75,9 @@ const SERVICE_HEALTH: ServiceHealthItem[] = [
   {
     id: "mcp-server",
     name: "MCP server & đăng nhập",
-    statusLabel: "Đang phát triển",
-    variant: "warn",
-    note: "Token theo scope cho Claude Code, Cursor; tài khoản, MFA, phân quyền.",
+    statusLabel: "Hoạt động",
+    variant: "success",
+    note: "MCP qua OAuth cho Claude, Claude Code (4 tool chỉ đọc); đăng nhập email, GitHub, Google, MFA, phân quyền theo vai trò.",
   },
   {
     id: "kms-service",
@@ -105,10 +98,71 @@ const CATEGORY_FILTERS: { id: ReleaseCategory; label: string }[] = [
 
 const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: "go",
+    version: "v0.10",
+    date: "2026-12-08",
+    category: "parser",
+    categoryLabel: "Phân tích",
+    title: "Hỗ trợ Go: interface ngầm, REFERENCES và test của go test, testify",
+    summary:
+      "Thêm họ ngôn ngữ Go: struct, interface, hàm, method; method của kiểu cài interface (thoả mãn ngầm) được nối bằng cạnh OVERRIDES để impact đi qua interface.",
+    details: [
+      "Bài test: TestXxx, BenchmarkXxx, FuzzXxx, ExampleXxx trong *_test.go và suite testify; TestMain, SetupSuite/SetupTest nối qua USES_FIXTURE.",
+      "Điểm vào: func main, func init, hàm exported của thư viện, code sinh tự động; nhúng struct thành cạnh INHERITS.",
+      "Tập kiểm tra 4 repo (zap, go-zero, dive, beszel) đóng băng trước khi chấm. Lần 1: 112/113 cạnh CALLS trong mẫu đúng đích, recall 33/34. Claude chọn repo và tự gán nhãn, cỡ mẫu nhỏ.",
+      "3 lỗi tìm thấy khi chấm đã được sửa; lần chấm lại trên cùng tập (114/114, 34/34) không còn là đánh giá độc lập.",
+    ],
+  },
+  {
+    id: "mcp-server",
+    version: "v0.9",
+    date: "2026-12-07",
+    category: "mcp",
+    categoryLabel: "Truy vấn & MCP",
+    title: "MCP server cho Claude và Claude Code",
+    summary:
+      "Kết nối Claude (web, desktop) hoặc Claude Code tới đồ thị code qua một URL /api/mcp, đăng nhập bằng OAuth và chọn workspace ở trang đồng ý; không cần tạo token.",
+    details: [
+      "4 tool chỉ đọc: list_repos, search_nodes, get_node, get_neighbors.",
+      "Tab Kết nối MCP trong console hướng dẫn từng client.",
+      "Tool phân tích (impact, trace, tests-for) chưa có.",
+    ],
+  },
+  {
+    id: "csharp",
+    version: "v0.8",
+    date: "2026-12-03",
+    category: "parser",
+    categoryLabel: "Phân tích",
+    title: "Hỗ trợ C#",
+    summary:
+      "Thêm họ ngôn ngữ C#: class, interface, struct, record, enum, method, constructor; cạnh OVERRIDES và INHERITS; suy kiểu receiver qua khai báo và kiểu trả về.",
+    details: [
+      "Bài test: [Fact], [Theory] (xUnit), [Test], [TestCase] (NUnit), [TestMethod] (MSTest); [SetUp], [TestInitialize]... nối qua USES_FIXTURE.",
+      "Điểm vào: attribute ASP.NET Core, Azure Functions, SignalR..., static Main và top-level statements.",
+      "Chưa đọc đăng ký DI (AddScoped<IFoo, Foo>()). Chưa có tập kiểm tra độc lập nên chưa có số độ chính xác.",
+    ],
+  },
+  {
+    id: "typescript",
+    version: "v0.7",
+    date: "2026-12-01",
+    category: "parser",
+    categoryLabel: "Phân tích",
+    title: "Hỗ trợ TypeScript và JavaScript",
+    summary:
+      "Thêm họ ngôn ngữ TypeScript/JavaScript (.ts .tsx .js .jsx và biến thể m/c): suy kiểu receiver, gọi qua interface, REFERENCES, bài test Jest/Vitest/Mocha theo it/test.",
+    details: [
+      "Điểm vào: decorator NestJS, Angular..., file theo quy ước Next.js và API export của package.",
+      "Tập kiểm tra 4 repo (date-fns, bulletproof-react, nestjs-boilerplate, express) đóng băng trước khi chấm. Lần 1: 118/118 cạnh CALLS trong mẫu đúng đích, recall 18/24. Claude tự gán nhãn.",
+      "Quét kèm ghi DB date-fns (1.778 file): 13,4 s lần đầu, 10,1 s khi quét lại.",
+      "Chưa hỗ trợ CommonJS (module.exports), nên express còn nhiều lời gọi không resolve.",
+    ],
+  },
+  {
     id: "ui-redesign",
     version: "v0.6",
     date: "2026-11-26",
-    unreleased: true,
     category: "ui",
     categoryLabel: "Giao diện",
     title: "Giao diện mới, demo Django thật và định hướng đa ngôn ngữ",

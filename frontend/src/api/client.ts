@@ -85,18 +85,24 @@ export interface GraphOptions {
   depth: number;
   minConfidence: Confidence;
   imports: boolean;
+  inherits?: boolean;
+  overrides?: boolean;
+  references?: boolean;
 }
 
 export interface ImpactOptions {
   depth: number;
   minConfidence: Confidence;
   limit?: number;
+  /** Đi qua cạnh OVERRIDES; backend mặc định true. */
+  followOverrides?: boolean;
 }
 
 export interface TestsForOptions {
   depth?: number;
   minConfidence?: Confidence;
   limit?: number;
+  followOverrides?: boolean;
 }
 
 export interface FileNeighborsOptions {
@@ -107,6 +113,7 @@ export interface TraceOptions {
   depth?: number;
   minConfidence?: Confidence;
   kPaths?: number;
+  followOverrides?: boolean;
 }
 
 export interface ArchitectureOptions {
@@ -171,15 +178,23 @@ export const api = {
     request<NodeInfo>(`/repos/${seg(repoId)}/node?${query({ node })}`),
   graph: (repoId: string, node: string, o: GraphOptions) =>
     request<Graph>(
-      `/repos/${seg(repoId)}/graph?${query({ node, depth: o.depth, min_confidence: o.minConfidence, imports: o.imports })}`,
+      `/repos/${seg(repoId)}/graph?${query({
+        node,
+        depth: o.depth,
+        min_confidence: o.minConfidence,
+        imports: o.imports,
+        inherits: o.inherits,
+        overrides: o.overrides,
+        references: o.references,
+      })}`,
     ),
   impact: (repoId: string, node: string, o: ImpactOptions) =>
     request<Impact>(
-      `/repos/${seg(repoId)}/impact?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
+      `/repos/${seg(repoId)}/impact?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit, follow_overrides: o.followOverrides })}`,
     ),
   testsFor: (repoId: string, node: string, o: TestsForOptions = {}) =>
     request<TestsFor>(
-      `/repos/${seg(repoId)}/tests-for?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit })}`,
+      `/repos/${seg(repoId)}/tests-for?${query({ node, depth: o.depth, min_confidence: o.minConfidence, limit: o.limit, follow_overrides: o.followOverrides })}`,
     ),
   fileNeighbors: (repoId: string, node: string, o: FileNeighborsOptions = {}) =>
     request<FileNeighbors>(
@@ -187,7 +202,7 @@ export const api = {
     ),
   trace: (repoId: string, source: string, target: string, o: TraceOptions = {}) =>
     request<Trace>(
-      `/repos/${seg(repoId)}/trace?${query({ source, target, depth: o.depth, min_confidence: o.minConfidence, k_paths: o.kPaths })}`,
+      `/repos/${seg(repoId)}/trace?${query({ source, target, depth: o.depth, min_confidence: o.minConfidence, k_paths: o.kPaths, follow_overrides: o.followOverrides })}`,
     ),
   architecture: (repoId: string, o: ArchitectureOptions = {}) =>
     request<Architecture>(

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
-import type { Confidence, NodeInfo, Repo } from "../../api/types";
+import type { Confidence, EdgeKind, NodeInfo, Repo } from "../../api/types";
 import {
   CONFIDENCE_OPTIONS,
   ErrorBox,
@@ -14,8 +14,27 @@ import {
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
+import { decoratorLabel } from "../../api/decorators";
+import { filesByLanguage } from "../../api/languages";
+import { LanguageBar } from "../../components/ui/LanguageBar";
 
 /** Trang/tab tổng quan cấp repo: kiến trúc (số liệu, điểm nóng, vòng import) & ứng viên code chết. */
+/**
+ * Ý nghĩa từng loại cạnh, khớp `analysis/graph.py`. `call`: thuộc CALL_KINDS (impact, tests-for,
+ * trace đi theo). OVERRIDES không phải lời gọi nhưng impact, tests-for, trace vẫn đi qua khi bật
+ * "Qua ghi đè".
+ */
+const EDGE_KIND_INFO: { kind: EdgeKind; call: boolean; text: string }[] = [
+  { kind: "CALLS", call: true, text: "Hàm gọi hàm." },
+  { kind: "USES_FIXTURE", call: true, text: "Test hoặc fixture dùng fixture (pytest, TestMain, suite testify…)." },
+  { kind: "MCP_CALLS", call: true, text: "Nơi gọi call_tool / read_resource tới node MCP ảo." },
+  { kind: "DISPATCHES", call: true, text: "Node MCP ảo tới hàm đăng ký với server MCP." },
+  { kind: "OVERRIDES", call: false, text: "Method ghi đè hoặc cài đặt method của lớp cha, interface." },
+  { kind: "INHERITS", call: false, text: "Class kế thừa class hoặc interface trong repo." },
+  { kind: "REFERENCES", call: false, text: "Hàm được truyền như giá trị (callback), không phải lời gọi." },
+  { kind: "IMPORTS", call: false, text: "File import file." },
+];
+
 export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo }) {
   const [minConfidence, setMinConfidence] = useState<Confidence>("medium");
   const select = useExplorer((s) => s.select);
@@ -77,6 +96,8 @@ export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo
             </span>
           </div>
 
+          {repo?.stats && <LanguageBar languages={filesByLanguage(repo.stats)} />}
+
           {arch.error ? (
             <ErrorBox error={arch.error} />
           ) : !arch.data ? (
@@ -86,7 +107,7 @@ export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo
               <div className="stat-row">
                 <div className="stat stat-strong">
                   <div className="stat-value">{(arch.data.node_counts.file ?? 0).toLocaleString("vi-VN")}</div>
-                  <div className="stat-label">file Python</div>
+                  <div className="stat-label">file nguồn</div>
                 </div>
                 <div className="stat">
                   <div className="stat-value">{(arch.data.node_counts.class ?? 0).toLocaleString("vi-VN")}</div>
@@ -114,6 +135,21 @@ export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo
                 </div>
               </div>
 
+              <div className="impact-entries-bar" aria-label="Số cạnh theo loại">
+                <span className="muted small">Cạnh theo loại:</span>
+                <div className="chips">
+                  {EDGE_KIND_INFO.map((k) => (
+                    <span
+                      key={k.kind}
+                      className={`chip mono${k.call ? "" : " chip-muted"}`}
+                      title={`${k.text}${k.call ? " Là cạnh gọi: impact, tests-for, trace đi theo." : ""}`}
+                    >
+                      {k.kind}: <strong>{(arch.data.edge_counts[k.kind] ?? 0).toLocaleString("vi-VN")}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+
               <div className="impact-entries-bar" aria-label="Điểm vào của repo theo decorator">
                 <span className="muted small">Điểm vào theo decorator (entries):</span>
                 {Object.keys(arch.data.entries).length === 0 ? (
@@ -122,7 +158,7 @@ export function RepoOverviewView({ repoId, repo }: { repoId: string; repo?: Repo
                   <div className="chips">
                     {Object.entries(arch.data.entries).map(([dec, count]) => (
                       <span key={dec} className="chip chip-entry mono">
-                        @{dec}: <strong>{count}</strong>
+                        {decoratorLabel(dec)}: <strong>{count}</strong>
                       </span>
                     ))}
                   </div>

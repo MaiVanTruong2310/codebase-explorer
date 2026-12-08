@@ -12,7 +12,15 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from ...analysis.graph import CALL_KINDS, DIRECTORY, IMPORTS, INHERITS, MCP
+from ...analysis.graph import (
+    CALL_KINDS,
+    DIRECTORY,
+    IMPORTS,
+    INHERITS,
+    MCP,
+    OVERRIDES,
+    REFERENCES,
+)
 from ...core.plans import check_depth, require_feature
 from ...store.queries import (
     MAX_DEPTH,
@@ -76,6 +84,11 @@ def graph(scope: ScopeDep, plan: PlanDep, node: str = NodeParam,
           min_confidence: Confidence = "low",
           imports: bool = Query(default=False, description="kèm cạnh IMPORTS"),
           inherits: bool = Query(default=False, description="kèm cạnh INHERITS"),
+          overrides: bool = Query(default=False,
+                                  description="kèm cạnh OVERRIDES (method ghi đè hoặc cài đặt "
+                                              "method của lớp cha, interface)"),
+          references: bool = Query(default=False,
+                                   description="kèm cạnh REFERENCES (hàm truyền như giá trị)"),
           members: bool = Query(default=True,
                                 description="class/file: tính cả method, hàm bên trong")) -> GraphOut:
     """Thư mục không có cạnh (chỉ chứa node con), nên trả 400 thay vì đồ thị rỗng."""
@@ -83,7 +96,9 @@ def graph(scope: ScopeDep, plan: PlanDep, node: str = NodeParam,
     if get_node(scope, node).kind == DIRECTORY:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "thư mục không có cạnh: chọn file, class hoặc hàm")
-    kinds = CALL_KINDS + ((IMPORTS,) if imports else ()) + ((INHERITS,) if inherits else ())
+    extra = ((IMPORTS, imports), (INHERITS, inherits), (OVERRIDES, overrides),
+             (REFERENCES, references))
+    kinds = CALL_KINDS + tuple(kind for kind, wanted in extra if wanted)
     hood = neighborhood(scope, node, depth, kinds, min_confidence, members)
     return GraphOut(center=NodeOut.model_validate(hood.center), members=hood.members,
                     nodes=[NodeOut.model_validate(n) for n in hood.nodes],

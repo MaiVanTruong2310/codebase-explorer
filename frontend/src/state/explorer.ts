@@ -45,8 +45,14 @@ interface ExplorerState {
   graphDepth: number;
   graphMinConfidence: Confidence;
   graphImports: boolean;
+  /** Kèm cạnh không phải lời gọi vào đồ thị: kế thừa, ghi đè, hàm truyền như giá trị. */
+  graphInherits: boolean;
+  graphOverrides: boolean;
+  graphReferences: boolean;
   impactDepth: number;
   impactMinConfidence: Confidence;
+  /** Impact, tests-for, trace đi qua cạnh OVERRIDES (tham số follow_overrides của backend). */
+  followOverrides: boolean;
 
   openRepo: (repoId: string | null) => void;
   /** Về trạng thái ban đầu (đăng xuất, đổi người dùng hay workspace). */
@@ -56,8 +62,22 @@ interface ExplorerState {
   toggle: (nodeId: string) => void;
   collapseAll: () => void;
   setView: (view: View) => void;
-  setGraph: (o: Partial<Pick<ExplorerState, "graphDepth" | "graphMinConfidence" | "graphImports">>) => void;
-  setImpact: (o: Partial<Pick<ExplorerState, "impactDepth" | "impactMinConfidence">>) => void;
+  setGraph: (
+    o: Partial<
+      Pick<
+        ExplorerState,
+        | "graphDepth"
+        | "graphMinConfidence"
+        | "graphImports"
+        | "graphInherits"
+        | "graphOverrides"
+        | "graphReferences"
+      >
+    >,
+  ) => void;
+  setImpact: (
+    o: Partial<Pick<ExplorerState, "impactDepth" | "impactMinConfidence" | "followOverrides">>,
+  ) => void;
 }
 
 /** Trạng thái ban đầu; hàm để mỗi lần có `Set` mới (không dùng chung giữa các lần reset). */
@@ -72,8 +92,12 @@ function initialState() {
     graphDepth: 1,
     graphMinConfidence: "low" as Confidence,
     graphImports: false,
+    graphInherits: false,
+    graphOverrides: false,
+    graphReferences: false,
     impactDepth: 5,
     impactMinConfidence: "medium" as Confidence,
+    followOverrides: true,
   };
 }
 

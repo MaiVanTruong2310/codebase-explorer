@@ -1103,6 +1103,18 @@ input:focus {
   border-top: 1px dashed var(--border-strong);
   opacity: 0.7;
 }
+.lg-line.IMPORTS {
+  border-top: 1px solid var(--kind-file);
+}
+.lg-line.INHERITS {
+  border-top-color: var(--kind-class);
+}
+.lg-line.OVERRIDES {
+  border-top: 2px dashed var(--kind-class);
+}
+.lg-line.REFERENCES {
+  border-top: 2px dotted var(--kind-function);
+}
 
 .hover-card {
   position: absolute;
@@ -1854,4 +1866,42 @@ button.trace-chip-btn.active {
     min-width: 0;
     width: 100%;
   }
+}
+
+/* Màu theo ngôn ngữ: chấm và thanh tỉ lệ (components/ui/LanguageBar.tsx). */
+.lang-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  vertical-align: middle;
+}
+.lang-bar-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lang-bar {
+  display: flex;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.lang-bar > span {
+  min-width: 2px;
+}
+.lang-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.tree-label .lang-dot {
+  margin-left: -2px;
+}
+
+/* Chip của loại cạnh không phải lời gọi (trang tổng quan). */
+.chip.chip-muted {
+  opacity: 0.75;
 }

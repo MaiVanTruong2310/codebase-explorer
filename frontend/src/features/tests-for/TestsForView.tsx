@@ -14,6 +14,7 @@ import {
 } from "../../components/common";
 import { useExplorer } from "../../state/explorer";
 import { SnowflakeLoader } from "../../components/ui/SnowflakeLoader";
+import { FollowOverridesToggle } from "../impact/FollowOverridesToggle";
 
 const CONF_LABEL: Record<Confidence, string> = {
   high: "cao (high)",
@@ -26,10 +27,11 @@ export function TestsForView({ repoId, node }: { repoId: string; node: NodeInfo 
   const [depth, setDepth] = useState<number>(6);
   const [minConfidence, setMinConfidence] = useState<Confidence>("low");
   const select = useExplorer((s) => s.select);
+  const followOverrides = useExplorer((s) => s.followOverrides);
 
   const { data, error, isFetching } = useQuery({
-    queryKey: ["tests-for", repoId, node.id, depth, minConfidence],
-    queryFn: () => api.testsFor(repoId, node.id, { depth, minConfidence, limit: 200 }),
+    queryKey: ["tests-for", repoId, node.id, depth, minConfidence, followOverrides],
+    queryFn: () => api.testsFor(repoId, node.id, { depth, minConfidence, limit: 200, followOverrides }),
     retry: false,
   });
 
@@ -50,6 +52,7 @@ export function TestsForView({ repoId, node }: { repoId: string; node: NodeInfo 
           options={CONFIDENCE_OPTIONS}
           onChange={setMinConfidence}
         />
+        <FollowOverridesToggle />
         <span className="spacer" />
         {isFetching && <SnowflakeLoader size={18} label="Đang tải" />}
       </div>

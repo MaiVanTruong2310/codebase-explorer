@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { api } from "../../api/client";
 import type { NodeInfo } from "../../api/types";
+import { languageOfPath } from "../../api/languages";
 import { ErrorBox, KindBadge, Spinner } from "../../components/common";
+import { LanguageDot } from "../../components/ui/LanguageBar";
 import { SidebarIcon } from "../../components/Resizer";
 import { useExplorer } from "../../state/explorer";
 import { ChangeChip, useChangeMap } from "../updates/UpdatesBar";
@@ -37,7 +39,7 @@ function TreeLevel({ repoId, parent, depth }: { repoId: string; parent: string; 
   });
   if (isLoading) return <div className="tree-loading"><Spinner /></div>;
   if (error) return <ErrorBox error={error} />;
-  if (!data?.length) return depth === 0 ? <p className="muted pad">Repo không có file mã nguồn được hỗ trợ (.py, .java).</p> : null;
+  if (!data?.length) return depth === 0 ? <p className="muted pad">Repo không có file mã nguồn được hỗ trợ (.py, .java, .ts/.js, .cs, .go).</p> : null;
   // Nhóm con thụt vào một nấc so với cha (CSS .tree-group), có đường dẫn hướng bên trái.
   return (
     <ul role={depth === 0 ? "tree" : "group"} className={depth > 0 ? "tree-group" : undefined}>
@@ -58,6 +60,7 @@ function TreeRow({ repoId, node, depth }: { repoId: string; node: NodeInfo; dept
   const isDef = node.qualname !== null;
   // Nhãn Mới / Đã sửa so với lần quét trước (cùng một truy vấn cho mọi dòng của cây).
   const change = useChangeMap(repoId).get(node.id);
+  const lang = node.kind === "file" ? languageOfPath(node.path) : null;
 
   useEffect(() => {
     if (selected) rowRef.current?.scrollIntoView({ block: "nearest" });
@@ -85,6 +88,7 @@ function TreeRow({ repoId, node, depth }: { repoId: string; node: NodeInfo; dept
         >
           <KindBadge kind={node.kind} open={node.kind === "directory" && expanded} />
           <span className={`tree-name${node.kind === "directory" ? " dir" : ""}`}>{node.name}</span>
+          {node.kind === "file" && lang && <LanguageDot color={lang.color} title={lang.name} />}
           {node.has_error && (
             <span className="warn" title="tree-sitter gặp lỗi cú pháp trong file này">
               !

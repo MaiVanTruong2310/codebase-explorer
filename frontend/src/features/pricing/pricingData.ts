@@ -189,18 +189,10 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
     rows: [
       {
         criterion: "Ngôn ngữ hỗ trợ",
-        starter: "Python, Java, TypeScript, JavaScript",
-        pro: "Python, Java, TypeScript, JavaScript",
-        teams: "Python, Java, TypeScript, JavaScript",
-        enterprise: "Python, Java, TypeScript, JavaScript",
-      },
-      {
-        criterion: "Thêm Go, C#",
-        planned: true,
-        starter: "Có khi phát hành",
-        pro: "Có khi phát hành",
-        teams: "Có khi phát hành",
-        enterprise: "Có khi phát hành",
+        starter: "Python, Java, TypeScript, JavaScript, C#, Go",
+        pro: "Python, Java, TypeScript, JavaScript, C#, Go",
+        teams: "Python, Java, TypeScript, JavaScript, C#, Go",
+        enterprise: "Python, Java, TypeScript, JavaScript, C#, Go",
       },
       {
         criterion: "Số repo",
@@ -361,7 +353,7 @@ export const PRICING_FAQS: PricingFaqItem[] = [
     id: "faq-languages",
     question: "Codebase Explorer hỗ trợ những ngôn ngữ nào?",
     answer:
-      "Hiện tại là Python, Java, TypeScript và JavaScript, kể cả repo trộn nhiều ngôn ngữ (nhưng chưa có cạnh nối lời gọi giữa các ngôn ngữ khác họ). Go và C# đang được thêm. Mỗi ngôn ngữ chỉ được đánh dấu \"đã hỗ trợ\" khi có parser, bộ resolve lời gọi và bộ test riêng; độ chính xác khác nhau giữa các ngôn ngữ.",
+      "Hiện tại là Python, Java, TypeScript, JavaScript, C# và Go, kể cả repo trộn nhiều ngôn ngữ (nhưng chưa có cạnh nối lời gọi giữa các ngôn ngữ khác họ). Mỗi ngôn ngữ chỉ được đánh dấu \"đã hỗ trợ\" khi có parser, bộ resolve lời gọi và bộ test riêng; độ chính xác khác nhau giữa các ngôn ngữ.",
   },
   {
     id: "faq-starter",
