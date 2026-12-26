@@ -4,8 +4,9 @@ import type { BillingCycle, PlanId } from "../auth/authStore";
  * Nguồn duy nhất mô tả các gói: tính năng, hạn mức, kênh hỗ trợ. Trang Bảng giá, Đăng ký,
  * Hồ sơ, Điều khoản và Liên hệ đều đọc từ file này; không chép lại mô tả gói ở nơi khác.
  *
- * Giá là giá dự kiến theo kế hoạch (docs/design/ui-non-core-plan.md §4.6); sản phẩm
- * chưa thu phí. Tính năng chưa có code được đánh dấu `planned`.
+ * Giá khớp bảng giá backend áp dụng (`billing/pricing.py`, mặc định `PAID_PLAN_PRICES_VND`).
+ * Pro và Teams thu phí bằng chuyển khoản VietQR, chưa có thanh toán thẻ tự động. Tính năng
+ * chưa có code được đánh dấu `planned`; tính năng đã có thì không được ghi "sắp có".
  *
  * Hạn mức theo gói (số repo, số file, độ sâu, tính năng phân tích, số người) được backend áp
  * thật trong `backend/src/explorer/core/plans.py`; số ở đây phải khớp file đó. Teams chưa mua
@@ -67,9 +68,10 @@ export const PLAN_SUMMARY: Record<PlanId, PlanSummary> = {
   enterprise: {
     name: "Enterprise BYOK",
     repoLimit: "Không giới hạn repo",
-    fileLimit: "Tùy chỉnh theo hợp đồng",
+    fileLimit: "Theo hợp đồng (hiện ≤ 20.000 file mỗi repo)",
     seats: "Không giới hạn",
-    analysis: "Mọi tính năng của Teams; KMS BYOK, VPC riêng và audit log đang phát triển.",
+    analysis:
+      "Mọi tính năng của Teams, thêm vai trò admin/read_only, nhóm thành viên, ma trận quyền repo và xuất nhật ký; KMS BYOK, VPC riêng và SSO đang phát triển.",
     support: "Kỹ sư riêng, phản hồi ≤ 4 giờ làm việc",
   },
 };
@@ -159,6 +161,7 @@ export const PRICING_TIERS: PricingTier[] = [
       { text: "Hỗ trợ ưu tiên, phản hồi ≤ 8 giờ làm việc" },
       { text: "Nhiều thành viên chung một workspace" },
       { text: "Chủ nhà và thành viên cùng hợp tác, quyền xem theo repo" },
+      { text: "Chỉ có hai vai trò (chủ nhà, thành viên); chủ nhà gỡ được thành viên khỏi workspace nhưng không khoá được tài khoản của họ" },
       { text: "Cập nhật realtime khi có push (SSE)", planned: true },
       { text: "Kết nối MCP theo từng workspace, mỗi người dùng tài khoản của mình" },
     ],
@@ -172,11 +175,12 @@ export const PRICING_TIERS: PricingTier[] = [
     unitLabel: "Báo giá theo hạ tầng",
     ctaLabel: "Liên hệ tư vấn",
     features: [
-      { text: "Mọi tính năng của Teams" },
+      { text: "Mọi tính năng của Teams, không giới hạn số người" },
+      { text: "Vai trò admin và read_only, nhóm thành viên, ma trận quyền theo repo, khoá tài khoản thành viên" },
+      { text: "Xuất nhật ký hoạt động; quét lại repo cần quyền maintainer hoặc admin" },
       { text: "Kỹ sư hỗ trợ riêng, phản hồi ≤ 4 giờ làm việc" },
       { text: "Mã hóa tên định danh bằng AWS KMS của bạn (BYOK)", planned: true },
       { text: "Triển khai VPC riêng hoặc self-host", planned: true },
-      { text: "Xuất nhật ký hoạt động" },
       { text: "SSO doanh nghiệp", planned: true },
       { text: "SLA uptime theo hợp đồng", planned: true },
     ],
@@ -207,7 +211,7 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
         starter: "≤ 500 file",
         pro: "≤ 20.000 file",
         teams: "≤ 20.000 file",
-        enterprise: "Tùy chỉnh",
+        enterprise: "Theo hợp đồng (hiện ≤ 20.000)",
       },
       {
         criterion: "Độ sâu duyệt đồ thị",
@@ -264,6 +268,47 @@ export const COMPARISON_GROUPS: ComparisonGroup[] = [
         pro: "1 người",
         teams: "2 – 500 seat",
         enterprise: "Không giới hạn",
+      },
+    ],
+  },
+  {
+    id: "access",
+    title: "Quản trị & phân quyền",
+    rows: [
+      {
+        criterion: "Vai trò trong workspace",
+        starter: "Chủ sở hữu (1 người)",
+        pro: "Chủ sở hữu (1 người)",
+        teams: "Chủ nhà, thành viên",
+        enterprise: "Owner, admin, developer, read_only",
+      },
+      {
+        criterion: "Quyền xem theo repo",
+        starter: "—",
+        pro: "—",
+        teams: "Có",
+        enterprise: "Có + nhóm thành viên, ma trận quyền",
+      },
+      {
+        criterion: "Khoá tài khoản thành viên",
+        starter: "—",
+        pro: "—",
+        teams: "Không (chỉ gỡ khỏi workspace)",
+        enterprise: "Có",
+      },
+      {
+        criterion: "Xuất nhật ký hoạt động",
+        starter: "—",
+        pro: "—",
+        teams: "—",
+        enterprise: "Có",
+      },
+      {
+        criterion: "Ai được quét lại repo",
+        starter: "Chủ sở hữu",
+        pro: "Chủ sở hữu",
+        teams: "Chủ nhà, thành viên",
+        enterprise: "Owner, admin, maintainer của repo",
       },
     ],
   },
@@ -390,7 +435,7 @@ export const PRICING_FAQS: PricingFaqItem[] = [
     id: "faq-billing",
     question: "Có thể đổi gói hoặc xuất hóa đơn VAT không?",
     answer:
-      "Có, khi bắt đầu thu phí. Gói Teams và Enterprise cần hợp đồng hoặc hóa đơn VAT thì gửi yêu cầu qua trang Liên hệ (/contact?plan=enterprise).",
+      "Có. Nâng gói trả bằng VietQR trong Console và có hiệu lực khi đội vận hành xác nhận đã nhận tiền; hạ gói có hiệu lực ngay. Cần hợp đồng hoặc hóa đơn VAT thì gửi yêu cầu qua trang Liên hệ (/contact?plan=enterprise).",
   },
 ];
 

@@ -53,7 +53,7 @@ ROADMAP: tuple[str, ...] = (
     "MCP server và token cho Claude Code, Cursor (cá nhân, theo nhóm).",
     "Cập nhật realtime (SSE) khi có push.",
     "Enterprise: mã hoá bằng AWS KMS của khách (BYOK), triển khai VPC riêng hoặc self-host, "
-    "audit log, SSO doanh nghiệp, SLA uptime theo hợp đồng.",
+    "SSO doanh nghiệp, SLA uptime theo hợp đồng.",
     "Thêm ngôn ngữ Go và C#.",
 )
 
@@ -107,14 +107,18 @@ def plan_facts(prices: PriceTable) -> dict[str, str]:
         "teams": (
             f"Teams: {_price('teams', prices, '/seat')}. Tối thiểu {TEAMS_MIN_SEATS} seat, tối "
             f"đa {TEAMS_MAX_SEATS} seat trên bảng ước tính. Không giới hạn repo, tối đa "
-            f"{num(t.max_files)} file mỗi repo. Mọi tính năng của Pro. Gồm chủ nhà (owner) và "
-            "thành viên. Hỗ trợ ưu tiên, phản hồi trong 8 giờ làm việc."
+            f"{num(t.max_files)} file mỗi repo. Mọi tính năng của Pro. Chỉ có hai vai trò: chủ "
+            "nhà (owner) và thành viên; có quyền xem theo repo; chủ nhà gỡ được thành viên "
+            "nhưng không khoá được tài khoản của họ. Hỗ trợ ưu tiên, phản hồi trong 8 giờ làm "
+            "việc."
         ),
         "enterprise": (
             "Enterprise BYOK: báo giá theo hạ tầng, liên hệ qua /contact?plan=enterprise. Mọi "
-            "tính năng của Teams, không giới hạn repo và số người, file tùy hợp đồng. Hỗ trợ "
-            "kỹ sư riêng, phản hồi trong 4 giờ làm việc. Các mục KMS BYOK, VPC riêng, audit "
-            "log, SSO, SLA đang phát triển, chưa có."
+            "tính năng của Teams, không giới hạn repo và số người, file theo hợp đồng (hiện "
+            f"tối đa {num(PLANS['enterprise'].max_files)}). Thêm vai trò admin và read_only, "
+            "nhóm thành viên, ma trận quyền theo repo, khoá tài khoản thành viên, xuất nhật ký "
+            "hoạt động. Hỗ trợ kỹ sư riêng, phản hồi trong 4 giờ làm việc. Các mục KMS BYOK, "
+            "VPC riêng, SSO, SLA đang phát triển, chưa có."
         ),
     }
 
